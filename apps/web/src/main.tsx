@@ -26,7 +26,7 @@ function App() {
   const [update, page] = useState(false),
     [drawer, open] = useState(false),
     [message, note] = useState("");
-  const busy = writing(u.stage) || u.stage === "leftVerified";
+  const busy = writing(u.stage);
   async function save(next: Settings) {
     try {
       await transport.write(next);

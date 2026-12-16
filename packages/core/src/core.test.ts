@@ -2,6 +2,8 @@ import { it, expect, describe } from "vitest";
 import {
   keys,
   project,
+  projectCorner,
+  dial,
   battery,
   chemistries,
   movingAverage,
@@ -46,6 +48,14 @@ function separate(a: Key, b: Key) {
   });
 }
 describe("layout", () => {
+  it("places Voice to the right of both clicks and the dial left of the cup center", () => {
+    const [click1, click2, voice] = keys.slice(30, 33).map(project);
+    expect(voice.x).toBeGreaterThan(click1.x);
+    expect(click1.x).toBe(120);
+    expect(click2.x).toBe(click1.x);
+    expect(voice.x).toBe(143);
+    expect(projectCorner(dial)).toEqual({ x: 124.5, y: 33.5 });
+  });
   it("maps 39 distinct positions in typing order", () => {
     expect(keys.map((k) => k.id)).toEqual(
       Array.from({ length: 39 }, (_, i) => i),
@@ -77,6 +87,12 @@ describe("layout", () => {
 });
 describe("firmware", () => {
   const s = defaults();
+  it("requires Base and respects a J click already emitted after motion", () => {
+    expect(combo(s, 13, 16, 20, { layer: 1 })).toBeNull();
+    expect(combo(s, 16, 13, 20, { sinceMotion: 499 })).toBeNull();
+    expect(combo(s, 16, 13, 20, { sinceMotion: 500 })).toBe("Ctrl+Space");
+    expect(combo(s, 13, 16, 20, { sinceMotion: 499 })).toBe("Ctrl+Space");
+  });
   it("matches input.rs rows and layer priority", () => {
     expect(
       s.layers.map((row) =>
@@ -200,7 +216,7 @@ describe("DFU", () => {
   ])("blocks %o", async (patch) => {
     const { t, current } = setup();
     t.simulate(patch);
-    expect(blocked(t.snapshot().device)).toBeTruthy();
+    expect(blocked(t.snapshot().device, current())).toBeTruthy();
     await t.advance();
     expect(current().stage).toBe("check");
   });
@@ -216,6 +232,42 @@ describe("DFU", () => {
     expect(writing(current().stage)).toBe(true);
     await t.disconnect();
     expect(current().stage).toBe("rollback");
+  });
+  it.each(["left", "leftVerified", "right"] as const)(
+    "locks settings and rolls back cancellation during %s",
+    async (stage) => {
+      const { t, current, until } = setup();
+      await until(stage);
+      expect(writing(stage)).toBe(true);
+      await expect(t.write(defaults())).rejects.toThrow();
+      await t.reset();
+      expect(current()).toMatchObject({
+        stage: "rollback",
+        slot: "A",
+        version: "0.9.0",
+        interrupted: stage === "right" ? "right" : "left",
+      });
+      await t.reset();
+      expect(current().stage).toBe("check");
+    },
+  );
+  it("rolls back if the device disconnects while waiting for the right hand", async () => {
+    const { t, current, until } = setup();
+    await until("leftVerified");
+    await t.disconnect();
+    expect(current().stage).toBe("rollback");
+  });
+  it("blocks reinstalling the active version", async () => {
+    const { t, current, until } = setup();
+    await until("done");
+    await t.reset();
+    expect(blocked(t.snapshot().device, current())).toContain("同じ");
+    await t.advance();
+    expect(current()).toMatchObject({
+      stage: "check",
+      slot: "B",
+      version: "0.9.1",
+    });
   });
   it("resumes in manual bootloader mode", async () => {
     const { t, until } = setup();

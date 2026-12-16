@@ -7,6 +7,8 @@ import {
   layers,
   modes,
   project,
+  projectCorner,
+  rotation,
   shortcuts,
   type Settings,
   type Device,
@@ -109,6 +111,8 @@ export function Board({
   selected?: Selection;
   select?: (id: Selection) => void;
 }) {
+  const wheel = projectCorner(dial);
+  const [dx, dy] = rotation(s.pointer)(100, 0);
   function interaction(id: Selection, name: string) {
     return !select
       ? {}
@@ -156,7 +160,7 @@ export function Board({
         <circle cx="190" cy="52" r="31.5" />
       </g>
       <g
-        transform={`translate(${127 + dial.u} ${56 - dial.v})`}
+        transform={`translate(${wheel.x} ${wheel.y})`}
         {...interaction("dial", "ダイヤル")}
       >
         <circle className="rim" r={dial.diameter / 2} fill="#1d2022" />
@@ -176,7 +180,7 @@ export function Board({
         <circle className="rim" r="29" fill="#090c0e" />
         <circle r={ball.diameter / 2} fill="url(#sphere)" />
         <g
-          transform={`rotate(${(-Math.atan2(s.pointer.sin, s.pointer.cos) * 180) / Math.PI})`}
+          transform={`rotate(${(Math.atan2(dy, dx) * 180) / Math.PI})`}
           stroke="#eff0f0"
           fill="none"
           strokeWidth=".55"
@@ -250,7 +254,7 @@ export function Guide({ settings: s }: { settings: Settings }) {
     <div className="guide">
       <span>F + J　{shortcuts[s.mode].combo}（45 ms 未満）</span>
       <span>
-        ダイヤル　{s.dial.normal}　/　Shift　{s.dial.shift}　/　Nav　
+        ダイヤル　{s.dial.normal}　/　Shift　{s.dial.shift}　/　Nav{"　"}
         {s.dial.nav}
       </span>
       <span>

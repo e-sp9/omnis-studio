@@ -28,7 +28,14 @@ export const combo = (
   first: number,
   second: number,
   elapsed: number,
+  {
+    layer = 0,
+    sinceMotion = Infinity,
+  }: { layer?: number; sinceMotion?: number } = {},
 ) =>
+  layer === 0 &&
+  // J already emitted a click if it was pressed first inside the mouse window.
+  !(first === 16 && sinceMotion < s.pointer.autoClickMs) &&
   ((first === 13 && second === 16) || (first === 16 && second === 13)) &&
   elapsed >= 0 &&
   elapsed < shortcuts.comboMs

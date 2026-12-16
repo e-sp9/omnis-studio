@@ -37,7 +37,9 @@ export const initial: Device = {
   optical: 1,
   fault: "なし",
 };
-export function blocked(d: Device) {
+export function blocked(d: Device, update: Update) {
+  if (update.version === update.target)
+    return "現在のバージョンと更新ファイルが同じです。";
   if (d.link !== links[0])
     return "左手を USB で接続し、左右の BLE 接続を確認してください。";
   if (d.fault === faults[1])
@@ -68,6 +70,7 @@ export type Update = {
   reason: string;
   slot: "A" | "B";
   version: string;
+  target: string;
 };
 export type Snapshot = { device: Device; settings: Settings; update: Update };
 export interface OmnisTransport {
@@ -97,8 +100,21 @@ const idle = {
   reason: "",
   slot: "A",
   version: "0.9.0",
+  target: "0.9.1",
 } as const;
-export const writing = (stage: Stage) => stage === "left" || stage === "right";
+export const transferring = (stage: Stage) =>
+  stage === "left" || stage === "right";
+export const writing = (stage: Stage) =>
+  transferring(stage) || stage === "leftVerified";
+
+function rollback(u: Update, reason: string): Update {
+  return {
+    ...u,
+    stage: "rollback",
+    interrupted: u.stage === "right" ? "right" : "left",
+    reason,
+  };
+}
 export class MockOmnisTransport implements OmnisTransport {
   private state: Snapshot = {
     device: initial,
@@ -121,17 +137,9 @@ export class MockOmnisTransport implements OmnisTransport {
   simulate(patch: Partial<Device>) {
     const device = { ...this.state.device, ...patch },
       u = this.state.update;
-    const reason = blocked(device);
-    if (reason && (writing(u.stage) || u.stage === "leftVerified"))
-      this.publish({
-        device,
-        update: {
-          ...u,
-          stage: "rollback",
-          interrupted: u.stage === "right" ? "right" : "left",
-          reason,
-        },
-      });
+    const reason = blocked(device, u);
+    if (reason && writing(u.stage))
+      this.publish({ device, update: rollback(u, reason) });
     else this.publish({ device });
   }
   async connect(link: Device["link"]) {
@@ -150,27 +158,17 @@ export class MockOmnisTransport implements OmnisTransport {
   }
   async reset() {
     const u = this.state.update;
-    if (!writing(u.stage))
-      this.publish({ update: { ...idle, slot: u.slot, version: u.version } });
+    this.publish({
+      update: writing(u.stage)
+        ? rollback(u, "更新を中止しました。")
+        : { ...idle, slot: u.slot, version: u.version },
+    });
   }
   async advance() {
     const { device, update: u } = this.state;
-    if (blocked(device)) return;
-    const next = (stage: Stage, progress = 0, reason = "") =>
-      this.publish({
-        update: {
-          ...u,
-          stage,
-          progress,
-          reason,
-          interrupted:
-            stage === "rollback"
-              ? u.stage === "right"
-                ? "right"
-                : "left"
-              : undefined,
-        },
-      });
+    if (blocked(device, u)) return;
+    const next = (stage: Stage, progress = 0) =>
+      this.publish({ update: { ...u, stage, progress } });
     switch (u.stage) {
       case "check":
         return next("usb");
@@ -185,19 +183,27 @@ export class MockOmnisTransport implements OmnisTransport {
         const progress = u.progress + 5;
         this.buffer.set(image.subarray(u.progress, progress), u.progress);
         if (u.stage === "right" && device.fault === faults[4] && progress >= 50)
-          return next("rollback", progress, "右手への転送が中断しました。");
+          return this.publish({
+            update: rollback(
+              { ...u, progress },
+              "右手への転送が中断しました。",
+            ),
+          });
         if (progress < 100) return next(u.stage, progress);
         if (device.fault === faults[6]) this.buffer[0] ^= 1;
         if (crc32(this.buffer) !== checksum)
-          return next("rollback", 100, "CRC32 が一致しません。");
+          return this.publish({
+            update: rollback({ ...u, progress }, "CRC32 が一致しません。"),
+          });
         if (u.stage === "left") return next("leftVerified", 100);
         this.publish({
           update: {
+            ...u,
             stage: "done",
             progress,
             reason: "",
             slot: u.slot === "A" ? "B" : "A",
-            version: "0.9.1",
+            version: u.target,
           },
         });
       }

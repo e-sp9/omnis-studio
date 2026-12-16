@@ -73,7 +73,7 @@ function Tray({ show }: { show: () => void }) {
       </div>
       <Cells device={d} />
       <div className="line">
-        右手の光学部
+        右手の光学部（モック）
         <b>
           {d.optical} · {optical[d.optical]}
         </b>

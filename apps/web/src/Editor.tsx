@@ -113,7 +113,7 @@ export function Editor({ s, save }: Props) {
       <>
         <div>
           <small>
-            {key.side === "L" ? "LEFT" : "RIGHT"}　/　R{key.row} C{key.col}　·　
+            {key.side === "L" ? "LEFT" : "RIGHT"}　/　R{key.row} C{key.col}　·{" "}
             {key.units}u
           </small>
           <h2>
@@ -188,7 +188,7 @@ export function Editor({ s, save }: Props) {
         <Guide settings={s} />
         <p>
           右手の電池動作中に {shortcuts.shutdown.join(" + ")} を 5
-          秒押して離すと停止します。再通電禁止の原因を除いて組み付けを確認後、右手に
+          秒押して離すと停止します。再通電禁止の原因を取り除き、組み付けを確かめてから、右手に
           USB をつないで {shortcuts.unlock.join(" + ")} を 5
           秒押すと解除できます。
         </p>

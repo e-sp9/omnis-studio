@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   blocked,
   optical,
+  transferring,
   writing,
   type OmnisTransport,
   type Stage,
@@ -21,9 +22,9 @@ const index: Record<Stage, number> = {
 export function UpdatePanel({ transport: t }: { transport: OmnisTransport }) {
   const { device: d, update: u } = t.snapshot(),
     stage = u.stage;
-  const issue = blocked(d);
+  const issue = blocked(d, u);
   useEffect(() => {
-    if (!writing(stage)) return;
+    if (!transferring(stage)) return;
     const timer = setTimeout(() => void t.advance(), 115);
     return () => clearTimeout(timer);
   }, [t, u, stage]);
@@ -51,7 +52,7 @@ export function UpdatePanel({ transport: t }: { transport: OmnisTransport }) {
               左右の電池（{d.type}）<Cells device={d} />
             </div>
             <div className="line">
-              右手の光学部
+              右手の光学部（モック）
               <b>
                 {d.optical} · {optical[d.optical]}
               </b>
@@ -112,7 +113,7 @@ export function UpdatePanel({ transport: t }: { transport: OmnisTransport }) {
           <>
             <h2>自動ロールバックが完了しました</h2>
             <p>
-              {u.reason} 左右ともスロット {u.slot}（v{u.version}
+              {u.reason}左右ともスロット {u.slot}（v{u.version}
               ）を維持しています。
             </p>
           </>
@@ -148,12 +149,15 @@ export function UpdatePanel({ transport: t }: { transport: OmnisTransport }) {
             {issue}
           </p>
         )}
-        {!writing(stage) && stage !== "check" && (
-          <button onClick={() => void t.reset()}>事前確認に戻る</button>
+        {stage !== "check" && (
+          <button onClick={() => void t.reset()}>
+            {writing(stage) ? "更新を中止してロールバック" : "事前確認に戻る"}
+          </button>
         )}
       </article>
       <small>
-        MOCK　 /　現在 v{u.version}　 /　更新ファイル v0.9.1　 ·　A/B スロット
+        MOCK　 /　現在 v{u.version}　 /　更新ファイル v{u.target}　 ·　A/B
+        スロット
       </small>
     </section>
   );

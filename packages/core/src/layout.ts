@@ -57,11 +57,16 @@ export const keys = Array.from({ length: 39 }, (_, id): Key => {
     turn: name.startsWith("click") ? -90 : 0,
   };
 });
+// The cup's positive u axis points left when viewed from outside.
+export function projectCorner(k: Pick<Key, "u" | "v">) {
+  return { x: 127 - k.u, y: 56 - k.v };
+}
+
 // Unfold the corner faces between the two key planes for inspection.
 export function project(k: Key) {
   const right = k.side === "R";
   return k.plane === "corner"
-    ? { x: 127 + k.u, y: 56 - k.v, angle: 180 - k.rotation }
+    ? { ...projectCorner(k), angle: 180 - k.rotation }
     : {
         x: right ? 304 - k.u : 12 + k.u,
         y: 47 - k.v,

@@ -8,6 +8,22 @@ pub struct Reading {
     pub optical: u8,
     pub link: &'static str,
 }
+impl Reading {
+    pub fn title(&self, kind: &str) -> String {
+        let level = |mv, usb| {
+            if self.link == "未接続" || (usb && mv < 300) {
+                "—".to_owned()
+            } else {
+                format!("{}%", percent(mv, kind))
+            }
+        };
+        format!(
+            "L {}  R {}",
+            level(self.left, self.link == "USB + BLE"),
+            level(self.right, false)
+        )
+    }
+}
 pub trait Transport: Send + Sync {
     fn read(&self) -> Reading;
 }
@@ -53,6 +69,20 @@ pub fn percent(mv: u16, kind: &str) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usb_absence_is_distinct_from_an_empty_battery() {
+        let mut reading = Reading {
+            left: 299,
+            right: 1100,
+            ..Mock(false).read()
+        };
+        assert_eq!(reading.title("NiMH"), "L —  R 0%");
+        reading.left = 300;
+        assert_eq!(reading.title("NiMH"), "L 0%  R 0%");
+        reading.left = 299;
+        reading.link = "BLE";
+        assert_eq!(reading.title("NiMH"), "L 0%  R 0%");
+    }
     #[test]
     fn interpolation() {
         assert_eq!(percent(1100, "NiMH"), 0);

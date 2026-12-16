@@ -1,8 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod device;
-use device::{percent, Mock, Preferences, Reading, Transport};
+use device::{Mock, Preferences, Reading, Transport};
 use serde::{Deserialize, Serialize};
-use std::{fs, sync::Mutex, time::Instant};
+use std::{
+    fs,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -18,6 +22,17 @@ struct Session {
     source: Box<dyn Transport>,
     low: bool,
     pressed: Option<Instant>,
+    registered: Option<Shortcut>,
+}
+#[derive(Default)]
+struct TrayBlur(Mutex<Option<Instant>>);
+impl TrayBlur {
+    fn recent(&self, now: Instant) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(200))
+    }
 }
 type Shared = Mutex<Session>;
 #[derive(Default, Deserialize)]
@@ -57,11 +72,43 @@ fn toggle(app: AppHandle) -> Result<(), String> {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn bind(app: &AppHandle, key: &str) -> Result<(), String> {
+// Only unregister shortcuts that this session successfully registered.
+fn replace_shortcut(
+    registered: &mut Option<Shortcut>,
+    key: &str,
+    bind: impl FnOnce(Shortcut) -> Result<(), String>,
+    unbind: impl Fn(Shortcut) -> Result<(), String>,
+) -> Result<(), String> {
     let key = key.parse::<Shortcut>().map_err(err)?;
     if key.mods.is_empty() {
         return Err("修飾キーを指定してください。".into());
     }
+    if *registered == Some(key) {
+        return Ok(());
+    }
+    bind(key)?;
+    if let Some(old) = *registered {
+        if let Err(e) = unbind(old) {
+            let _ = unbind(key);
+            return Err(e);
+        }
+    }
+    *registered = Some(key);
+    Ok(())
+}
+fn configure_shortcut(
+    app: &AppHandle,
+    registered: &mut Option<Shortcut>,
+    key: &str,
+) -> Result<(), String> {
+    replace_shortcut(
+        registered,
+        key,
+        |key| bind(app, key),
+        |key| app.global_shortcut().unregister(key).map_err(err),
+    )
+}
+fn bind(app: &AppHandle, key: Shortcut) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(key, |app, _, event| {
             let state = app.state::<Shared>();
@@ -119,15 +166,8 @@ fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
         }
         data.prefs.chemistry = kind
     }
-    if let Some(key) = patch.shortcut.filter(|k| k != &data.prefs.shortcut) {
-        bind(&app, &key)?;
-        if let Err(e) = app
-            .global_shortcut()
-            .unregister(data.prefs.shortcut.as_str())
-        {
-            let _ = app.global_shortcut().unregister(key.as_str());
-            return Err(err(e));
-        }
+    if let Some(key) = patch.shortcut {
+        configure_shortcut(&app, &mut data.registered, &key)?;
         data.prefs.shortcut = key;
     }
     let prefs = data.prefs.clone();
@@ -149,11 +189,7 @@ fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
             .body("電池残量が少なくなりました。")
             .show();
     }
-    let title = format!(
-        "L {}%  R {}%",
-        percent(reading.left, &prefs.chemistry),
-        percent(reading.right, &prefs.chemistry)
-    );
+    let title = reading.title(&prefs.chemistry);
     if let Some(tray) = app.tray_by_id("omnis") {
         #[cfg(target_os = "macos")]
         tray.set_title(Some(&title)).map_err(err)?;
@@ -169,6 +205,9 @@ fn popover(app: &AppHandle, pos: PhysicalPosition<f64>) -> tauri::Result<()> {
     let win = app.get_webview_window("tray").unwrap();
     if win.is_visible()? {
         return win.hide();
+    }
+    if app.state::<TrayBlur>().recent(Instant::now()) {
+        return Ok(());
     }
     if let Some(m) = app.monitor_from_point(pos.x, pos.y)? {
         let area = m.work_area();
@@ -190,6 +229,7 @@ fn popover(app: &AppHandle, pos: PhysicalPosition<f64>) -> tauri::Result<()> {
 }
 fn main() {
     tauri::Builder::default()
+        .manage(TrayBlur::default())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
@@ -197,6 +237,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![toggle, studio, status])
         .on_window_event(|win, event| {
             if win.label() == "tray" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                *win.state::<TrayBlur>().0.lock().unwrap() = Some(Instant::now());
                 let _ = win.hide();
             }
         })
@@ -211,12 +252,17 @@ fn main() {
             let key = prefs.shortcut.clone();
             app.manage(Mutex::new(Session {
                 prefs,
+                registered: None,
                 source: Box::new(Mock(false)),
                 low: false,
                 pressed: None,
             }));
-            if let Err(e) = bind(handle, &key) {
-                eprintln!("Shortcut unavailable: {e}")
+            {
+                let state = app.state::<Shared>();
+                let mut session = state.lock().unwrap();
+                if let Err(e) = configure_shortcut(handle, &mut session.registered, &key) {
+                    eprintln!("Shortcut unavailable: {e}")
+                }
             }
             let menu = Menu::new(app)?;
             for (id, title) in [
@@ -281,4 +327,52 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("Omnis Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_saved_shortcut_can_be_replaced_without_unregistering_it() {
+        let mut registered = None;
+        let invalid = replace_shortcut(&mut registered, "not-a-key", |_| panic!(), |_| panic!());
+        assert!(invalid.is_err());
+        let valid = "CommandOrControl+Shift+K";
+        replace_shortcut(&mut registered, valid, |_| Ok(()), |_| panic!()).unwrap();
+        assert_eq!(registered, Some(valid.parse().unwrap()));
+    }
+
+    #[test]
+    fn unregister_failure_restores_the_previous_shortcut() {
+        let old = "Ctrl+Shift+K".parse().unwrap();
+        let mut registered = Some(old);
+        let new = "Ctrl+Shift+J";
+        let removed = std::cell::Cell::new(None);
+        let result = replace_shortcut(
+            &mut registered,
+            new,
+            |_| Ok(()),
+            |key| {
+                if key == old {
+                    return Err("in use".into());
+                }
+                removed.set(Some(key));
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(registered, Some(old));
+        assert_eq!(removed.get(), Some(new.parse().unwrap()));
+    }
+
+    #[test]
+    fn blur_suppresses_only_immediate_reopening() {
+        let blur = TrayBlur::default();
+        let now = Instant::now();
+        assert!(!blur.recent(now));
+        *blur.0.lock().unwrap() = Some(now);
+        assert!(blur.recent(now + Duration::from_millis(199)));
+        assert!(!blur.recent(now + Duration::from_millis(200)));
+    }
 }
