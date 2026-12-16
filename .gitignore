@@ -1,0 +1,12 @@
+node_modules/
+dist/
+build/
+.turbo/
+.vite/
+*.local
+.DS_Store
+target/
+src-tauri/target/
+coverage/
+playwright-report/
+test-results/
