@@ -1,0 +1,240 @@
+import { it, expect, describe } from "vitest";
+import {
+  keys,
+  project,
+  battery,
+  chemistries,
+  movingAverage,
+  defaults,
+  encode,
+  decode,
+  resolve,
+  combo,
+  serviceGesture,
+  wheel,
+  rotation,
+  crc32,
+  MockOmnisTransport,
+  faults,
+  blocked,
+  writing,
+  type Stage,
+  type Key,
+} from "./index";
+
+function separate(a: Key, b: Key) {
+  function axes(k: Key) {
+    const t = (project(k).angle * Math.PI) / 180;
+    return [
+      [Math.cos(t), Math.sin(t)],
+      [-Math.sin(t), Math.cos(t)],
+    ];
+  }
+  return [...axes(a), ...axes(b)].some(([x, y]) => {
+    const radius = (k: Key) =>
+      axes(k).reduce(
+        (r, [u, v], i) =>
+          r + (Math.abs(x * u + y * v) * (i ? k.depth : k.width)) / 2,
+        0,
+      );
+    return (
+      Math.abs(
+        (project(a).x - project(b).x) * x + (project(a).y - project(b).y) * y,
+      ) >=
+      radius(a) + radius(b)
+    );
+  });
+}
+describe("layout", () => {
+  it("maps 39 distinct positions in typing order", () => {
+    expect(keys.map((k) => k.id)).toEqual(
+      Array.from({ length: 39 }, (_, i) => i),
+    );
+    expect(new Set(keys.map((k) => k.side + k.row + k.col)).size).toBe(39);
+    expect(keys.filter((k) => k.side === "L")).toHaveLength(21);
+    expect(keys.filter((k) => k.side === "R")).toHaveLength(18);
+    expect(keys[5]).toMatchObject({
+      side: "R",
+      row: 2,
+      col: 4,
+      u: 68,
+      v: 33.5,
+    });
+    expect(keys[34]).toMatchObject({ width: 20.75, u: 64, rotation: -11 });
+    expect(keys[30]).toMatchObject({ width: 29.25, turn: -90 });
+    expect(keys[32]).toMatchObject({ width: 14, plane: "corner" });
+  });
+  it("fits the unfolded planes without overlapping rotated caps", () => {
+    for (const a of keys) {
+      expect(a.u).toBeGreaterThanOrEqual(-16);
+      expect(a.u).toBeLessThanOrEqual(68);
+      expect(a.v).toBeGreaterThanOrEqual(-26.5);
+      expect(a.v).toBeLessThanOrEqual(34);
+      for (const b of keys.slice(a.id + 1))
+        expect(separate(a, b), a.name + " " + b.name).toBe(true);
+    }
+  });
+});
+describe("firmware", () => {
+  const s = defaults();
+  it("matches input.rs rows and layer priority", () => {
+    expect(
+      s.layers.map((row) =>
+        row
+          .slice(0, 30)
+          .map((k) => k.tap)
+          .join(""),
+      ),
+    ).toEqual([
+      "QWERTYUIOPASDFGHJKL;ZXCVBNM,./",
+      "123450[]'-6789=+[]\\/`~()_*.,;:",
+      '!@#$%{}[]^&*()_=+-|:~`\\<>?",./',
+      "F1F2F3F4F5F6Home↑EndPgUpF7F8F9F10F11F12←↓→PgDnEscTabBkspDelProfileLinkMacWindowsCtrlGUI",
+    ]);
+    expect(resolve(s, 33, [34])).toBe("0");
+    expect(resolve(s, 0, [34, 38])).toBe("!");
+    expect(resolve(s, 0, [34, 38, 37])).toBe("F1");
+    expect(resolve(s, 34, [], 299)).toBe("Space");
+    expect(resolve(s, 38, [], 300)).toBe("Symbols");
+    expect(resolve(s, 34, [], 300)).toBe("Numbers");
+  });
+  it("uses OS-specific voice and combo thresholds", () => {
+    expect(resolve(s, 32)).toBe("Ctrl+Option+Space");
+    expect(resolve({ ...s, mode: "Windows" }, 32, [], 300)).toBe("Ctrl+Shift");
+    expect(combo(s, 13, 16, 44)).toBe("Ctrl+Space");
+    expect(combo(s, 16, 13, 45)).toBeNull();
+    expect(serviceGesture([5, 9, 38], 4999, false, true)).toBeNull();
+    expect(serviceGesture([5, 9, 38], 5000, false, false)).toBeNull();
+    expect(serviceGesture([5, 9, 38], 5000, false, true)).toBe("shutdown");
+    expect(serviceGesture([25, 29, 38], 5000, true, false)).toBe("unlock");
+    expect(serviceGesture([25, 29, 38], 5000, false, true)).toBeNull();
+    expect(combo({ ...s, mode: "Windows" }, 16, 13, 0)).toBe("Win+Space");
+  });
+  it("maps motion and dial modifiers", () => {
+    expect([16, 17, 18].map((i) => resolve(s, i, [], 0, 499))).toEqual([
+      "Left",
+      "Middle",
+      "Right",
+    ]);
+    expect(resolve(s, 16, [], 0, 500)).toBe("J");
+    expect([[], [33], [33, 37]].map((v) => wheel(s, v))).toEqual([
+      "縦スクロール",
+      "横スクロール",
+      "音量",
+    ]);
+  });
+  it("retains fractional motion", () => {
+    const apply = rotation(s.pointer);
+    expect(apply(1, 0)).toEqual([0, 0]);
+    expect(apply(1, 0)).toEqual([1, 1]);
+    expect(
+      rotation({ ...s.pointer, swap: true, invert_y: true })(100, 0),
+    ).toEqual([57, -81]);
+  });
+  it("round trips a changed binding", () => {
+    const map = defaults();
+    map.layers[3][2].tap = "Esc";
+    expect(decode(encode(map))).toEqual(map);
+  });
+  it.each([
+    "{",
+    "{}",
+    encode(s).replace('"Q"', '"Script"'),
+    encode(s).replace("8192", "123"),
+    encode(s).replace('"version"', '"unknown"'),
+  ])("rejects invalid JSON %#", (json) => expect(() => decode(json)).toThrow());
+});
+describe("battery", () => {
+  it.each(chemistries)("%s monotonic", (kind) => {
+    let prev = 0;
+    for (let mv = 1000; mv <= 1600; mv++) {
+      const pct = battery(mv, kind).percent!;
+      expect(pct).toBeGreaterThanOrEqual(prev);
+      prev = pct;
+    }
+    expect(prev).toBe(100);
+  });
+  it("raw voltage thresholds", () => {
+    expect(battery(299, "NiMH", true).percent).toBeNull();
+    expect(battery(300, "NiMH", true).state).toBe("低残量");
+    expect(battery(1100, "NiMH").state).toBe("停止");
+    expect(battery(1101, "NiMH").state).toBe("低残量");
+    expect(battery(1149, "アルカリ").state).toBe("低残量");
+    expect(battery(1150, "アルカリ").state).toBe("正常");
+  });
+  it("evicts old samples", () => {
+    const avg = movingAverage(2);
+    expect([1, 3, 7].map(avg)).toEqual([1, 2, 5]);
+  });
+});
+describe("DFU", () => {
+  function setup() {
+    const t = new MockOmnisTransport();
+    const current = () => t.snapshot().update;
+    async function until(stage: Stage) {
+      for (let i = 0; i < 60 && current().stage !== stage; i++)
+        await t.advance();
+      expect(current().stage).toBe(stage);
+    }
+    return { t, current, until };
+  }
+  it("matches standard CRC32", () =>
+    expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926));
+  it("switches slots only after both images verify", async () => {
+    const { t, current, until } = setup();
+    for (const stage of ["usb", "left", "leftVerified", "right"] as const) {
+      await until(stage);
+      expect(current().slot).toBe("A");
+    }
+    await until("done");
+    expect(current().slot).toBe("B");
+    await t.reset();
+    expect(current().version).toBe("0.9.1");
+  });
+  it.each([
+    { fault: faults[1] },
+    { right: 1149 },
+    { left: 1100 },
+    { optical: 6 },
+    { link: "BLE" as const },
+  ])("blocks %o", async (patch) => {
+    const { t, current } = setup();
+    t.simulate(patch);
+    expect(blocked(t.snapshot().device)).toBeTruthy();
+    await t.advance();
+    expect(current().stage).toBe("check");
+  });
+  it.each([faults[4], faults[6]])("keeps slot A on %s", async (fault) => {
+    const { t, until, current } = setup();
+    t.simulate({ fault });
+    await until("rollback");
+    expect(current().slot).toBe("A");
+  });
+  it("rolls back on physical disconnect", async () => {
+    const { t, current, until } = setup();
+    await until("right");
+    expect(writing(current().stage)).toBe(true);
+    await t.disconnect();
+    expect(current().stage).toBe("rollback");
+  });
+  it("resumes in manual bootloader mode", async () => {
+    const { t, until } = setup();
+    t.simulate({ fault: faults[5] });
+    await until("manual");
+    await until("done");
+  });
+  it("notifies listeners and isolates reads", async () => {
+    const { t } = setup();
+    let calls = 0;
+    const stop = t.subscribe(() => calls++);
+    const s = await t.read();
+    s.mode = "Windows";
+    await t.write(s);
+    stop();
+    s.mode = "Mac";
+    expect((await t.read()).mode).toBe("Windows");
+    await t.disconnect();
+    expect(calls).toBe(1);
+    await expect(t.write(s)).rejects.toThrow();
+  });
+});

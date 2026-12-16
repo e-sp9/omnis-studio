@@ -1,0 +1,21 @@
+{
+  "name": "@omnis/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "build": "vite build",
+    "dev": "vite --strictPort --port 5174",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "react": "^19",
+    "@omnis/core": "workspace:*",
+    "react-dom": "^19",
+    "@omnis/ui": "workspace:*",
+    "@tauri-apps/api": "^2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

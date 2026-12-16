@@ -1,0 +1,13 @@
+{
+  "name": "@omnis/ui",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.tsx",
+  "scripts": {
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "react": "^19",
+    "@omnis/core": "workspace:*"
+  }
+}
