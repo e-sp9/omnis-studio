@@ -1,0 +1,17 @@
+{
+  "name": "omnis-studio",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "web": "pnpm --filter @omnis/web dev",
+    "desktop": "pnpm --filter @omnis/desktop dev"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^8",
+    "vitest": "^4",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "prettier": "^3"
+  }
+}

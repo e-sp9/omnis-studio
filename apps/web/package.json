@@ -1,0 +1,16 @@
+{
+  "name": "@omnis/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "build": "vite build",
+    "dev": "vite --strictPort --port 5173"
+  },
+  "dependencies": {
+    "react": "^19",
+    "@omnis/core": "workspace:*",
+    "react-dom": "^19",
+    "@omnis/ui": "workspace:*"
+  }
+}

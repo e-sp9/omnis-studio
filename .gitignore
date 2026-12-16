@@ -10,3 +10,4 @@ src-tauri/target/
 coverage/
 playwright-report/
 test-results/
+**/src-tauri/gen/

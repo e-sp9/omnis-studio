@@ -1,0 +1,150 @@
+* {
+  box-sizing: border-box;
+}
+body,
+button,
+input,
+select {
+  font:
+    14px -apple-system,
+    BlinkMacSystemFont,
+    "Helvetica Neue",
+    "Hiragino Sans",
+    sans-serif;
+  color: #202326;
+}
+button,
+select,
+input:not([type="checkbox"], [type="range"]) {
+  border: 1px solid #ced1d2;
+  background: #fff;
+  padding: 9px 14px;
+  border-radius: 7px;
+}
+button,
+select,
+input[type="checkbox"],
+input[type="range"],
+.board [role="button"] {
+  cursor: pointer;
+}
+button:hover:not(:disabled),
+select:hover {
+  background: #f2f2f1;
+  border-color: #85898c;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary,
+button.primary:hover {
+  background: #25292c;
+  color: white;
+  border-color: #25292c;
+}
+button.primary:hover {
+  background: #464b4e;
+}
+input,
+meter,
+progress {
+  accent-color: #a4542f;
+}
+.brand,
+.line,
+.cells,
+.cells > div,
+.tabs,
+.guide {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  font-size: 21px;
+  letter-spacing: -0.8px;
+  gap: 5px;
+}
+.brand i {
+  width: 24px;
+  height: 24px;
+  border: 6px solid;
+  border-radius: 50%;
+  clip-path: polygon(
+    0 0,
+    45% 0,
+    45% 100%,
+    55% 100%,
+    55% 0,
+    100% 0,
+    100% 100%,
+    0 100%
+  );
+  margin-right: 5px;
+}
+.brand span {
+  font-weight: 400;
+}
+.line,
+.guide {
+  justify-content: space-between;
+  gap: 12px;
+}
+.tabs {
+  padding: 4px;
+  background: #e7e9ea;
+  border-radius: 9px;
+  gap: 2px;
+}
+.tabs button {
+  background: transparent;
+  border: none;
+  color: #555c62;
+  padding: 8px 15px;
+  font-weight: 500;
+}
+.tabs button[aria-pressed="true"] {
+  background: white;
+  color: #16191b;
+  box-shadow: 0 1px 4px #0002;
+}
+.board {
+  display: block;
+  width: 100%;
+  font-family: Arial, sans-serif;
+}
+.board [role="button"]:is(:hover, :focus-visible, [aria-pressed="true"]) .rim {
+  stroke: #dc8048;
+  stroke-width: 0.85;
+}
+.board [role="button"][aria-pressed="true"] rect:nth-child(2) {
+  fill: #824627;
+}
+.cells {
+  gap: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.cells > div {
+  gap: 7px;
+}
+.cells b,
+.guide,
+small {
+  font-size: 12px;
+  color: #5a6066;
+}
+.cells meter {
+  width: 32px;
+  height: 15px;
+}
+meter::-webkit-meter-optimum-value {
+  background: #357562;
+}
+.low,
+.low small {
+  color: #a44218;
+}
+.guide {
+  flex-wrap: wrap;
+  line-height: 1.6;
+}

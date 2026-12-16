@@ -1,0 +1,46 @@
+{
+  "productName": "Omnis Studio",
+  "identifier": "dev.omnis.studio",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5174",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "devCsp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5174"
+    },
+    "windows": [
+      {
+        "label": "tray",
+        "width": 368,
+        "height": 448,
+        "transparent": true,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true
+      },
+      {
+        "label": "hud",
+        "url": "index.html?hud",
+        "width": 1000,
+        "height": 472,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "focus": false,
+        "focusable": false,
+        "alwaysOnTop": true,
+        "center": true,
+        "skipTaskbar": true
+      }
+    ]
+  },
+  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+}
