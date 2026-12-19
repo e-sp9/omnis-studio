@@ -228,8 +228,8 @@ export function firmwareModel(st: Studio): Model {
   };
 }
 
-// Shown instead of the usual note when another tab replaced the saved changes
-export const otherTabNote = "別のタブが、保存してある未書き込みの変更を書き換えました。再読み込みすると、このタブの変更は消えます";
+// Shown instead of the usual note when another tab saved different changes
+export const otherTabNote = "別のタブで未書き込みの変更が更新されました。再読み込みすると、別のタブの内容に置き換わります";
 
 export function Band({ st }: { st: Studio }) {
   const m = st.ui.view === "firmware" ? firmwareModel(st) : keymapModel(st);

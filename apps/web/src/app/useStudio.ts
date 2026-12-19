@@ -17,6 +17,7 @@ import {
   restoreDraft,
   runWrite,
   saveDraft,
+  sameDraft,
   sync,
   transferring,
   type FocusKind,
@@ -150,6 +151,8 @@ export function useStudio() {
   uiRef.current = ui;
   const sRef = useRef(s);
   sRef.current = s;
+  // A modifier held down on its own while "press a key to assign" waits
+  const alone = useRef<string | null>(null);
 
   const linked = ui.conn === "device" && snap.device.link !== "未接続";
   const supported = ui.browser === "auto" ? backend.supported() : ui.browser === "ok";
@@ -203,18 +206,23 @@ export function useStudio() {
     if (s.attached && !linked) dispatch({ type: "detach" });
   }, [s.attached, linked]);
 
-  // Keep unwritten edits across a reload
+  // Keep unwritten edits across a reload. What is saved already (restored
+  // on opening, or saved by another tab) is not saved again, so opening a
+  // second tab does not look like a change to the first.
   useEffect(() => {
-    store.set("draft", saveDraft(s.device, s.draft));
+    if (!sameDraft(store.get("draft"), s.device, s.draft)) store.set("draft", saveDraft(s.device, s.draft));
     // This tab's changes are the saved ones again
     if (uiRef.current.otherTab) setUI({ otherTab: false });
   }, [s.device, s.draft]);
 
-  // Another tab saved its own unwritten edits; the last tab to save wins,
+  // Another tab saved different unwritten edits; the last tab to save wins,
   // so say so instead of letting one tab silently replace the other
   useEffect(() => {
     const on = (e: StorageEvent) => {
-      if (e.key === KEY + "draft" && pending(sRef.current).length) setUI({ otherTab: true });
+      if (e.key !== KEY + "draft") return;
+      const st = sRef.current;
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft);
+      if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
     return () => window.removeEventListener("storage", on);
@@ -397,17 +405,50 @@ export function useStudio() {
 
   // Keyboard: capture, shortcuts, and choosing the key to edit by pressing it
   useEffect(() => {
+    // "Press a key to assign". True while waiting, so nothing else runs.
+    function capture(e: KeyboardEvent | null) {
+      const u = uiRef.current;
+      if (!u.capture || typeof u.sel !== "number") {
+        alone.current = null;
+        return false;
+      }
+      const c = captureKey(
+        e
+          ? {
+              type: e.type === "keyup" ? "keyup" : "keydown",
+              key: e.key,
+              keyCode: e.keyCode,
+              isComposing: e.isComposing,
+              repeat: e.repeat,
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              altKey: e.altKey,
+              shiftKey: e.shiftKey,
+            }
+          : { type: "blur", key: "" },
+        alone.current,
+      );
+      alone.current = c.alone;
+      if (c.kind === "cancel") {
+        e?.preventDefault();
+        setUI({ capture: false });
+      } else if (c.kind === "assign" && actionSet.has(c.action)) {
+        e?.preventDefault();
+        act.assign(c.action);
+      }
+      return true;
+    }
+    function onKeyUp(e: KeyboardEvent) {
+      capture(e);
+    }
+    // Switching windows (Cmd+Tab, Alt+Tab) releases the modifier elsewhere
+    function onBlur() {
+      capture(null);
+    }
     function onKey(e: KeyboardEvent) {
       const u = uiRef.current,
         st = sRef.current;
-      if (u.capture && typeof u.sel === "number") {
-        const c = captureKey(e);
-        if (c.kind === "pass") return;
-        e.preventDefault();
-        if (c.kind === "cancel") return setUI({ capture: false });
-        if (actionSet.has(c.action)) act.assign(c.action);
-        return;
-      }
+      if (capture(e)) return;
       if (e.defaultPrevented || e.isComposing) return;
       const mod = e.metaKey || e.ctrlKey;
       const typing = focusKind() === "text";
@@ -460,7 +501,13 @@ export function useStudio() {
       }
     }
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   });
 
   return { ui, s, snap, linked, supported, kb, release, releaseError, reduce, act, speed };

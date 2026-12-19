@@ -84,6 +84,18 @@ describe("choosing a key by pressing it", () => {
 });
 
 describe("pressing a key to assign it", () => {
+  type Ev = Parameters<typeof captureKey>[0];
+  const down = (key: string, mods: Partial<Ev> = {}): Ev => ({ type: "keydown", key, ...mods });
+  const up = (key: string, mods: Partial<Ev> = {}): Ev => ({ type: "keyup", key, ...mods });
+  // Feed events in order, the way a browser sends them; collect each result
+  const run = (events: Ev[]) => {
+    let alone: string | null = null;
+    return events.map((e) => {
+      const c = captureKey(e, alone);
+      alone = c.alone;
+      return c.kind === "assign" ? c.action : c.kind;
+    });
+  };
   it.each([
     [{ key: "r", metaKey: true }, "pass"],
     [{ key: "r", ctrlKey: true }, "pass"],
@@ -92,12 +104,45 @@ describe("pressing a key to assign it", () => {
     [{ key: "Process", keyCode: 229 }, "pass"],
     [{ key: "a", repeat: true }, "pass"],
     [{ key: "Escape" }, "cancel"],
-  ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey(input)).toEqual({ kind }));
-  it("assigns plain keys and modifiers on their own", () => {
-    expect(captureKey({ key: "q" })).toEqual({ kind: "assign", action: "Q" });
-    expect(captureKey({ key: "Tab" })).toEqual({ kind: "assign", action: "Tab" });
-    expect(captureKey({ key: " " })).toEqual({ kind: "assign", action: "Space" });
-    expect(captureKey({ key: "Meta", metaKey: true })).toEqual({ kind: "assign", action: "GUI" });
-    expect(captureKey({ key: "Control", ctrlKey: true })).toEqual({ kind: "assign", action: "Ctrl" });
+  ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey({ type: "keydown", ...input }, null)).toMatchObject({ kind }));
+  it("assigns plain keys", () => {
+    expect(run([down("q")])).toEqual(["Q"]);
+    expect(run([down("Tab")])).toEqual(["Tab"]);
+    expect(run([down(" ")])).toEqual(["Space"]);
+  });
+  it("passes shortcuts through in the order a browser sends them", () => {
+    // Cmd+R, Ctrl+C, Option+Q, Cmd+Shift+R: no key down is taken, nothing is assigned
+    expect(run([down("Meta", { metaKey: true }), down("r", { metaKey: true }), up("r", { metaKey: true }), up("Meta")])).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(run([down("Control", { ctrlKey: true }), down("c", { ctrlKey: true }), up("c", { ctrlKey: true }), up("Control")])).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(run([down("Alt", { altKey: true }), down("œ", { altKey: true }), up("œ", { altKey: true }), up("Alt")])).toEqual(["pass", "pass", "pass", "pass"]);
+    expect(
+      run([
+        down("Meta", { metaKey: true }),
+        down("Shift", { metaKey: true, shiftKey: true }),
+        down("r", { metaKey: true, shiftKey: true }),
+        up("Shift", { metaKey: true }),
+        up("Meta"),
+      ]),
+    ).toEqual(["pass", "pass", "pass", "pass", "pass"]);
+  });
+  it("assigns the character Shift types, never Shift itself", () => {
+    expect(run([down("Shift", { shiftKey: true }), down("!", { shiftKey: true }), up("!", { shiftKey: true }), up("Shift")])).toEqual(["pass", "!", "pass", "pass"]);
+    expect(run([down("Shift", { shiftKey: true }), down("?", { shiftKey: true }), up("Shift")])).toEqual(["pass", "?", "pass"]);
+    expect(run([down("Shift", { shiftKey: true }), down("A", { shiftKey: true }), up("Shift")])).toEqual(["pass", "A", "pass"]);
+  });
+  it("assigns a modifier pressed and released on its own, on release", () => {
+    expect(run([down("Shift", { shiftKey: true }), up("Shift")])).toEqual(["pass", "Shift"]);
+    expect(run([down("Meta", { metaKey: true }), up("Meta")])).toEqual(["pass", "GUI"]);
+    expect(run([down("Control", { ctrlKey: true }), up("Control")])).toEqual(["pass", "Ctrl"]);
+    expect(run([down("Alt", { altKey: true }), up("Alt")])).toEqual(["pass", "Alt"]);
+    // Holding it down long enough to repeat still counts
+    expect(run([down("Meta", { metaKey: true }), down("Meta", { metaKey: true, repeat: true }), up("Meta")])).toEqual(["pass", "pass", "GUI"]);
+  });
+  it("forgets a modifier held on its own after composition, Escape or a window switch", () => {
+    expect(run([down("Shift", { shiftKey: true }), down("Process", { keyCode: 229 }), up("Shift")])).toEqual(["pass", "pass", "pass"]);
+    expect(run([down("Meta", { metaKey: true }), down("Escape", { metaKey: true }), up("Meta")])).toEqual(["pass", "cancel", "pass"]);
+    expect(run([down("Meta", { metaKey: true }), { type: "blur", key: "" }, up("Meta")])).toEqual(["pass", "pass", "pass"]);
+    // Releasing a different modifier does not assign the first one
+    expect(run([down("Control", { ctrlKey: true }), down("Shift", { ctrlKey: true, shiftKey: true }), up("Shift", { ctrlKey: true }), up("Control")])).toEqual(["pass", "pass", "pass", "pass"]);
   });
 });

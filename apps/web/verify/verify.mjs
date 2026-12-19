@@ -150,13 +150,25 @@ if (!quick) {
     t1024,
   );
   gate(
-    "focus never falls to <body> (drawer closed, connected, update finished) and follows a picked key",
-    [r2, r2w].every((x) => x.focusAfterDrawerEscape === "device" && x.focusAfterConnect !== "body" && x.focusAfterUpdate !== "body" && x.focusFollowsPick === "1"),
-    { "1024x768": { drawer: r2.focusAfterDrawerEscape, connect: r2.focusAfterConnect, update: r2.focusAfterUpdate, pick: r2.focusFollowsPick } },
+    "focus never falls to <body> (drawer closed, connected, update finished: badge 完了, focus on the band's message) and follows a picked key",
+    [r2, r2w].every((x) => x.focusAfterDrawerEscape === "device" && x.focusAfterConnect !== "body" && x.badgeAtFocusAfterUpdate === "完了" && x.focusAfterUpdate === "bmsg" && x.focusFollowsPick === "1"),
+    { "1024x768": { drawer: r2.focusAfterDrawerEscape, connect: r2.focusAfterConnect, update: r2.focusAfterUpdate, badge: r2.badgeAtFocusAfterUpdate, pick: r2.focusFollowsPick } },
   );
-  gate("press-a-key-to-assign leaves shortcuts and IME alone", r2.captureLeavesAlone.every((x) => !x.prevented && x.label === "Q"), { captureLeavesAlone: r2.captureLeavesAlone });
+  gate(
+    "press-a-key-to-assign, real key order: shortcuts and IME pass and waiting goes on; Shift+1 and Shift+/ assign ! and ?; Shift and Cmd alone are assigned on release",
+    [r2, r2w].every(
+      (x) =>
+        x.captureLeavesAlone.every((c) => c.label === "Q" && c.waiting && c.prevented.length === 0 && c.events > 0) &&
+        x.captureAssigns.map((c) => `${c.label}:${c.waiting}:${c.prevented.join("+")}`).join(" ") === "!:false:keydown ! ?:false:keydown ? Shift:false:keyup Shift Cmd:false:keyup Meta",
+    ),
+    { "1024x768": { leavesAlone: r2.captureLeavesAlone, assigns: r2.captureAssigns } },
+  );
   gate("disconnecting keeps unwritten changes; ending a trial with changes asks first", r2.disconnectKeeps.unwritten === 1 && r2.endTrialAsks.asked === 1 && r2.endTrialAsks.keptAfterCancel === 1, { disconnect: r2.disconnectKeeps, endTrial: r2.endTrialAsks });
-  gate("another tab replacing the saved changes is announced", r2.otherTabNote === true, { otherTabNote: r2.otherTabNote });
+  gate(
+    "another tab: opening it says nothing to this one; saving different changes there is announced here",
+    [r2, r2w].every((x) => x.otherTabOpenOnly.note === false && x.otherTabOpenOnly.restoredInOther === 1 && x.otherTabNote === true && x.otherTabErrors.length === 0),
+    { "1024x768": { openOnly: r2.otherTabOpenOnly, announced: r2.otherTabNote, text: r2.otherTabText, errors: r2.otherTabErrors } },
+  );
   gate("the palette is one Tab stop; arrow keys move inside it", r2.paletteTabStops.stops === 1 && r2.paletteTabStops.right !== r2.paletteTabStops.from && !!r2.paletteTabStops.down, r2.paletteTabStops);
   const small = report.smallScreens ?? [];
   gate("small screens: FIRMWARE and the connection chip can be pressed", small.length > 0 && small.every((x) => x.ok), { small });
@@ -335,7 +347,7 @@ async function runViewport(w, h) {
   await shot("13-firmware-left-updating", { check: false });
   await until(() => /右手 ([4-9]\d)%/.test(document.querySelector("#fwtag")?.textContent ?? ""), null, 30000);
   await shot("14-firmware-right-wireless", { check: false });
-  await until(() => /完了/.test(document.querySelector(".band").textContent), null, 30000);
+  await until(() => [...document.querySelectorAll(".band .btag")].some((t) => t.textContent.trim() === "完了"), null, 30000);
   if (!/0\.9\.1 · UP TO DATE/.test(await page.textContent(".sub"))) throw new Error("firmware did not finish");
   steps.clicksBetweenStartAndDone = 0;
   await page.evaluate(() => (document.querySelector("details.tech").open = true));
@@ -504,7 +516,7 @@ async function runViewport(w, h) {
   await until(() => /手動で切り替え/.test(document.querySelector(".band").textContent));
   await shot("38-firmware-manual-recovery");
   await page.click("[data-act=fwmanual]");
-  await until(() => /完了/.test(document.querySelector(".band").textContent), null, 30000);
+  await until(() => [...document.querySelectorAll(".band .btag")].some((t) => t.textContent.trim() === "完了"), null, 30000);
   // Unwritten edits survive a reload; broken saved data is discarded with a reason
   await page.goto(URL0 + "/?demo=trial");
   await page.click('[data-key="9"]');
@@ -652,23 +664,54 @@ async function roundTwo(page, v, steps, until) {
   await until(() => /準備完了/.test(document.querySelector(".band").textContent));
   await page.focus(".band [data-act=fwstart]");
   await page.keyboard.press("Enter");
-  await until(() => /完了/.test(document.querySelector(".band").textContent), null, 30000);
+  await until(() => [...document.querySelectorAll(".band .btag")].some((t) => t.textContent.trim() === "完了"), null, 30000);
   await page.waitForTimeout(150);
   steps.focusAfterUpdate = await active();
-  // m9: while waiting for "press a key to assign", shortcuts and IME pass through
+  steps.badgeAtFocusAfterUpdate = await page.evaluate(() => [...document.querySelectorAll(".band .btag:not(.ghost)")].map((t) => t.textContent.trim()).join(" "));
+  // m9, R2-2: "press a key to assign" with keys sent the way a browser sends
+  // them (the modifier goes down first). Shortcuts pass and waiting goes on;
+  // Shift+1 assigns "!"; a modifier pressed on its own is assigned on release.
   await page.goto(URL0 + "/?demo=connected");
   await until(() => document.querySelector("[data-act=live]"));
-  await page.click('[data-key="0"]');
-  await page.click("[data-act=capture]");
-  steps.captureLeavesAlone = await page.evaluate(() => {
-    const press = (init) => {
-      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-      document.body.dispatchEvent(e);
-      return { key: init.key, prevented: e.defaultPrevented, label: document.querySelector('[data-key="0"]').dataset.label };
-    };
-    return [press({ key: "r", metaKey: true }), press({ key: "r", ctrlKey: true }), press({ key: "a", isComposing: true })];
+  if ((await page.getAttribute("[data-act=live]", "aria-checked")) === "true") await page.click("[data-act=live]");
+  await page.evaluate(() => {
+    window.__keys = [];
+    // After the page's own handlers, so defaultPrevented is final
+    for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => window.__keys.push({ type, key: e.key, prevented: e.defaultPrevented }));
   });
-  await page.keyboard.press("Escape");
+  await page.click('[data-key="0"]');
+  const capturePress = async (combo, send) => {
+    await page.click("[data-act=capture]");
+    await page.evaluate(() => (window.__keys = []));
+    await send();
+    await page.waitForTimeout(150);
+    const r = {
+      combo,
+      label: await page.getAttribute('[data-key="0"]', "data-label"),
+      waiting: (await page.getAttribute("[data-act=capture]", "aria-pressed")) === "true",
+      prevented: await page.evaluate(() => window.__keys.filter((k) => k.prevented).map((k) => `${k.type} ${k.key}`)),
+      events: await page.evaluate(() => window.__keys.length),
+    };
+    if (r.waiting) await page.keyboard.press("Escape");
+    if (r.label !== "Q") await page.click('.pk[data-v="Q"]');
+    return r;
+  };
+  steps.captureLeavesAlone = [];
+  for (const combo of ["Meta+r", "Control+c", "Alt+q", "Meta+Shift+r"]) steps.captureLeavesAlone.push(await capturePress(combo, () => page.keyboard.press(combo)));
+  const cdp = await page.context().newCDPSession(page);
+  steps.captureLeavesAlone.push(
+    await capturePress("IME composition", async () => {
+      await cdp.send("Input.imeSetComposition", { selectionStart: 1, selectionEnd: 1, text: "か" });
+      await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "a", isComposing: true })));
+    }),
+  );
+  await cdp.detach();
+  steps.captureAssigns = [];
+  // Shift+Digit1 is Shift+1 on a US layout: the key comes as "!", as in a browser
+  for (const combo of ["Shift+Digit1", "Shift+Slash", "Shift", "Meta"]) steps.captureAssigns.push(await capturePress(combo, () => page.keyboard.press(combo)));
+  // Back to where the next checks start: key 0 chosen, nothing waiting
+  if ((await page.getAttribute("[data-act=capture]", "aria-pressed")) === "true") await page.keyboard.press("Escape");
+  if (!(await page.$('[data-key="0"][aria-pressed="true"]'))) await page.click('[data-key="0"]');
   // n7: the palette is one Tab stop and arrow keys move inside it
   const stops = await page.locator('.pal [tabindex="0"]').count();
   await page.focus('.pal [tabindex="0"]');
@@ -700,18 +743,27 @@ async function roundTwo(page, v, steps, until) {
   await page.click(".drawer [data-act=endtrial]");
   await page.click(".drawer [data-act=endtrial-confirm]");
   steps.endTrialAsks = { asked, keptAfterCancel: kept, afterConfirm: (await page.textContent(".band")).slice(0, 40) };
-  // m10: another tab saving its own unwritten changes is announced
+  // m10, R2-3: a second tab that only opens (and restores the same changes)
+  // says nothing to the first; one that saves different changes is announced
   await page.goto(URL0 + "/?demo=trial");
   await page.click('[data-key="3"]');
   await page.click('.pk[data-v="Esc"]');
   const other = await page.context().newPage();
-  await other.goto(URL0 + "/?demo=trial");
-  await other.waitForSelector(".band");
+  const otherErrors = [];
+  other.on("pageerror", (e) => otherErrors.push(String(e)));
+  other.on("console", (m) => m.type() === "error" && otherErrors.push(m.text()));
+  await other.goto(URL0 + "/");
+  await other.waitForSelector(".board .is-changed");
+  await other.waitForTimeout(300);
+  await page.waitForTimeout(300);
+  steps.otherTabOpenOnly = { note: /別のタブ/.test(await page.textContent(".band")), restoredInOther: await other.locator(".board .is-changed").count() };
   await other.click('[data-key="4"]');
   await other.click('.pk[data-v="Tab"]');
-  await other.close();
   await page.waitForTimeout(300);
   steps.otherTabNote = /別のタブ/.test(await page.textContent(".band"));
+  steps.otherTabText = await page.textContent(".band .bmsg small");
+  steps.otherTabErrors = otherErrors;
+  await other.close();
   await page.evaluate(() => localStorage.clear());
 }
 

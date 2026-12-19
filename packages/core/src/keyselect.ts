@@ -162,13 +162,31 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
   };
 }
 
-// "Press a key to assign": what a key press while waiting means. Shortcuts
-// (Cmd, Ctrl or Alt held), IME composition and key repeat pass through to
-// the browser and the page, the same as when nothing is waiting.
+// "Press a key to assign": what a key event while waiting means.
+// - A modifier (Cmd, Ctrl, Option, Shift) is assigned when it is released
+//   without any other key, composition or window switch in between. Its
+//   key down is left to the browser, because it usually starts a shortcut.
+// - Shortcuts (Cmd, Ctrl or Option held), IME composition and key repeat
+//   pass through to the browser and the page, the same as when nothing is
+//   waiting. Waiting goes on.
+// - With only Shift held, the character it types is assigned (Shift+1 is
+//   "!"), never Shift itself.
+// `alone` is the modifier that is down on its own, kept by the caller
+// between events; every result says what it becomes.
+export type CaptureInput = KeyInput & {
+  type: "keydown" | "keyup" | "blur";
+  shiftKey?: boolean;
+};
 export type Capture =
   | { kind: "pass" }
   | { kind: "cancel" }
   | { kind: "assign"; action: string };
+const modifiers: Record<string, string> = {
+  Meta: "GUI",
+  Control: "Ctrl",
+  Alt: "Alt",
+  Shift: "Shift",
+};
 const captureNames: Record<string, string> = {
   Backspace: "Bksp",
   Delete: "Del",
@@ -179,17 +197,28 @@ const captureNames: Record<string, string> = {
   ArrowDown: "↓",
   PageUp: "PgUp",
   PageDown: "PgDn",
-  Control: "Ctrl",
-  Meta: "GUI",
 };
-export function captureKey(e: KeyInput & { shiftKey?: boolean }): Capture {
-  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return { kind: "pass" };
-  if (e.repeat) return { kind: "pass" };
-  if (e.key === "Escape") return { kind: "cancel" };
-  // A modifier on its own can be assigned (Ctrl, Cmd as GUI, Shift, Alt)
-  if (["Control", "Meta", "Shift", "Alt"].includes(e.key))
-    return { kind: "assign", action: e.key === "Shift" ? "Shift" : e.key === "Alt" ? "Alt" : captureNames[e.key] };
-  if (e.ctrlKey || e.metaKey || e.altKey) return { kind: "pass" };
+// Modifiers held besides `key` itself
+function othersHeld(e: CaptureInput) {
+  const held = { Meta: e.metaKey, Control: e.ctrlKey, Alt: e.altKey, Shift: e.shiftKey };
+  return Object.entries(held).some(([k, on]) => k !== e.key && on);
+}
+export function captureKey(
+  e: CaptureInput,
+  alone: string | null,
+): Capture & { alone: string | null } {
+  const pass = (next: string | null) => ({ kind: "pass" as const, alone: next });
+  if (e.type === "blur") return pass(null);
+  if (e.type === "keyup") {
+    if (Object.hasOwn(modifiers, e.key) && alone === e.key)
+      return { kind: "assign", action: modifiers[e.key], alone: null };
+    return pass(alone);
+  }
+  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return pass(null);
+  if (e.repeat) return pass(alone);
+  if (e.key === "Escape") return { kind: "cancel", alone: null };
+  if (Object.hasOwn(modifiers, e.key)) return pass(othersHeld(e) ? null : e.key);
+  if (e.ctrlKey || e.metaKey || e.altKey) return pass(null);
   const action = captureNames[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  return { kind: "assign", action };
+  return { kind: "assign", action, alone: null };
 }

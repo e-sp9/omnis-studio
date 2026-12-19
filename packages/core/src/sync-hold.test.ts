@@ -1,6 +1,7 @@
 // Round 2 review, M1 and M2: when live writing holds and when it resumes.
 import { describe, expect, it } from "vitest";
 import { defaults, initialSync, pending, sync, unitKey, type Settings, type SyncState } from "./index";
+import { randomRun } from "./sync-random";
 
 const assign = (s: Settings, layer: number, id: number, tap: string) => {
   const next = structuredClone(s);
@@ -124,4 +125,68 @@ describe("attaching while attached", () => {
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
     expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
   });
+});
+
+describe("Round 2 review, R2-1: a write that lands after the queue was emptied", () => {
+  it("holds live writing when the landed unit is left unwritten", () => {
+    let s = sync(live(), { type: "edit", draft: assign(defaults(), 0, 0, "Esc") });
+    // Set back while Q → Esc is in flight, then live writing off and on
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Q") });
+    s = sync(s, { type: "mode", mode: "batch" });
+    s = sync(s, { type: "mode", mode: "live" });
+    expect(s.held).toBe(false);
+    s = ok(s);
+    // The keyboard has Esc, the screen has Q: one unwritten change, held
+    expect(keys(s)).toEqual(["key:0:0"]);
+    expect(s.held).toBe(true);
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
+    expect(s.writing).toBeNull();
+    expect(keys(s)).toEqual(["key:0:0", "key:0:1"]);
+  });
+  it("holds when a commit and a live change finish after the landed unit", () => {
+    // A is in flight; the defaults set it back; B waits; the commit writes B;
+    // C is a live change; then A lands, and B and C are written
+    let s = sync(live(), { type: "edit", draft: assign(defaults(), 0, 0, "Esc") });
+    s = sync(s, { type: "edit", draft: defaults(), bulk: true });
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
+    s = sync(s, { type: "commit" });
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 2, "Del") });
+    while (s.writing) s = ok(s);
+    expect(keys(s)).toEqual(["key:0:0"]);
+    expect(s.held).toBe(true);
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 3, "Bksp") });
+    expect(s.writing).toBeNull();
+  });
+});
+
+describe("Round 2 review, R2-5: the failure goes when its change is no longer unwritten", () => {
+  it("M2x: keeps the hold for the other change and drops the failure", () => {
+    // W → Tab times out; E → Del waits because writing is held
+    let s = timeout(sync(live(), { type: "edit", draft: assign(defaults(), 0, 1, "Tab") }));
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 2, "Del") });
+    expect(s.writing).toBeNull();
+    expect(s.failure?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
+    // W goes back
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "W") });
+    expect(keys(s)).toEqual(["key:0:2"]);
+    expect(s.failure).toBeNull();
+    expect(s.held).toBe(true);
+    expect(s.writing).toBeNull();
+    // Writing the rest resumes live writing
+    s = ok(sync(s, { type: "commit" }));
+    expect(keys(s)).toEqual([]);
+    expect(s.held).toBe(false);
+  });
+});
+
+describe("Round 2 review, R2-1: random sequences", () => {
+  it("keeps the live writing rules over 4,000 seeds of 40 steps", () => {
+    const failed: string[] = [];
+    for (let seed = 1; seed <= 4000; seed++) {
+      const p = randomRun(seed);
+      if (p) failed.push(p);
+    }
+    console.log(`random sequences: ${4000 - failed.length} of 4000 seeds passed`);
+    expect(failed).toEqual([]);
+  }, 60_000);
 });

@@ -8,6 +8,7 @@ import {
   rebase,
   restoreDraft,
   runWrite,
+  sameDraft,
   saveDraft,
   sync,
   unitKey,
@@ -288,5 +289,16 @@ describe("unwritten edits across a reload", () => {
     const r = restoreDraft(text);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toContain(why);
+  });  it("tells the same edits saved again from different ones (R2-3)", () => {
+    const edited = assign(defaults(), 0, 0, "Esc");
+    const text = saveDraft(defaults(), edited, new Date(0));
+    // A second tab restored this and would save it again with a new time
+    expect(sameDraft(text, defaults(), structuredClone(edited))).toBe(true);
+    expect(sameDraft(saveDraft(defaults(), edited, new Date(1)), defaults(), edited)).toBe(true);
+    expect(sameDraft(text, defaults(), assign(edited, 0, 1, "Tab"))).toBe(false);
+    expect(sameDraft(text, assign(defaults(), 0, 9, "Bksp"), edited)).toBe(false);
+    expect(sameDraft(null, defaults(), edited)).toBe(false);
+    expect(sameDraft(null, defaults(), defaults())).toBe(true);
+    expect(sameDraft("{", defaults(), edited)).toBe(false);
   });
 });

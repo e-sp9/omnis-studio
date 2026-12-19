@@ -24,7 +24,10 @@ import type { Settings } from "./settings";
 // - The hold ends when nothing is unwritten any more (the changes were
 //   written, set back or discarded), or when the person presses write
 //   ("commit"), which writes everything that is unwritten.
-// - A failed write keeps the change unwritten and records the reason.
+// - Whenever nothing is on its way in live mode, anything unwritten holds
+//   live writing, whatever path left it unwritten.
+// - A failed write keeps the change unwritten and records the reason. The
+//   reason goes once that change is no longer unwritten.
 export type SyncMode = "live" | "batch";
 
 export type Write = {
@@ -141,11 +144,27 @@ function settle(s: SyncState): SyncState {
   };
 }
 
-// Once nothing is unwritten and nothing is on its way, a failure no longer
-// describes anything on screen and live writing resumes.
+// Once nothing is on its way, the hold and the failure follow what is
+// unwritten:
+// - nothing unwritten: the failure no longer describes anything on screen
+//   and live writing resumes
+// - the failed unit is no longer unwritten but others are: only the failure
+//   goes; the hold stays
+// - live and attached with something unwritten: held. A write that was in
+//   flight while the queue was emptied (a bulk change, a mode switch) can
+//   land after the screen moved on, leaving its unit unwritten.
 function release(s: SyncState): SyncState {
-  if (s.writing || s.queue.length || pending(s).length) return s;
-  return s.held || s.failure ? { ...s, held: false, failure: null } : s;
+  if (s.writing || s.queue.length) return s;
+  const left = pending(s);
+  if (!left.length)
+    return s.held || s.failure ? { ...s, held: false, failure: null } : s;
+  let next = s;
+  const f = s.failure;
+  if (f && !left.some((u) => unitKey(u) === unitKey(f.unit)))
+    next = { ...next, failure: null };
+  if (next.attached && next.mode === "live" && !next.held)
+    next = { ...next, held: true };
+  return next;
 }
 
 // Start the next write if nothing is in flight

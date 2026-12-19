@@ -45,3 +45,12 @@ export function restoreDraft(text: string): Restored {
   if (count === 0) return { ok: false, reason: "保存データに変更がありません。" };
   return { ok: true, saved: r.data, count };
 }
+
+// Whether `text` holds these same edits made against the same origin.
+// Restoring and saving again only changes `savedAt`; another tab compares
+// with this to tell a real change from a tab that just opened.
+export function sameDraft(text: string | null, origin: Settings, draft: Settings) {
+  if (text === null) return diff(origin, draft).length === 0;
+  const r = restoreDraft(text);
+  return r.ok && diff(r.saved.origin, origin).length === 0 && diff(r.saved.draft, draft).length === 0;
+}

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { defaults, initial, initialSync, sync, type Settings, type Snapshot, type SyncState } from "@omnis/core";
+import { defaults, initial, initialSync, pending, sync, writesLive, type Settings, type Snapshot, type SyncState } from "@omnis/core";
+// Test helper from core, not part of its exports
+import { randomRun } from "../../../../packages/core/src/sync-random";
 import { firmwareModel, keymapModel } from "./Band";
 import type { Studio } from "./useStudio";
 
@@ -99,6 +101,37 @@ describe("band after the review fixes (M1, M2)", () => {
     expect(text(m)).toContain("変えるとすぐ書き込みます");
     expect(ids(m).filter((a) => a !== "undo")).toEqual([]);
   });
+});
+
+describe("band after the review fixes (R2-1, R2-5)", () => {
+  it("M2x: shows the plain hold once the failed change is set back and another remains", () => {
+    let s = sync(attached(), { type: "edit", draft: assign(defaults(), 1, "Tab") });
+    s = sync(s, { type: "failed", id: s.writing!.id, reason: "キーボードから応答がありませんでした（時間切れ）。" });
+    s = sync(s, { type: "edit", draft: assign(s.draft, 2, "Del") });
+    s = sync(s, { type: "edit", draft: assign(s.draft, 1, "W") });
+    const m = keymapModel(studio(s));
+    expect(m.tag).toBe("未書き込み 1");
+    expect(text(m)).toBe("E → Del");
+    expect(m.small).toBe("自動では書き込んでいません。まとめて書き込むと、即時反映に戻ります");
+    expect(ids(m)).toEqual(["discard", "write*"]);
+  });
+  it("matches what the band says and offers to what live writing does, over 4,000 random sequences", () => {
+    const failed: string[] = [];
+    for (let seed = 1; seed <= 4000; seed++) {
+      const p = randomRun(seed, (s, where) => {
+        const n = pending(s).length;
+        const m = keymapModel(studio(s));
+        const acts = ids(m).map((a) => a.replace("*", ""));
+        const said = text(m) + (m.small ?? "");
+        if (n === 0 && acts.some((a) => ["write", "retry", "discard"].includes(a))) return `${where}: offers ${acts} with nothing unwritten`;
+        if (/変えるとすぐ書き込みます/.test(said) && !writesLive(s)) return `${where}: says live, but live writing is held`;
+        if (s.mode === "live" && n > 0 && !/自動では書き込んでいません|自動では書き込みません/.test(said)) return `${where}: live with ${n} unwritten, but does not say it waits`;
+        return null;
+      });
+      if (p) failed.push(p);
+    }
+    expect(failed).toEqual([]);
+  }, 120_000);
 });
 
 describe("band on the firmware view", () => {
