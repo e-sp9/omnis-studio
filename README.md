@@ -37,19 +37,56 @@ URL の末尾に次を付けると、その状態で開きます。本番のサ�
 
 ## デスクトップで試す
 
-別の端末で `pnpm desktop` を実行すると、ブラウザで[トレイのポップオーバー](http://localhost:5174)と[配列の早見表（HUD）](http://localhost:5174/?hud)を確認できます。HUD は Esc で閉じます。Web とデスクトップはそれぞれ独立した仮想デバイスを使います。HUD は既定の配列を表示します。デスクトップの画面は Web の新しいデザインにまだそろえていません。
+常駐アプリ（`apps/desktop`）はメニューバー（Windows では通知領域）のトレイと、配列の早見表（HUD）の 2 つの窓でできています。どちらも Web Studio と同じ PROOF のデザインで、39 キーの図も Web Studio と同じ部品（`@omnis/ui/proof` の `Board`）で描きます。デスクトップも実機とは通信せず、電池の値は Web Studio とは別の仮想キーボードのものです。トレイの上には `DEMO` と「実機とは未接続」を表示します。
 
-常駐アプリには Rust と Tauri v2 のビルド環境が必要です。デスクトップのプレビューを止め、リポジトリのルートで次を実行します。「Web Studio を開く」を使うときは `pnpm web` を起動しておきます。
+### Mac で起動する
+
+Rust と Tauri v2 のビルド環境が要ります（Rust 1.99 で確認しています）。リポジトリのルートで次を実行すると、ビルドしてから起動します。
 
 ```sh
-export OMNIS_SCRATCH="${TMPDIR:-/tmp}/omnis-studio"
-export CARGO_TARGET_DIR="$OMNIS_SCRATCH/cargo-target"
-pnpm --filter @omnis/desktop tauri dev
+pnpm install
+pnpm desktop:app
 ```
 
-トレイアイコンを左クリックすると残量と設定が開きます。右クリックのメニューから低残量の通知を試せます。HUD の既定のショートカットは macOS では Command + Shift + K、Windows では Ctrl + Shift + K です。短く押すと表示と非表示が切り替わり、300 ms 以上押すと離したときに閉じます。
+ビルドの中間ファイルは `apps/desktop/src-tauri/target` に置かれます。リポジトリの外に置くときは、先に `export CARGO_TARGET_DIR="${TMPDIR:-/tmp}/omnis-studio/cargo-target"` を実行します。
 
-常駐アプリの HUD はフォーカスを移さずに表示します（`focusable: false`）。Esc で閉じられるよう、表示中だけ Esc をグローバルショートカットとして登録します。その間は前面のアプリに Esc が届きません。
+`.app` を作って開くときは、次を実行します。
+
+```sh
+export CARGO_TARGET_DIR="${TMPDIR:-/tmp}/omnis-studio/cargo-target"
+pnpm --filter @omnis/desktop tauri build --bundles app
+open "$CARGO_TARGET_DIR/release/bundle/macos/Omnis Studio.app"
+```
+
+### トレイ
+
+トレイアイコンを左クリックすると、次の内容のシートが開きます。右クリックのメニューからは HUD の表示の切り替え、Web Studio を開く操作、電池のデモの切り替えができます。
+
+- 左右の単 3 電池の残量（% と mV）。電池の種類（NiMH、アルカリ、分からない）を選ぶと換算が変わります。電池の交換が要る残量になると、その側の表示が反転して「電池を交換」と出ます。USB で動いていて左手に電池がないときは、「—」と「未装着」を出します。
+- デモの電池の状態（通常、低残量、未装着）。低残量にすると、OS の通知が 1 回出ます。
+- 設定ファイルの読み込み。Web Studio の「ファイルに保存」で書き出した JSON（`omnis.json`）を選ぶと、配列、ダイヤル、トラックボールの設定を HUD の図に反映し、ファイル名、既定の配列から変わった箇所の数、読み込んだ時刻を表示します。形式の合わないファイルや 256 KB を超えるファイルは、理由を表示して読み込まず、それまでの配列をそのまま使います。「既定に戻す」を押すと、既定の配列に戻ります。
+- 図の筐体の色（OFF-WHITE、CHARCOAL）、表示（LIGHT、DARK、SYSTEM）、HUD のショートカット、ログイン時の自動起動。SYSTEM では OS の設定に合わせます。
+- 「Web Studio を開く」で `https://omnis-studio.e-sp9.dev` を開きます。
+
+読み込んだ配列と設定はアプリの設定フォルダ（macOS では `~/Library/Application Support/dev.omnis.studio/`）に保存するため、次に起動したときも同じ状態で始まります。トレイで変えた内容は HUD にもすぐ反映されます。
+
+### HUD
+
+HUD の既定のショートカットは macOS では Command + Shift + K、Windows では Ctrl + Shift + K です。短く押すと表示と非表示が切り替わり、300 ms 以上押すと離したときに閉じます。上のタブを押すとレイヤー（01 BASE から 04 NAV）が切り替わり、下の帯でダイヤル、トラックボール、F + J の割り当てを確かめられます。表示中のレイヤーに切り替えるキーには図の上に線が付きます。
+
+HUD はフォーカスを移さずに表示します（`focusable: false`）。Esc で閉じられるよう、表示中だけ Esc をグローバルショートカットとして登録します。その間は前面のアプリに Esc が届きません。
+
+### 開発用の Web Studio を開く
+
+「Web Studio を開く」の行き先は環境変数 `OMNIS_STUDIO_URL` で変えられます。使えるのはホスト名のある `https://` の URL と、`http://localhost` と `http://127.0.0.1`（ポートは任意）だけです。ほかのスキーム（`javascript:`、`file:`、`data:`、`tauri:` など）、ほかのホストへの `http://`、ユーザー名やパスワード、空白や制御文字を含む値は使わず、本番の Web Studio を開いて、使わなかった理由をトレイに表示します。
+
+```sh
+OMNIS_STUDIO_URL=http://localhost:5173 pnpm desktop:app
+```
+
+### ブラウザで画面だけ確かめる
+
+`pnpm desktop` を実行すると、ブラウザで[トレイ](http://localhost:5174)と[HUD](http://localhost:5174/?hud)の画面を確認できます。このときは状態をブラウザの localStorage に置くため、2 つのタブで開くと、トレイで変えた内容が HUD のタブにも反映されます。
 
 ## 電池残量の見方
 
@@ -60,11 +97,13 @@ Studio の仮想デバイスでは、単三電池の電圧からニッケル水�
 ## 設計
 
 - `packages/core` は物理配置、既定の配列、電池残量の換算、設定 JSON、通信と更新の状態を管理します。即時反映とまとめて書き込みの規則（`sync.ts`）、手元のキーで選ぶ判定（`keyselect.ts`）、更新内容の形式（`release.ts`）、未書き込みの変更の保存（`persist.ts`）も、画面から切り離してここに置いています。zod は `zod.ts` で `jitless` を設定してから使うため、`unsafe-eval` のない CSP でも違反を出しません。
-- `packages/ui` の既定の入口（`@omnis/ui`）はデスクトップの HUD とトレイが使う部品で、Phase 1 から変えていません。Web の新しいデザインの図とスタイルは `@omnis/ui/proof` にあります。
+- `packages/ui` の `@omnis/ui/proof` には、Web Studio とデスクトップが使う 39 キーの図（`Board`）、言葉（`labels.ts`）、スタイルがあります。スタイルは色と書体の値（`tokens.css`）、接続の点（`parts.css`）、図（`board.css`）、フィルムの枠と帯（`plate.css`）、書体（`fonts.css`）に分けてあり、Web Studio のページのレイアウトは `proof.css` にあります。Phase 1 の部品（`@omnis/ui` の既定の入口と `ui.css`）は削除しました。
 - Web が何と通信するかは `apps/web/src/sources.ts` の 1 か所で決めます。いまは仮想キーボードと見本の更新内容を返します。Phase 2 ではここを WebHID、WebUSB DFU と実際の配布元に差し替えます。実機では、時間切れと判定した書き込みが遅れて届くことがあるため、書き込みに失敗したあとは、もう一度書き込む前にキーボードから読み直す処理が要ります（仮想キーボードは遅れて応答しないため、いまは起きません）。
 - 配置と既定値は [Omnis の設計とファームウェア](https://github.com/e-sp9/omnis-keyboard/tree/cb372be25ea20f2da1acf6c45d7f9d42b2cc6f1e) に基づきます（2026-12-19 時点の `main` も同じコミットです）。`case/a/omnis_a/params.py` の主親指キーは 1.25u、クリックキーは 1.75u です。図では異なる面を同じ縮尺で展開しています。面どうしの距離は実寸を表しません。
 - `apps/desktop/src-tauri` の通信先は `Transport` で切り替えます。実機で WebHID、WebUSB DFU、BLE GATT、RMK 0.9.0 の rynk と dfu_split の接続を確認する必要があります。現行ファームウェアはキー配列やダイヤルの動作、自動クリックの時間を固定しており、Web の編集内容を実機に反映する機能はありません。
-- 事前確認とトレイに表示する光学部の状態は仮想値です。現行ファームウェアの `OMNIS_OPTICAL` は SWD でのみ読み取れます。次のフェーズでは右手の停止状態を PC に通知する経路を実装し、更新前に停止を確認できるようにする必要があります。
+- デスクトップの状態（電池の種類、表示、筐体の色、ショートカット、読み込んだ配列）は Rust 側（`apps/desktop/src-tauri/src/main.rs`）が持ちます。変えるたびに設定フォルダの `preferences.json` と `keymap.json` へ書き込み、トレイと HUD の両方に `status` イベントで送ります。ファイルは同じフォルダの一時ファイルに書いてから名前を変えるため、書き込みが途中で止まっても前の内容か新しい内容のどちらかが残ります（`store.rs`）。読み込んだ配列は、トレイが `@omnis/core` のスキーマで確かめてから Rust 側に渡し、窓が受け取るたびにもう一度確かめます。
+- 「Web Studio を開く」の URL は `apps/desktop/src-tauri/src/studio.rs` で決め、web view からは受け取りません。web view から使えるプラグインの機能は、`status` イベントを受け取ることだけです（`capabilities/windows.json`）。
+- Web Studio の更新の事前確認に使う光学部の状態は仮想値です。デスクトップのトレイには表示していません。現行ファームウェアの `OMNIS_OPTICAL` は SWD でのみ読み取れます。次のフェーズでは右手の停止状態を PC に通知する経路を実装し、更新前に停止を確認できるようにする必要があります。
 - 現行ファームウェアにブートローダーはありません。A/B スロットを設けるにはメモリ配置の変更が必要です。校正値、RMK の設定、停止記録を保存する `0xED000..0x100000` の保護と、中断後の復旧動作は実機での検証が残っています。
 
 ## 実機で未確認の想定
@@ -93,10 +132,12 @@ cargo test
 
 Web の本番ビルドは、`wrangler dev` で本番と同じ設定とヘッダーを付けて配信し、Chromium headless で検証します。リポジトリのルートで `pnpm web:verify` を実行すると、1440×900 と 1024×768 で各画面を撮り、ヘッダー、CSP、コンソールのエラー、コントラスト、axe-core、直角、色、フォント、図の座標、押せる大きさ、操作数、即時反映の規則、ダイアログを閉じたあとなどにフォーカスがどこへ移るか、小さい画面でヘッダーを押せるかを確かめます。手順の詳細は [docs/deploy.md](docs/deploy.md) にあります。
 
+リポジトリのルートで `pnpm desktop:verify` を実行すると、デスクトップのビルドを `tauri.conf.json` の CSP をヘッダーに付けて空いているポートで配信し、トレイと HUD を窓と同じ大きさにして Chromium headless で検証します。白と黒の壁紙の上でのコントラスト、窓からのはみ出しと操作部品の重なり、CSP の違反、外部への通信、フォント、図の座標、axe-core、トレイで変えた内容が HUD に届くまでの時間と再読み込み後の状態を確かめます。スクリーンショットと `report.json` は `$OMNIS_SCRATCH/desktop-verify`（未設定ならシステムの一時フォルダ）に書きます。`cargo test` では、URL の検査、設定と配列の保存と読み込み、壊れたファイルからの戻り方、トレイと HUD へのイベントを確かめます。
+
 ## 配備
 
 [docs/deploy.md](docs/deploy.md) に、初回の配備、配備後の確認、切り戻しの手順があります。
 
 ## ライセンス
 
-[MIT License](LICENSE)。Web Studio が配信するフォントの Jost と Share Tech Mono は SIL Open Font License 1.1 で、ライセンスの全文をビルドに同梱しています（`/licenses/`）。
+[MIT License](LICENSE)。Web Studio とデスクトップアプリに同梱するフォントの Jost と Share Tech Mono は SIL Open Font License 1.1 で、ライセンスの全文をそれぞれのビルドに同梱しています（`/licenses/`）。
