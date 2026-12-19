@@ -19,6 +19,8 @@ export const cspValue = csp.map(([name, values]) => `${name} ${values.join(" ")}
 
 // Phase 2 talks to the keyboard through WebHID and WebUSB, so those stay
 // allowed for this origin. Everything the studio never uses is switched off.
+// bluetooth=() blocks Web Bluetooth: if the studio ever reaches the keyboard
+// over BLE from the browser, change it to (self).
 export const permissions = [
   ["hid", "(self)"],
   ["usb", "(self)"],
@@ -48,16 +50,23 @@ export const security = {
 };
 
 // Files under /assets/ have a content hash in their names, so they never
-// change. Everything else keeps the Workers default
-// (public, max-age=0, must-revalidate), so index.html is checked every time.
+// change. They are listed one by one: a pattern such as /assets/* would also
+// match a missing file, which the SPA setting answers with index.html, and
+// a browser would keep that answer for a year. Everything else keeps the
+// Workers default (public, max-age=0, must-revalidate), so index.html is
+// checked every time.
 export const immutable = "public, max-age=31536000, immutable";
 
-export function headersFile() {
+// assets: paths of the hashed files the build wrote, e.g. "assets/index-ab12.js"
+export function headersFile(assets = []) {
   const block = (path, h) => [path, ...Object.entries(h).map(([k, v]) => `  ${k}: ${v}`)].join("\n");
   return [
     "# Generated from apps/web/deploy/headers.mjs at build time. Edit that file instead.",
     block("/*", security),
-    block("/assets/*", { "Cache-Control": immutable }),
+    ...assets
+      .filter((a) => a.startsWith("assets/"))
+      .sort()
+      .map((a) => block("/" + a, { "Cache-Control": immutable })),
     "",
   ].join("\n");
 }

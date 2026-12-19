@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionOf, defaults, pickKey, type PickContext } from "./index";
+import { actionOf, captureKey, defaults, pickKey, type PickContext } from "./index";
 
 const s = defaults();
 const ctx = (patch: Partial<PickContext> = {}): PickContext => ({
@@ -80,5 +80,24 @@ describe("choosing a key by pressing it", () => {
       null,
       null,
     ]);
+  });
+});
+
+describe("pressing a key to assign it", () => {
+  it.each([
+    [{ key: "r", metaKey: true }, "pass"],
+    [{ key: "r", ctrlKey: true }, "pass"],
+    [{ key: "q", altKey: true }, "pass"],
+    [{ key: "a", isComposing: true }, "pass"],
+    [{ key: "Process", keyCode: 229 }, "pass"],
+    [{ key: "a", repeat: true }, "pass"],
+    [{ key: "Escape" }, "cancel"],
+  ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey(input)).toEqual({ kind }));
+  it("assigns plain keys and modifiers on their own", () => {
+    expect(captureKey({ key: "q" })).toEqual({ kind: "assign", action: "Q" });
+    expect(captureKey({ key: "Tab" })).toEqual({ kind: "assign", action: "Tab" });
+    expect(captureKey({ key: " " })).toEqual({ kind: "assign", action: "Space" });
+    expect(captureKey({ key: "Meta", metaKey: true })).toEqual({ kind: "assign", action: "GUI" });
+    expect(captureKey({ key: "Control", ctrlKey: true })).toEqual({ kind: "assign", action: "Ctrl" });
   });
 });

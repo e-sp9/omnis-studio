@@ -13,15 +13,18 @@ import type { Settings } from "./settings";
 // write next and records it in `writing`; whoever owns the transport runs
 // that write and reports back with "written" or "failed".
 //
-// - "live": an edit made while a keyboard is attached is written right away,
-//   one unit at a time, in the order the edits were made. If a unit is edited
-//   again before its turn, the newest value is written.
-// - Nothing else is written by itself. Edits made before attaching, edits
-//   made in "batch" mode and edits whose write failed stay unwritten until
-//   the person presses write ("commit").
-// - A failed write keeps the unit unwritten, records the reason and pauses
-//   live writing until the next commit, so a failing keyboard is not retried
-//   on every keystroke.
+// - "live": a single change made while a keyboard is attached is written
+//   right away, one unit at a time, in the order the changes were made. If a
+//   unit is changed again before its turn, the newest value is written.
+// - Live writing is held while anything that was not written live is still
+//   unwritten: changes made before attaching, changes that touch several
+//   things at once (a settings file, the defaults, an undo of such a
+//   change), changes made in "batch" mode before switching to live, and
+//   writes that failed. While held, new changes are not written either.
+// - The hold ends when nothing is unwritten any more (the changes were
+//   written, set back or discarded), or when the person presses write
+//   ("commit"), which writes everything that is unwritten.
+// - A failed write keeps the change unwritten and records the reason.
 export type SyncMode = "live" | "batch";
 
 export type Write = {
@@ -34,8 +37,8 @@ export type Write = {
 export type SyncState = {
   mode: SyncMode;
   attached: boolean;
-  // What the current edits were made against. On attach, the edits
-  // (origin -> draft) are rebased onto what the keyboard holds.
+  // What the current edits were made against while no keyboard is
+  // attached. On attach, those edits are rebased onto what the keyboard holds.
   origin: Settings;
   // Last contents of the keyboard that a read or a write confirmed
   device: Settings;
@@ -51,7 +54,8 @@ export type SyncState = {
     written: number;
     total: number;
   } | null;
-  paused: boolean;
+  // Live writing is held (see above)
+  held: boolean;
   // Units written since the keyboard was last idle, and the finished group
   // with the keyboard's contents before and after it
   burst: Unit[];
@@ -63,8 +67,10 @@ export type SyncState = {
 };
 
 export type SyncEvent =
-  // An edit on screen. Edits that share `group` (one slider drag) undo together.
-  | { type: "edit"; draft: Settings; group?: string }
+  // An edit on screen. Edits that share `group` (one slider drag) undo
+  // together. `bulk` marks a change of many things at once (a settings
+  // file, the defaults); it is never written live.
+  | { type: "edit"; draft: Settings; group?: string; bulk?: boolean }
   | { type: "undo" }
   | { type: "discard" }
   | { type: "mode"; mode: SyncMode }
@@ -94,7 +100,7 @@ export function initialSync(
     writing: null,
     commit: null,
     failure: null,
-    paused: false,
+    held: false,
     burst: [],
     burstFrom: null,
     last: null,
@@ -106,6 +112,10 @@ export function initialSync(
 
 // Units that differ between the keyboard and the screen
 export const pending = (s: SyncState) => diff(s.device, s.draft);
+
+// Whether a change made now would be written right away
+export const writesLive = (s: SyncState) =>
+  s.attached && s.mode === "live" && !s.held;
 
 const byKey = new Map(allUnits.map((u) => [unitKey(u), u]));
 
@@ -131,9 +141,16 @@ function settle(s: SyncState): SyncState {
   };
 }
 
+// Once nothing is unwritten and nothing is on its way, a failure no longer
+// describes anything on screen and live writing resumes.
+function release(s: SyncState): SyncState {
+  if (s.writing || s.queue.length || pending(s).length) return s;
+  return s.held || s.failure ? { ...s, held: false, failure: null } : s;
+}
+
 // Start the next write if nothing is in flight
 function pump(s: SyncState): SyncState {
-  if (s.writing || !s.attached) return s;
+  if (s.writing || !s.attached) return release(s);
   let queue = s.queue;
   while (queue.length) {
     const u = byKey.get(queue[0])!;
@@ -147,18 +164,24 @@ function pump(s: SyncState): SyncState {
       writing: { id: seq, unit: u, target: applyUnit(s.device, s.draft, u) },
     };
   }
-  return settle({ ...s, queue });
+  return release(settle({ ...s, queue }));
 }
 
 function withDraft(
   s: SyncState,
   draft: Settings,
   undo: SyncState["undo"],
+  bulk = false,
 ): SyncState {
   const changed = diff(s.draft, draft);
   let next: SyncState = { ...s, draft, undo };
-  if (s.attached && s.mode === "live" && !s.paused)
-    next = { ...next, queue: enqueue(next.queue, changed) };
+  if (s.attached && s.mode === "live" && changed.length) {
+    // Several things at once, or anything while held, waits for a commit.
+    // The write in flight finishes; nothing queued after it is sent.
+    if (s.held || bulk || changed.length > 1)
+      next = { ...next, held: true, queue: [] };
+    else next = { ...next, queue: enqueue(next.queue, changed) };
+  }
   return pump(next);
 }
 
@@ -170,8 +193,14 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     case "edit": {
       if (diff(s.draft, e.draft).length === 0) return s;
       const top = s.undo[s.undo.length - 1];
-      const grouped = e.group !== undefined && top?.group === e.group;
-      return withDraft(s, e.draft, grouped ? s.undo : pushUndo(s, e.group));
+      const grouped =
+        !e.bulk && e.group !== undefined && top?.group === e.group;
+      return withDraft(
+        s,
+        e.draft,
+        grouped ? s.undo : pushUndo(s, e.group),
+        e.bulk,
+      );
     }
     case "undo": {
       const top = s.undo[s.undo.length - 1];
@@ -180,34 +209,52 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     }
     case "discard": {
       if (diff(s.draft, s.device).length === 0) return s;
-      // Treated as an edit back to the keyboard's contents, so a unit whose
-      // write is still in flight is written back in live mode.
-      return { ...withDraft(s, s.device, pushUndo(s)), failure: null };
+      // The screen goes back to what the keyboard holds. A unit whose write
+      // is still in flight is written back once it lands, so both end equal.
+      const back = s.writing && s.attached ? [s.writing.unit] : [];
+      return pump({
+        ...s,
+        draft: s.device,
+        undo: pushUndo(s),
+        queue: back.map(unitKey),
+        commit: null,
+        failure: null,
+        held: false,
+      });
     }
-    case "mode":
+    case "mode": {
       // Switching never writes by itself. Leaving live mode stops the queue
-      // after the write in flight; entering it applies to later edits only.
-      return { ...s, mode: e.mode, queue: e.mode === "batch" ? [] : s.queue };
+      // after the write in flight. Entering it with something unwritten
+      // holds live writing until that is written or set back.
+      if (e.mode === s.mode) return s;
+      if (e.mode === "batch") return { ...s, mode: e.mode, queue: [] };
+      return release({ ...s, mode: e.mode, held: pending(s).length > 0 });
+    }
     case "commit": {
       if (!s.attached) return s;
       const units = pending(s);
-      if (units.length === 0) return s;
+      if (units.length === 0) return release(s);
       return pump({
         ...s,
         queue: enqueue(s.queue, units),
         commit: { total: units.length, done: 0 },
         failure: null,
-        paused: false,
+        held: false,
       });
     }
-    case "attach":
-      return {
+    case "attach": {
+      // Edits are what differs from the keyboard while attached, and from
+      // the origin while not
+      const base = s.attached ? s.device : s.origin;
+      const draft = rebase(base, s.draft, e.device);
+      const next: SyncState = {
         ...initialSync(e.device, s.mode),
         attached: true,
-        draft: rebase(s.origin, s.draft, e.device),
-        last: null,
+        draft,
         seq: s.seq,
       };
+      return { ...next, held: pending(next).length > 0 };
+    }
     case "detach": {
       const cut = s.writing && {
         reason: e.reason ?? "キーボードとの接続が切れました。",
@@ -222,7 +269,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         queue: [],
         writing: null,
         failure: cut || s.failure,
-        paused: false,
+        held: false,
       };
     }
     case "written": {
@@ -240,7 +287,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     }
     case "failed": {
       if (!s.writing || s.writing.id !== e.id) return s;
-      return {
+      return release({
         ...settle(s),
         writing: null,
         queue: [],
@@ -250,8 +297,8 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
           written: s.commit?.done ?? 0,
           total: s.commit?.total ?? 1,
         },
-        paused: true,
-      };
+        held: true,
+      });
     }
     case "reset":
       return { ...initialSync(e.settings, s.mode), seq: s.seq };
@@ -262,6 +309,10 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
 
 // Run one write with a time limit. The transport call is the only effect;
 // the result is the event to feed back into `sync`.
+//
+// A write reported as timed out may still reach the keyboard later. With a
+// real keyboard, the caller should read the keyboard back after a failure
+// before writing again (Phase 2; the virtual keyboard never answers late).
 export async function runWrite(
   write: Write,
   send: (s: Settings) => Promise<void>,

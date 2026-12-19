@@ -45,7 +45,7 @@ describe("band on the keymap", () => {
     s = sync(s, { type: "written", id: s.writing!.id, at: 0 });
     m = keymapModel(studio(s));
     expect(m.tag).toBe("反映済み");
-    expect(text(m)).toContain("Q → Esc を書き込みました。");
+    expect(text(m)).toContain("Q → Esc を仮想キーボードに書き込みました。");
     expect(ids(m)).toEqual(["undo"]);
     expect(m.live).toBe(true);
   });
@@ -53,7 +53,8 @@ describe("band on the keymap", () => {
     let s = sync(attached(), { type: "edit", draft: assign(defaults(), 0, "Esc") });
     s = sync(s, { type: "failed", id: s.writing!.id, reason: "キーボードから応答がありませんでした（時間切れ）。" });
     const m = keymapModel(studio(s));
-    expect(m).toMatchObject({ dirty: true, tag: "未書き込み 1", small: "変更は画面に残っています" });
+    expect(m).toMatchObject({ dirty: true, tag: "未書き込み 1" });
+    expect(m.small).toContain("変更は画面に残っています");
     expect(text(m)).toContain("時間切れ");
     expect(ids(m)).toEqual(["discard", "retry*"]);
   });
@@ -69,7 +70,7 @@ describe("band on the keymap", () => {
     const s = sync(attached("batch"), { type: "edit", draft: assign(defaults(), 0, "Esc") });
     expect(ids(keymapModel(studio(s)))).toEqual(["discard", "write*"]);
     const live = sync(s, { type: "mode", mode: "live" });
-    expect(keymapModel(studio(live)).small).toBe("この変更は自動では書き込みません");
+    expect(keymapModel(studio(live)).small).toBe("自動では書き込んでいません。まとめて書き込むと、即時反映に戻ります");
   });
   it("offers to reconnect when the keyboard goes away", () => {
     const s = sync(sync(attached(), { type: "edit", draft: assign(defaults(), 0, "Esc") }), { type: "detach" });
@@ -80,9 +81,34 @@ describe("band on the keymap", () => {
   });
 });
 
+describe("band after the review fixes (M1, M2)", () => {
+  it("shows a loaded file as unwritten in live mode, with a write button that does something", () => {
+    const s = sync(attached(), { type: "edit", draft: assign(assign(defaults(), 0, "Esc"), 1, "Tab"), bulk: true });
+    const m = keymapModel(studio(s));
+    expect(m.tag).toBe("未書き込み 2");
+    expect(m.small).toContain("自動では書き込んでいません");
+    expect(ids(m)).toEqual(["discard", "write*"]);
+  });
+  it("goes back to the plain live state once a failed change is set back", () => {
+    let s = sync(attached(), { type: "edit", draft: assign(defaults(), 0, "Esc") });
+    s = sync(s, { type: "failed", id: s.writing!.id, reason: "時間切れ" });
+    s = sync(s, { type: "edit", draft: defaults() });
+    const m = keymapModel(studio(s));
+    expect(m.dirty).toBeFalsy();
+    expect(m.tag).toBe("反映済み");
+    expect(text(m)).toContain("変えるとすぐ書き込みます");
+    expect(ids(m).filter((a) => a !== "undo")).toEqual([]);
+  });
+});
+
 describe("band on the firmware view", () => {
   const s = attached();
   it("asks for a keyboard first", () => expect(firmwareModel(studio(s, { conn: "none", linked: false })).msg).toContain("まずキーボードをつなぎます"));
+  it("says the update finished on the virtual keyboard only", () => {
+    const m = firmwareModel(studio(s, { update: { stage: "done", version: "0.9.1" } }));
+    expect(m.msg).toContain("仮想キーボードの左右とも 0.9.1 になりました");
+    expect(m.msg).toContain("実機のファームウェアは変わっていません");
+  });
   it("names what blocks the update in plain words", () => {
     expect(firmwareModel(studio(s, { device: { fault: "充電専用ケーブル" } })).msg).toContain("充電専用のケーブル");
     expect(firmwareModel(studio(s, { device: { right: 1120 } })).msg).toContain("右手の電池");

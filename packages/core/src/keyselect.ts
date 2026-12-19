@@ -161,3 +161,35 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
     side: here.side,
   };
 }
+
+// "Press a key to assign": what a key press while waiting means. Shortcuts
+// (Cmd, Ctrl or Alt held), IME composition and key repeat pass through to
+// the browser and the page, the same as when nothing is waiting.
+export type Capture =
+  | { kind: "pass" }
+  | { kind: "cancel" }
+  | { kind: "assign"; action: string };
+const captureNames: Record<string, string> = {
+  Backspace: "Bksp",
+  Delete: "Del",
+  " ": "Space",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  PageUp: "PgUp",
+  PageDown: "PgDn",
+  Control: "Ctrl",
+  Meta: "GUI",
+};
+export function captureKey(e: KeyInput & { shiftKey?: boolean }): Capture {
+  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return { kind: "pass" };
+  if (e.repeat) return { kind: "pass" };
+  if (e.key === "Escape") return { kind: "cancel" };
+  // A modifier on its own can be assigned (Ctrl, Cmd as GUI, Shift, Alt)
+  if (["Control", "Meta", "Shift", "Alt"].includes(e.key))
+    return { kind: "assign", action: e.key === "Shift" ? "Shift" : e.key === "Alt" ? "Alt" : captureNames[e.key] };
+  if (e.ctrlKey || e.metaKey || e.altKey) return { kind: "pass" };
+  const action = captureNames[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  return { kind: "assign", action };
+}

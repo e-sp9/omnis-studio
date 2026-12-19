@@ -10,8 +10,8 @@ function deployFiles(): Plugin {
   return {
     name: "omnis-deploy-files",
     apply: "build",
-    generateBundle() {
-      this.emitFile({ type: "asset", fileName: "_headers", source: headersFile() });
+    generateBundle(_, bundle) {
+      this.emitFile({ type: "asset", fileName: "_headers", source: headersFile(Object.keys(bundle)) });
       for (const [pkg, name] of [
         ["@fontsource-variable/jost", "jost-OFL.txt"],
         ["@fontsource/share-tech-mono", "share-tech-mono-OFL.txt"],

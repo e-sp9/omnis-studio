@@ -155,10 +155,40 @@ a {
   letter-spacing: 0.1em;
   color: var(--val);
   border: 1px solid var(--val);
-  padding: 5px 7px;
+  padding: 6px 7px;
+  min-height: 24px;
   white-space: nowrap;
   text-decoration: none;
-  cursor: help;
+}
+.demo-tag:hover {
+  background: var(--val);
+  color: var(--bg);
+}
+/* What DEMO means, next to it where the header has room */
+.demo-head {
+  margin-left: 12px;
+  font: 12px/1.4 var(--sans);
+  color: var(--txt);
+  max-width: 24em;
+}
+.demo-note {
+  font-family: var(--sans);
+  letter-spacing: 0;
+}
+.demo-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  margin: -4px 0 12px;
+}
+.msg.confirm p {
+  color: var(--val);
+}
+.tool.danger {
+  background: var(--val);
+  color: var(--bg);
+  border-color: var(--val);
 }
 .nav {
   display: flex;
@@ -686,7 +716,7 @@ a {
 }
 .note {
   fill: var(--cap-ink);
-  font: 3.5px var(--sans);
+  font: var(--note, 3.5px) var(--sans);
 }
 .key,
 .part {
@@ -1951,6 +1981,8 @@ dialog.chooser::backdrop {
 /* Key editor: slots on the left, the palette header above the palette */
 .keycols {
   grid-template-areas: "left head" "left pal";
+  /* A tall left column must not push the palette away from its header */
+  grid-template-rows: auto 1fr;
   row-gap: 0;
 }
 .kleft {
@@ -1982,7 +2014,8 @@ dialog.chooser::backdrop {
     padding: 6px 0 8px;
   }
 }
-@media (max-height: 820px) {
+/* Only where the header stays on one line (861 px and wider) */
+@media (max-height: 820px) and (min-width: 861px) {
   :root {
     --photo: clamp(250px, 100svh - 484px, 330px);
   }
@@ -2097,5 +2130,24 @@ dialog.chooser::backdrop {
   }
   .grp:first-child .glh {
     margin-left: 0;
+  }
+}
+
+@media (max-width: 1199px) {
+  .demo-head {
+    display: none;
+  }
+}
+
+/* Narrow screens: the band's message gets a line of its own */
+@media (max-width: 860px) {
+  .band .bmsg {
+    flex: 1 1 100%;
+    order: 1;
+    padding-inline: 0;
+  }
+  .band .bbtn,
+  .band .bsw {
+    order: 2;
   }
 }

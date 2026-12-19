@@ -11,6 +11,7 @@
 //              side-by-side images are written for every state both have
 // --url        check a deployed site instead of serving dist locally
 //              (use with --quick after a deploy)
+// --dist       check another build than apps/web/dist (served the same way)
 //
 // Exit code 0 only when every gate passes.
 import { createRequire } from "node:module";
@@ -19,6 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
+import { checkLiveRules } from "./live-rules.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -48,7 +50,7 @@ const gate = (name, ok, detail) => {
 };
 
 // 1. The build, read statically
-const dist = path.join(webDir, "dist");
+const dist = opt("--dist") ? path.resolve(opt("--dist")) : path.join(webDir, "dist");
 if (!existsSync(path.join(dist, "index.html"))) throw new Error("Build first: pnpm --filter @omnis/web build");
 const staticAudit = auditDist(dist);
 gate("dist: inline code, data: URLs and origins match the CSP", staticAudit.problems.length === 0, {
@@ -67,7 +69,7 @@ gate("bundle: zod is configured jitless before the first schema, one copy of zod
 });
 
 // 2. Served with the production configuration
-const server = opt("--url") ? { url: opt("--url").replace(/\/$/, ""), stop: async () => {} } : await serve({ log });
+const server = opt("--url") ? { url: opt("--url").replace(/\/$/, ""), stop: async () => {} } : await serve({ dist, log });
 const URL0 = server.url;
 let browser;
 try {
@@ -87,6 +89,10 @@ try {
     await expectHeaders(assetJs, { "Cache-Control": immutable }),
     await expectHeaders(font, { "Cache-Control": immutable }),
     await expectHeaders("/theme-init.js", { "Cache-Control": "public, max-age=0, must-revalidate" }),
+    // A file that is not in the build gets index.html, never cached for long
+    await expectHeaders("/assets/index-DEADBEEF.js", { "Cache-Control": "public, max-age=0, must-revalidate" }),
+    await expectHeaders("/assets/", { "Cache-Control": "public, max-age=0, must-revalidate" }),
+    ...(await Promise.all(readdirSync(path.join(dist, "assets")).map((f) => expectHeaders("/assets/" + f, { "Cache-Control": immutable })))),
   ];
   const headersFileServed = (await (await fetch(URL0 + "/_headers")).text()).includes("Content-Security-Policy:");
   gate("headers: every response carries the security headers; hashed assets are immutable, HTML revalidates", headerChecks.every((h) => h.ok) && !headersFileServed, { checks: headerChecks, headersFileServed });
@@ -96,6 +102,8 @@ try {
   const viewports = quick ? [[1440, 900]] : [[1440, 900], [1024, 768]];
   for (const [w, h] of viewports) await runViewport(w, h);
   if (!quick) await runExtras();
+  if (!quick) report.liveRules = await checkLiveRules(browser, URL0);
+  if (!quick) report.smallScreens = await smallScreens();
 } finally {
   await browser?.close();
   await server.stop();
@@ -131,8 +139,29 @@ if (!quick) {
   gate("targets >= 24 x 24 CSS px", all.every((v) => v.targets.small.length === 0), { checked: sum("targetCount"), small: all.flatMap((v) => v.targets.small).slice(0, 10) });
   const steps = report.steps["1440x900"];
   gate("operations: no more than the PROOF prototype", steps.remapAndWrite <= 3 && steps.remapLive <= 2 && steps.changeHold <= 3 && steps.assignByPressingAKey <= 3 && steps.changeDial <= 2 && steps.firmwareUpdate <= 2 && steps.zeroStateToEditingWithoutDevice <= 1 && steps.connect <= 3, steps);
+  const r2 = report.steps["1024x768"],
+    r2w = report.steps["1440x900"];
+  const live = report.liveRules ?? [];
+  gate("M1 and M2: live writing holds for bulk changes and failures, and resumes when nothing is unwritten", live.length > 0 && live.every((r) => r.ok), { checks: live });
+  const t1024 = report.viewports["1024x768"]?.textSizes;
+  gate(
+    "1024x768: hold legends >= 9.5 px, notes >= 9 px, drawing, band and editor within the first 768 px",
+    t1024 && t1024.keymap.holdPx >= 9.5 && t1024.keymap.notePx >= 9 && t1024.firmware.notePx >= 9 && t1024.keymap.paletteBottom <= 768 && t1024.keymap.bandBottom <= 768,
+    t1024,
+  );
+  gate(
+    "focus never falls to <body> (drawer closed, connected, update finished) and follows a picked key",
+    [r2, r2w].every((x) => x.focusAfterDrawerEscape === "device" && x.focusAfterConnect !== "body" && x.focusAfterUpdate !== "body" && x.focusFollowsPick === "1"),
+    { "1024x768": { drawer: r2.focusAfterDrawerEscape, connect: r2.focusAfterConnect, update: r2.focusAfterUpdate, pick: r2.focusFollowsPick } },
+  );
+  gate("press-a-key-to-assign leaves shortcuts and IME alone", r2.captureLeavesAlone.every((x) => !x.prevented && x.label === "Q"), { captureLeavesAlone: r2.captureLeavesAlone });
+  gate("disconnecting keeps unwritten changes; ending a trial with changes asks first", r2.disconnectKeeps.unwritten === 1 && r2.endTrialAsks.asked === 1 && r2.endTrialAsks.keptAfterCancel === 1, { disconnect: r2.disconnectKeeps, endTrial: r2.endTrialAsks });
+  gate("another tab replacing the saved changes is announced", r2.otherTabNote === true, { otherTabNote: r2.otherTabNote });
+  gate("the palette is one Tab stop; arrow keys move inside it", r2.paletteTabStops.stops === 1 && r2.paletteTabStops.right !== r2.paletteTabStops.from && !!r2.paletteTabStops.down, r2.paletteTabStops);
+  const small = report.smallScreens ?? [];
+  gate("small screens: FIRMWARE and the connection chip can be pressed", small.length > 0 && small.every((x) => x.ok), { small });
   const kh = report.viewports["1024x768"]?.keyEditHeight;
-  gate("1024x768: key editor without vertical scroll", kh?.every((k) => k.height <= 768), { keyEditHeight: kh });
+  gate("1024x768: the drawing, the band and the whole key editor fit in the first 768 px", kh?.every((k) => k.editorBottom <= 768 && k.bandBottom <= 768), { keyEditHeight: kh });
 }
 report.failed = fail;
 writeFileSync(path.join(OUT, "report.json"), JSON.stringify(report, null, 2));
@@ -498,10 +527,28 @@ async function runViewport(w, h) {
   await shot("41-keyboard-focus-on-diagram");
   v.focus.push(...(await focusCheck(page)));
   // Key editor height (page should not scroll at 1024x768)
-  for (const [id, label] of [[0, "letter"], [34, "thumb with hold"], [32, "voice key"]]) {
-    await page.click(`[data-key="${id}"]`);
-    v.keyEditHeight.push({ key: label, height: await page.evaluate(() => document.documentElement.scrollHeight) });
+  // The footer (demo controls, font credits, what DEMO means) may sit below
+  const editorBottom = () =>
+    page.evaluate(() => ({
+      editorBottom: Math.round(document.querySelector(".keycols, .ballgrid, .sheet .rows").getBoundingClientRect().bottom),
+      bandBottom: Math.round(document.querySelector(".band").getBoundingClientRect().bottom),
+      pageHeight: document.documentElement.scrollHeight,
+    }));
+  for (const [id, label] of [[0, "letter"], [34, "thumb with hold"], [32, "voice key"], ["ball", "trackball"], ["dial", "dial"]]) {
+    await page.click(typeof id === "number" ? `[data-key="${id}"]` : `[data-part="${id}"]`);
+    v.keyEditHeight.push({ key: label, ...(await editorBottom()) });
   }
+  // A changed key adds the before/after row; waiting for a key press
+  // replaces the palette label with the prompt
+  await page.click('[data-key="34"]');
+  if ((await page.getAttribute("[data-act=live]", "aria-checked")) === "true") await page.click("[data-act=live]");
+  await page.click('.pk[data-v="Tab"]');
+  await page.click("[data-act=capture]");
+  v.keyEditHeight.push({ key: "thumb, changed, waiting for a key", ...(await editorBottom()) });
+  await page.keyboard.press("Escape");
+  await page.click(".band [data-act=discard]");
+  await page.click("[data-act=live]");
+  await roundTwo(page, v, steps, until);
   return finish();
 
   async function finish() {
@@ -520,6 +567,152 @@ async function runViewport(w, h) {
     await ctx.close();
     log(`${name}: console.error ${v.consoleErrors}, pageerror ${v.pageErrors}, failed ${v.requestFailed}, CSP ${v.cspViolations}, shots ${v.shots.length}`);
   }
+}
+
+// m5: phones and zoomed small screens; the header must stay pressable
+async function smallScreens() {
+  const out = [];
+  for (const [w, h] of [[390, 700], [512, 384], [390, 844], [560, 820]]) {
+    const ctx = await newContext(w, h);
+    const page = await ctx.newPage();
+    await page.goto(URL0 + "/?demo=connected");
+    await page.waitForSelector(".chip");
+    const hit = await page.evaluate(() =>
+      ["[data-v=firmware].nv", ".chip"].map((sel) => {
+        const el = document.querySelector(sel),
+          r = el.getBoundingClientRect(),
+          top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { sel, hit: !!top && (top === el || el.contains(top)) };
+      }),
+    );
+    await page.click(".nv[data-v=firmware]", { timeout: 3000 }).catch(() => {});
+    const view = await page.evaluate(() => document.querySelector("h1").textContent);
+    const p = path.join(OUT, "extras", `small-${w}x${h}.png`);
+    mkdirSync(path.dirname(p), { recursive: true });
+    await page.screenshot({ path: p });
+    out.push({ size: `${w}x${h}`, ok: hit.every((x) => x.hit) && view === "FIRMWARE", hit, view, shot: p });
+    await ctx.close();
+  }
+  return out;
+}
+
+// Checks added after review round 1 (m2, m6, m7, m9, m10, n1, n7)
+async function roundTwo(page, v, steps, until) {
+  const active = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      if (!a || a === document.body) return "body";
+      return a.dataset?.act ?? a.dataset?.key ?? a.dataset?.part ?? String(a.className?.baseVal ?? a.className ?? a.tagName);
+    });
+  // m7: text sizes and where the editing area ends, with a thumb key chosen
+  await page.click('[data-key="34"]');
+  const sizes = async () =>
+    page.evaluate(() => {
+      const px = (sel) =>
+        [...document.querySelectorAll(sel)].filter((e) => e.textContent.trim()).map((e) => +(parseFloat(getComputedStyle(e).fontSize) * Math.hypot(e.getScreenCTM().a, e.getScreenCTM().b)).toFixed(2));
+      const bottom = (sel) => Math.round(Math.max(...[...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect().bottom)));
+      const targets = [...document.querySelectorAll(".sheet button, .band button, .edge button")].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+      return {
+        holdPx: Math.min(...px(".board .key .h")),
+        tapPx: Math.min(...px(".board .key .t")),
+        notePx: Math.min(...px(".board .note")),
+        keyPx: +document.querySelector('.board [data-key="5"] .rim').getBoundingClientRect().width.toFixed(1),
+        boardBottom: bottom(".photo"),
+        bandBottom: bottom(".band"),
+        paletteBottom: bottom(".sheet .pal, .sheet .rows, .sheet .ballgrid, .sheet .guide"),
+        pageHeight: document.documentElement.scrollHeight,
+        smallestTarget: +Math.min(...targets.map((r) => Math.min(r.width, r.height))).toFixed(1),
+      };
+    });
+  v.textSizes = { keymap: await sizes() };
+  await page.click(".nv[data-v=firmware]");
+  v.textSizes.firmware = await sizes();
+  await page.click(".nv[data-v=keymap]");
+  // m6: focus goes back to the chip when the drawer is closed with Escape
+  await page.focus(".chip");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("dialog.drawer[open]");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  steps.focusAfterDrawerEscape = await active();
+  // m6: connecting with the keyboard only; focus must not fall to <body>
+  await page.goto(URL0 + "/");
+  await page.focus(".sheet [data-act=connect]");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("dialog.chooser[open]");
+  await page.focus("[data-act=pick]");
+  await page.keyboard.press("Enter");
+  await page.focus("[data-act=pickgo]");
+  await page.keyboard.press("Enter");
+  await until(() => document.querySelector("[data-act=live]"));
+  await page.waitForTimeout(150);
+  steps.focusAfterConnect = await active();
+  // m6: after an update finishes, focus is on the band's next step
+  await page.goto(URL0 + "/?demo=connected&view=firmware&fast=1");
+  await until(() => /準備完了/.test(document.querySelector(".band").textContent));
+  await page.focus(".band [data-act=fwstart]");
+  await page.keyboard.press("Enter");
+  await until(() => /完了/.test(document.querySelector(".band").textContent), null, 30000);
+  await page.waitForTimeout(150);
+  steps.focusAfterUpdate = await active();
+  // m9: while waiting for "press a key to assign", shortcuts and IME pass through
+  await page.goto(URL0 + "/?demo=connected");
+  await until(() => document.querySelector("[data-act=live]"));
+  await page.click('[data-key="0"]');
+  await page.click("[data-act=capture]");
+  steps.captureLeavesAlone = await page.evaluate(() => {
+    const press = (init) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      document.body.dispatchEvent(e);
+      return { key: init.key, prevented: e.defaultPrevented, label: document.querySelector('[data-key="0"]').dataset.label };
+    };
+    return [press({ key: "r", metaKey: true }), press({ key: "r", ctrlKey: true }), press({ key: "a", isComposing: true })];
+  });
+  await page.keyboard.press("Escape");
+  // n7: the palette is one Tab stop and arrow keys move inside it
+  const stops = await page.locator('.pal [tabindex="0"]').count();
+  await page.focus('.pal [tabindex="0"]');
+  const from = await page.evaluate(() => document.activeElement.dataset.v);
+  await page.keyboard.press("ArrowRight");
+  const to = await page.evaluate(() => document.activeElement.dataset.v);
+  await page.keyboard.press("ArrowDown");
+  const down = await page.evaluate(() => document.activeElement.dataset.v);
+  steps.paletteTabStops = { stops, from, right: to, down };
+  // n1: picking a key on the keyboard in use moves focus with it
+  await page.focus('.board-area [data-key="0"]');
+  await page.keyboard.press("w");
+  await page.waitForTimeout(100);
+  steps.focusFollowsPick = await active();
+  // m2: disconnecting keeps unwritten changes as trial changes
+  if ((await page.getAttribute("[data-act=live]", "aria-checked")) === "true") await page.click("[data-act=live]");
+  await page.click('[data-key="0"]');
+  await page.click('.pk[data-v="Esc"]');
+  await page.click(".chip");
+  await page.click(".drawer [data-act=disconnect]");
+  await until(() => /試用/.test(document.querySelector(".band").textContent));
+  steps.disconnectKeeps = { band: (await page.textContent(".band")).slice(0, 80), unwritten: await page.locator(".board .is-changed").count() };
+  // m2: ending a trial with unwritten changes asks first
+  await page.click(".chip");
+  await page.click(".drawer [data-act=endtrial]");
+  const asked = await page.locator(".drawer .msg.confirm").count();
+  await page.click(".drawer [data-act=endtrial-cancel]");
+  const kept = await page.locator(".board .is-changed").count();
+  await page.click(".drawer [data-act=endtrial]");
+  await page.click(".drawer [data-act=endtrial-confirm]");
+  steps.endTrialAsks = { asked, keptAfterCancel: kept, afterConfirm: (await page.textContent(".band")).slice(0, 40) };
+  // m10: another tab saving its own unwritten changes is announced
+  await page.goto(URL0 + "/?demo=trial");
+  await page.click('[data-key="3"]');
+  await page.click('.pk[data-v="Esc"]');
+  const other = await page.context().newPage();
+  await other.goto(URL0 + "/?demo=trial");
+  await other.waitForSelector(".band");
+  await other.click('[data-key="4"]');
+  await other.click('.pk[data-v="Tab"]');
+  await other.close();
+  await page.waitForTimeout(300);
+  steps.otherTabNote = /別のタブ/.test(await page.textContent(".band"));
+  await page.evaluate(() => localStorage.clear());
 }
 
 // Other environments: a browser without WebHID/WebUSB, reduced motion
@@ -624,8 +817,12 @@ async function contrast(page, decoder, label, v) {
         r.selectNodeContents(n);
         for (const b of r.getClientRects()) {
           if (b.width < 2 || b.height < 2 || b.bottom <= 0 || b.top >= innerHeight || b.right <= 0 || b.left >= innerWidth) continue;
-          const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-          if (!top || !(el === top || el.contains(top) || top.contains(el))) continue;
+          // Text that ignores the pointer (the caption on the drawing) cannot
+          // be found with elementFromPoint; it is measured without that test
+          if (cs.pointerEvents !== "none") {
+            const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+            if (!top || !(el === top || el.contains(top) || top.contains(el))) continue;
+          }
           out.push({
             text: text.slice(0, 40),
             color: svg ? cs.fill : cs.color,
@@ -634,7 +831,7 @@ async function contrast(page, decoder, label, v) {
             y: b.top,
             w: b.width,
             h: b.height,
-            px: svg ? +(parseFloat(cs.fontSize) * el.getScreenCTM().a).toFixed(1) : parseFloat(cs.fontSize),
+            px: svg ? +(parseFloat(cs.fontSize) * Math.hypot(el.getScreenCTM().a, el.getScreenCTM().b)).toFixed(1) : parseFloat(cs.fontSize),
             where: el.closest("[id],[class]")?.className?.baseVal ?? el.closest("[id],[class]")?.className ?? "",
           });
         }
@@ -818,7 +1015,9 @@ async function geometryCheck(page) {
     got.dial.at[0] === dial.x &&
     got.dial.at[1] === dial.y &&
     got.dial.r === dial.r &&
-    got.ball.r === core.ball.diameter / 2;
+    got.ball.r === core.ball.diameter / 2 &&
+    got.ball.at[0] === core.ballOnDrawing.x &&
+    got.ball.at[1] === core.ballOnDrawing.y;
   return { ok, summary: { keys: got.keys.length, mismatched: off, homing, lamps, left, right, clickWidthMm: clicks, voiceMm: [voice.w, voice.d], dial: got.dial, ball: got.ball, smallestKeyPx: Math.min(...got.keys.map((k) => k.px)).toFixed(1) } };
 }
 

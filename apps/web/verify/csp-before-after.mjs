@@ -8,7 +8,7 @@
 //
 //   node apps/web/verify/csp-before-after.mjs [--out DIR] [--skip-main]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -56,7 +56,7 @@ if (!argv.includes("--skip-main")) {
   execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: src, stdio: "ignore" });
   execFileSync("pnpm", ["--filter", "@omnis/web", "build"], { cwd: src, stdio: "ignore" });
   builds.main = path.join(src, "apps/web/dist");
-  writeFileSync(path.join(builds.main, "_headers"), headersFile());
+  writeFileSync(path.join(builds.main, "_headers"), headersFile(readdirSync(path.join(builds.main, "assets")).map((f) => "assets/" + f)));
 }
 
 const browser = await chromium.launch({ headless: true });

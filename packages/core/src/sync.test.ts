@@ -45,20 +45,24 @@ describe("trial edits, then a keyboard is connected", () => {
     expect(keys(s)).toEqual(["key:0:0"]);
     expect(s.draft.layers[0][9].tap).toBe("Bksp");
   });
-  it("writes the kept edits only when committed", () => {
+  it("writes the kept edits only when committed, and holds live writing until then", () => {
     let s = initialSync(defaults(), "live");
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Esc") });
     s = sync(s, { type: "attach", device: defaults() });
+    expect(s.held).toBe(true);
+    // A change made while the earlier one is unwritten waits as well
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 5, "Del") });
-    // The edit made while attached is written, the earlier one is not
-    expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 5 });
-    s = ok(s);
-    expect(keys(s)).toEqual(["key:0:0"]);
+    expect(s.writing).toBeNull();
+    expect(keys(s)).toEqual(["key:0:0", "key:0:5"]);
     s = sync(s, { type: "commit" });
-    expect(s.commit).toEqual({ total: 1, done: 0 });
-    s = ok(s);
+    expect(s.commit).toEqual({ total: 2, done: 0 });
+    s = ok(ok(s));
     expect(keys(s)).toEqual([]);
     expect(s.commit).toBeNull();
+    expect(s.held).toBe(false);
+    // and live writing is back
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 6, "Tab") });
+    expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 6 });
   });
   it("rebases only the units that changed", () => {
     const origin = defaults();
@@ -92,7 +96,7 @@ describe("live writing", () => {
     expect(s.failure).toMatchObject({ reason, written: 0, total: 1 });
     expect(s.draft.layers[0][0].tap).toBe("Esc");
     expect(keys(s)).toEqual(["key:0:0"]);
-    // Live writing pauses: a later edit waits for an explicit write
+    // Live writing is held: a later edit waits for an explicit write
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
     expect(s.writing).toBeNull();
     expect(keys(s)).toEqual(["key:0:0", "key:0:1"]);
@@ -164,14 +168,24 @@ describe("live writing", () => {
 });
 
 describe("switching between live and batch", () => {
-  it("never writes pending changes by switching", () => {
+  it("never writes pending changes by switching, and holds live writing until they are written", () => {
     let s = attached("batch");
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Esc") });
     expect(s.writing).toBeNull();
     s = sync(s, { type: "mode", mode: "live" });
     expect(s.writing).toBeNull();
+    expect(s.held).toBe(true);
     expect(keys(s)).toEqual(["key:0:0"]);
-    // Later edits are live
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
+    expect(s.writing).toBeNull();
+    s = ok(ok(sync(s, { type: "commit" })));
+    expect(s.held).toBe(false);
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 2, "Del") });
+    expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 2 });
+  });
+  it("switching to live with nothing unwritten writes later changes right away", () => {
+    let s = sync(attached("batch"), { type: "mode", mode: "live" });
+    expect(s.held).toBe(false);
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
     expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
   });

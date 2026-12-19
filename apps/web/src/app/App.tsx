@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { battery, modes, pending, type Stage } from "@omnis/core";
 import { activators, Board, Dot, layerNames, legend, type BoardFirmware } from "@omnis/ui/proof";
 import { backend } from "../sources";
@@ -79,9 +80,14 @@ function Header({ st }: { st: Studio }) {
           <a href="https://e-sp9.dev/omnis">OMNIS</a> STUDIO
         </span>
         {backend.kind === "mock" && (
-          <span className="demo-tag" title="いまは実機と通信しません。接続、書き込み、更新はすべて仮想キーボードでの再現です。">
-            DEMO<span className="sr">：いまは実機と通信しません。接続、書き込み、更新はすべて仮想キーボードでの再現です。</span>
-          </span>
+          <>
+            <a className="demo-tag" href="#demo-note" aria-describedby="demo-note">
+              DEMO
+            </a>
+            <span className="demo-head" aria-hidden="true">
+              {demoNote}
+            </span>
+          </>
         )}
       </div>
       <nav className="nav" aria-label="Main">
@@ -198,9 +204,38 @@ function Sheet({ st }: { st: Studio }) {
   return <SheetKey st={st} />;
 }
 
+// What DEMO means, in words on the page
+const demoNote = "いまは実機と通信しません。接続、書き込み、更新はすべて仮想キーボードでの再現です。";
+
+// When the focused control disappears (a dialog closed, the zero-state sheet
+// replaced after connecting, the start button gone after an update), focus
+// would fall to <body>. Move it to the next useful place instead: the band's
+// main button, else the band's message, else the diagram.
+function useFocusRecovery(deps: unknown[]) {
+  const last = useRef<Element | null>(null);
+  useEffect(() => {
+    const on = (e: FocusEvent) => (last.current = e.target as Element);
+    document.addEventListener("focusin", on);
+    return () => document.removeEventListener("focusin", on);
+  }, []);
+  useEffect(() => {
+    const lost = last.current && !last.current.isConnected;
+    if (!lost || (document.activeElement && document.activeElement !== document.body)) return;
+    if (document.querySelector("dialog[open]")) return;
+    // A primary button invites the next step; otherwise the band's message
+    // (it says what happened) rather than a button that could cancel
+    const target =
+      document.querySelector<HTMLElement>(".band .bbtn.primary") ??
+      document.querySelector<HTMLElement>(".band .bmsg") ??
+      document.querySelector<SVGGElement>('.board-area [data-part][tabindex="0"]');
+    target?.focus();
+  }, deps);
+}
+
 export function App() {
   const st = useStudio();
-  const { ui, s, snap, linked, act, reduce } = st;
+  const { ui, s, snap, linked, act, reduce, release } = st;
+  useFocusRecovery([ui.overlay, ui.conn, ui.view, ui.sel, snap.update.stage, s.writing, s.failure, linked]);
   const fw = ui.view === "firmware";
   const d = snap.device;
   const pulse = Date.now() - ui.lampAt < 2600;
@@ -219,7 +254,8 @@ export function App() {
         <span>39 KEYS · 4 LAYERS</span>
         {linked && snap.update.version !== snap.update.target && (
           <button type="button" className="jump" data-act="jump" onClick={() => act.view("firmware")}>
-            ファームウェア {snap.update.target} に更新できます
+            ファームウェア {snap.update.target}
+            {release?.sample ? "（見本）" : ""}に更新できます
           </button>
         )}
       </div>
@@ -272,6 +308,11 @@ export function App() {
       <footer className="foot">
         {backend.kind === "mock" && <DemoPanel st={st} />}
         <span className="meta">
+          {backend.kind === "mock" && (
+            <span id="demo-note" className="demo-note">
+              DEMO：{demoNote}
+            </span>
+          )}
           <span>
             FONTS: <a href="/licenses/jost-OFL.txt">JOST</a> / <a href="/licenses/share-tech-mono-OFL.txt">SHARE TECH MONO</a> (SIL OFL 1.1)
           </span>

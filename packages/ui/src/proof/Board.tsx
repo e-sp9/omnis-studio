@@ -1,11 +1,13 @@
 import {
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactElement,
 } from "react";
 import {
+  ballOnDrawing,
   dial,
   keys,
   project,
@@ -29,7 +31,15 @@ export type BoardFirmware = {
 
 // Where the parts sit on the unfolded drawing (mm, same frame as `project`)
 export const dialAt = { ...projectCorner(dial), r: dial.diameter / 2 };
-export const ballAt = { x: 190, y: 52, r: 27.5 };
+export const ballAt = ballOnDrawing;
+
+// Smallest text the drawing aims for, in CSS px (the PROOF prototype at its
+// smallest). When the drawing is scaled down, hold legends and notes grow
+// in drawing units up to a limit that still fits the keycap.
+const HOLD_PX = 9.6,
+  NOTE_PX = 9.2,
+  HOLD_MAX = 4.2,
+  NOTE_MAX = 4.2;
 
 const leftKeys = keys.filter((k) => k.side === "L").sort((a, b) => project(a).x - project(b).x);
 const rightKeys = keys.filter((k) => k.side === "R").sort((a, b) => project(a).x - project(b).x);
@@ -100,6 +110,25 @@ export function Board({
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const refs = useRef(new Map<Selection, SVGGElement>());
   const [focus, setFocus] = useState<Selection | null>(null);
+  // CSS px per drawing unit, measured before paint (and again on resize),
+  // so switching to the taller firmware drawing never shows stale sizes
+  const svg = useRef<SVGSVGElement>(null);
+  const [ppm, setPpm] = useState(0);
+  const vb = fw ? [320, 107] : [320, 100];
+  useLayoutEffect(() => {
+    const el = svg.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setPpm(Math.min(r.width / vb[0], r.height / vb[1]));
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    return () => ro.disconnect();
+  }, [vb[0], vb[1]]);
+  const holdMax = ppm ? Math.min(HOLD_MAX, Math.max(3.5, HOLD_PX / ppm)) : 3.5;
+  const noteSize = ppm ? Math.min(NOTE_MAX, Math.max(3.5, NOTE_PX / ppm)) : 3.5;
   const L = fw ? 0 : layer;
   const live = !fw && !!onSelect;
   const tabbable = selected ?? focus ?? order[0];
@@ -159,7 +188,7 @@ export function Board({
     const tap = fw ? "" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
     const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (w - 2.6) / (0.56 * Math.max(tap.length, 1)));
-    const hs = Math.min(3.5, (w - 2) / (0.56 * Math.max(hold.length, 1)));
+    const hs = Math.min(holdMax, (w - 2) / (0.56 * Math.max(hold.length, 1)));
     const hy = h / 2 - 2.45,
       ty = (hold ? -h * 0.14 : 0.2) + ts * 0.34;
     const isNew = !!fw && i < done;
@@ -225,6 +254,8 @@ export function Board({
 
   return (
     <svg
+      ref={svg}
+      style={{ ["--note" as string]: `${noteSize.toFixed(2)}px` }}
       className={["board", `case-${caseColor}`, fw && "is-fw", lamp.pulse && !lamp.still && "lamp-both"].filter(Boolean).join(" ")}
       viewBox={fw ? "-2 -8 320 107" : "-2 -1 320 100"}
       role="group"

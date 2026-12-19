@@ -10,7 +10,9 @@ import {
 // that reaches a real keyboard: connecting, writing and updating all run on
 // the virtual keyboard below, and the screen says so while `kind` is "mock".
 // Phase 2 replaces this module with WebHID / WebUSB DFU and a real feed of
-// release notes.
+// release notes. A real transport must read the keyboard back after a failed
+// or timed-out write before writing again: a write reported as timed out may
+// still have arrived (packages/core/src/sync.ts, runWrite).
 export type Backend = {
   kind: "mock";
   transport: OmnisTransport;

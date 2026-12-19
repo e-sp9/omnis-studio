@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { pending, updateBlock, writing as busy } from "@omnis/core";
 import { Wedge } from "@omnis/ui/proof";
+import { backend } from "../sources";
 import type { Studio } from "./useStudio";
 import { blockText, changeText, hhmm, rollbackText } from "./text";
 
@@ -110,7 +111,7 @@ export function keymapModel(st: Studio): Model {
           {f.written > 0 ? `${f.total} 件のうち ${f.written} 件は書き込み済みです。` : ""}
         </>
       ),
-      small: "変更は画面に残っています",
+      small: s.mode === "live" ? "変更は画面に残っています。書き込むまで、ほかの変更も自動では書き込みません" : "変更は画面に残っています",
       actions: [discard, { id: "retry", label: "もう一度書き込む", primary: true, run: () => act.dispatch({ type: "commit" }) }],
       wedge: 5,
       live: true,
@@ -126,7 +127,10 @@ export function keymapModel(st: Studio): Model {
           {more}
         </>
       ),
-      small: s.mode === "live" ? "この変更は自動では書き込みません" : `${kb}はまだ変わっていません`,
+      small:
+        s.mode === "live"
+          ? "自動では書き込んでいません。まとめて書き込むと、即時反映に戻ります"
+          : `${kb}はまだ変わっていません`,
       actions: [discard, { id: "write", label: "まとめて書き込む", primary: true, run: () => act.dispatch({ type: "commit" }) }],
       wedge: 5,
       live: true,
@@ -135,7 +139,7 @@ export function keymapModel(st: Studio): Model {
   const lastText = last
     ? last.units.length === 1
       ? undefined
-      : `${last.units.length} 件を書き込みました。`
+      : `${kb}に ${last.units.length} 件を書き込みました。`
     : undefined;
   return {
     tag: s.mode === "live" ? "反映済み" : "書き込み済み",
@@ -144,7 +148,7 @@ export function keymapModel(st: Studio): Model {
       <>
         {lastText ?? (
           <>
-            <b>{joinJa(changeText(last.units[0], last.from, last.to))}</b>を書き込みました。
+            <b>{joinJa(changeText(last.units[0], last.from, last.to))}</b>を{kb}に書き込みました。
           </>
         )}
         {s.mode === "live" ? "変えるとすぐ書き込みます。" : ""}
@@ -162,7 +166,7 @@ export function keymapModel(st: Studio): Model {
 }
 
 export function firmwareModel(st: Studio): Model {
-  const { snap, ui, linked, act } = st,
+  const { snap, ui, linked, act, kb } = st,
     u = snap.update,
     d = snap.device;
   const mile = fwMile(st);
@@ -182,7 +186,7 @@ export function firmwareModel(st: Studio): Model {
     return {
       tag: `${u.stage === "right" ? "右手" : "左手"} ${u.stage === "leftVerified" ? 100 : u.progress}%`,
       tagId: "fwtag",
-      msg: u.stage === "right" ? "右手へ無線で送っています。左右を近くに置いたまま、触らずにお待ちください。" : "左手を更新しています。ケーブルは抜かないでください。",
+      msg: u.stage === "right" ? `${kb}の右手へ無線で送っています。左右を近くに置いたまま、触らずにお待ちください。` : `${kb}の左手を更新しています。ケーブルは抜かないでください。`,
       actions: [{ id: "fwcancel", label: "更新をやめる", run: act.fwCancel }],
       wedge: mile,
     };
@@ -210,7 +214,7 @@ export function firmwareModel(st: Studio): Model {
   if (u.version === u.target)
     return {
       tag: u.stage === "done" ? "完了" : "最新",
-      msg: `左右とも ${u.target} になりました。${u.stage === "done" ? "ケーブルは抜いて構いません。" : ""}`,
+      msg: `${kb}の左右とも ${u.target} になりました。${u.stage === "done" ? "ケーブルは抜いて構いません。" : ""}${backend.kind === "mock" ? "実機のファームウェアは変わっていません。" : ""}`,
       actions: [{ id: "back", label: "キー配列に戻る", primary: true, run: () => act.view("keymap") }],
       wedge: 5,
     };
@@ -218,25 +222,32 @@ export function firmwareModel(st: Studio): Model {
   return {
     tag: "準備完了",
     ghost: true,
-    msg: `${u.version} から ${u.target} に更新します。押したあとは、終わるまで待つだけです。`,
+    msg: `${kb}を ${u.version} から ${u.target} に更新します。押したあとは、終わるまで待つだけです。`,
     actions: [{ id: "fwstart", label: "更新を始める", primary: true, run: act.fwStart }],
     wedge: 2,
   };
 }
 
+// Shown instead of the usual note when another tab replaced the saved changes
+export const otherTabNote = "別のタブが、保存してある未書き込みの変更を書き換えました。再読み込みすると、このタブの変更は消えます";
+
 export function Band({ st }: { st: Studio }) {
   const m = st.ui.view === "firmware" ? firmwareModel(st) : keymapModel(st);
+  const small = st.ui.otherTab && st.ui.view === "keymap" ? otherTabNote : m.small;
+  // The virtual keyboard is updated, never a real one: said on every state
+  const demo = st.ui.view === "firmware" && backend.kind === "mock";
   const showLive = st.ui.view === "keymap" && m.live && !busy(st.snap.update.stage);
   const liveOn = st.s.mode === "live";
   return (
     <div className={`band${m.dirty ? " is-dirty" : ""}`} data-band={st.ui.view}>
+      {demo && <span className="btag ghost">DEMO</span>}
       {m.trial && <span className="btag ghost">試用</span>}
       <span className={`btag${m.ghost ? " ghost" : ""}`} id={m.tagId}>
         {m.tag}
       </span>
-      <span className="bmsg" role="status">
+      <span className="bmsg" role="status" tabIndex={-1}>
         {m.msg}
-        {m.small && <small>{m.small}</small>}
+        {small && <small>{small}</small>}
       </span>
       {m.actions?.map((a) => (
         <button

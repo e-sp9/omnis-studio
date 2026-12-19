@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { battery, chemistries, decode, shortcuts, defaults } from "@omnis/core";
+import { battery, chemistries, decode, defaults, pending, shortcuts } from "@omnis/core";
 import { LampFigure } from "@omnis/ui/proof";
 import type { Studio } from "./useStudio";
 
@@ -7,8 +7,14 @@ function Modal({ className, label, onClose, children }: { className: string; lab
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
+    // Focus goes back to the control that opened the dialog, if it is still
+    // on screen; otherwise the page moves it (see useFocusRecovery)
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!d.open) d.showModal();
-    return () => d.close();
+    return () => {
+      d.close();
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
   return (
     <dialog
@@ -41,7 +47,7 @@ export function DemoChooser({ st }: { st: Studio }) {
       </div>
       <h4>いまの Studio は、実機とまだ通信できません</h4>
       <p>
-        本番では、ここでブラウザが機器の一覧を出します。いまはその代わりに、このデモ用の画面を出しています。選ぶと仮想キーボードにつながり、実機には何も書き込みません。
+        本番では、ここでブラウザが機器の一覧を出します。いまはその代わりに、このデモ用の画面を出しています。選ぶと仮想キーボードにつながり、実機には何も書き込みません。仮想キーボードの内容は、ページを再読み込みすると既定の配列に戻ります。
       </p>
       <div className="devices" role="listbox" aria-label="機器">
         <button type="button" role="option" aria-selected={ui.pick} data-act="pick" onClick={() => act.set({ pick: true })}>
@@ -65,7 +71,7 @@ export function DeviceDrawer({ st }: { st: Studio }) {
     d = snap.device,
     u = snap.update;
   const trial = ui.conn === "trial";
-  const close = () => act.set({ overlay: null });
+  const close = () => act.set({ overlay: null, confirmEnd: false });
   const usb = d.link === "USB + BLE";
   const bar = (name: string, mv: number, isUsb: boolean) => {
     const b = battery(mv, d.type, isUsb);
@@ -97,7 +103,7 @@ export function DeviceDrawer({ st }: { st: Studio }) {
         {trial
           ? "試用中です。キーボードにはつないでいません。"
           : linked
-            ? `${kb}につながっています（左手は${usb ? " USB" : "無線"}、右手は無線）。実機とは通信していません。`
+            ? `${kb}につながっています（左手は${usb ? " USB" : "無線"}、右手は無線）。実機とは通信していません。${kb}の内容は、ページを再読み込みすると既定の配列に戻ります。`
             : `${kb}との接続が切れています。`}
       </p>
       {linked && (
@@ -115,7 +121,7 @@ export function DeviceDrawer({ st }: { st: Studio }) {
           <p>電池の種類を合わせると、残量の目安が正確になります。残量は電圧からの推定です。</p>
           <h3>ステータスライト</h3>
           <LampFigure />
-          <p>必要なときだけ、Space と Enter の下が暖かい白で光ります。電源を入れたとき、Bluetooth を切り替えたりつながったりしたとき、電池が減ってきたときです。</p>
+          <p>必要なときだけ、Space と Enter の下が暖かい白で光る設計です。電源を入れたとき、Bluetooth を切り替えたりつながったりしたとき、電池が減ってきたときに光ります（実機では未確認）。</p>
           <h3>ファームウェア</h3>
           <p>
             左右とも {u.version}
@@ -149,7 +155,7 @@ export function DeviceDrawer({ st }: { st: Studio }) {
               if (!file) return;
               try {
                 const next = decode(await file.text());
-                act.edit((dr) => Object.assign(dr, next));
+                act.edit((dr) => Object.assign(dr, next), undefined, true);
                 act.set({ ioMsg: "読み込みました。内容を確かめてから書き込んでください。" });
               } catch (err) {
                 act.set({
@@ -162,7 +168,7 @@ export function DeviceDrawer({ st }: { st: Studio }) {
             }}
           />
         </label>
-        <button type="button" className="tool" data-act="defaults" onClick={() => act.edit((dr) => Object.assign(dr, defaults()))}>
+        <button type="button" className="tool" data-act="defaults" onClick={() => act.edit((dr) => Object.assign(dr, defaults()), undefined, true)}>
           既定の配列に戻す
         </button>
       </div>
@@ -177,16 +183,36 @@ export function DeviceDrawer({ st }: { st: Studio }) {
       </p>
       <h3>接続</h3>
       {trial && <p>キーボードにつなぐと、入っている配列を読み込みます。試用中に変えた内容は、未書き込みの変更として残ります。</p>}
+      {!trial && linked && <p>接続を切っても、未書き込みの変更は試用中の変更として画面に残ります。</p>}
       <div className="acts">
         {(trial || !linked) && st.supported && (
           <button type="button" className="tool" data-act="connect" onClick={trial ? act.requestConnect : act.connect}>
             {trial ? "キーボードをつなぐ" : "つなぎ直す"}
           </button>
         )}
-        <button type="button" className="tool" data-act="disconnect" onClick={() => void act.disconnect()}>
-          {trial ? "試用を終える" : "接続を切る"}
-        </button>
+        {trial ? (
+          <button type="button" className="tool" data-act="endtrial" onClick={() => act.endTrial()}>
+            試用を終える
+          </button>
+        ) : (
+          <button type="button" className="tool" data-act="disconnect" onClick={() => void act.disconnect()}>
+            接続を切る
+          </button>
+        )}
       </div>
+      {trial && ui.confirmEnd && (
+        <div className="msg confirm" role="alert">
+          <p>試用を終えると、未書き込みの変更 {pending(st.s).length} 件を捨てて、既定の配列に戻ります。</p>
+          <div className="acts">
+            <button type="button" className="tool" data-act="endtrial-cancel" onClick={() => act.set({ confirmEnd: false })}>
+              続けて試す
+            </button>
+            <button type="button" className="tool danger" data-act="endtrial-confirm" onClick={() => act.endTrial(true)}>
+              変更を捨てて終える
+            </button>
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { dialActions, keys, rotation, shortcuts, updateBlock, type Settings } from "@omnis/core";
 import {
   bindingText,
@@ -10,6 +10,7 @@ import {
   slotLabel,
   where,
 } from "@omnis/ui/proof";
+import { backend } from "../sources";
 import type { Studio } from "./useStudio";
 import { blockText, rollbackText } from "./text";
 
@@ -90,7 +91,7 @@ export function SheetZero({ st }: { st: Studio }) {
             <span className="no">1</span>
             <div>
               <b>電源を入れる</b>
-              <p>背面のスライダーを入れると、Space と Enter の下が暖かい白で光ります。</p>
+              <p>背面のスライダーを入れると、Space と Enter の下が暖かい白で光る設計です（実機では未確認）。</p>
               <LampFigure />
             </div>
           </li>
@@ -174,6 +175,39 @@ export function SheetKey({ st }: { st: Studio }) {
   const b = s.draft.layers[ui.layer][id],
     d = s.device.layers[ui.layer][id];
   const changed = b.tap !== d.tap || b.hold !== d.hold;
+  // The palette is one Tab stop; arrow keys move inside it
+  const [palFocus, setPalFocus] = useState<string | null>(null);
+  const all = groups.flatMap((g) => g[1]);
+  const stop = palFocus && all.includes(palFocus) ? palFocus : all.includes(b[ui.slot]) ? b[ui.slot] : all[0];
+  function onPaletteKey(e: RKeyboardEvent<HTMLDivElement>) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".pk")];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (i < 0) return;
+    let j = -1;
+    if (e.key === "ArrowRight") j = Math.min(items.length - 1, i + 1);
+    else if (e.key === "ArrowLeft") j = Math.max(0, i - 1);
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = items.length - 1;
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      // The button in the next line up or down, closest in x
+      const r = items[i].getBoundingClientRect(),
+        cx = r.left + r.width / 2,
+        down = e.key === "ArrowDown";
+      let score = Infinity;
+      items.forEach((it, k) => {
+        const q = it.getBoundingClientRect(),
+          dy = down ? q.top - r.bottom : r.top - q.bottom;
+        if (dy < -1) return;
+        const sc = dy * 1000 + Math.abs(q.left + q.width / 2 - cx);
+        if (sc < score) [score, j] = [sc, k];
+      });
+    } else return;
+    if (j < 0 || j === i) return;
+    e.preventDefault();
+    setPalFocus(items[j].dataset.v ?? null);
+    items[j].focus();
+  }
   const cur = b[ui.slot],
     was = d[ui.slot];
   let hint: string;
@@ -230,8 +264,12 @@ export function SheetKey({ st }: { st: Studio }) {
         </div>
         <div className="palhead">
           <span>
-            <b id="pal-h">「{ui.slot === "tap" ? "短く押す" : "押し続ける"}」に割り当てる内容</b>
-            {ui.capture ? <span className="capnote">割り当てたいキーを、いまお使いのキーボードで押してください（Esc でやめる）</span> : null}
+            {/* While waiting, the prompt takes the label's place (no extra line) */}
+            <b id="pal-h" role={ui.capture ? "status" : undefined}>
+              {ui.capture
+                ? "割り当てたいキーを、いまお使いのキーボードで押してください（Esc でやめる）"
+                : `「${ui.slot === "tap" ? "短く押す" : "押し続ける"}」に割り当てる内容`}
+            </b>
           </span>
           <div className="tools">
             <button
@@ -248,7 +286,7 @@ export function SheetKey({ st }: { st: Studio }) {
             </button>
           </div>
         </div>
-        <div className="pal" role="group" aria-labelledby="pal-h">
+        <div className="pal" role="toolbar" aria-labelledby="pal-h" onKeyDown={onPaletteKey}>
             {groups.map(([g, list]) => {
               const pk = (a: string) => (
                 <button
@@ -256,6 +294,8 @@ export function SheetKey({ st }: { st: Studio }) {
                   type="button"
                   className={`pk${a === was && changed && a !== cur ? " was" : ""}`}
                   aria-pressed={a === cur}
+                  tabIndex={a === stop ? 0 : -1}
+                  onFocus={() => setPalFocus(a)}
                   title={describe(a, m)}
                   data-act="assign"
                   data-v={a}
@@ -606,6 +646,8 @@ export function SheetFirmware({ st }: { st: Studio }) {
     </li>
   );
   const log = [
+    "予定している更新の仕組みです。いまのファームウェアにはまだなく、実機では確かめていません。",
+    "",
     `現在 ${u.version} / 更新ファイル ${u.target}${release?.sample ? "（見本）" : ""} / スロット ${u.slot}`,
     ...(release?.technical ?? []),
     "",
@@ -620,6 +662,12 @@ export function SheetFirmware({ st }: { st: Studio }) {
           <span className="sja">{fin ? "左右とも最新です" : "左右のキーボードを順に更新します"}</span>
         </span>
       </h2>
+      {backend.kind === "mock" && (
+        <p className="demo-line" data-demo-note="">
+          <span className="stag ghost">DEMO</span>
+          更新するのは仮想キーボードです。実機のファームウェアは変わりません。
+        </p>
+      )}
       {release && !fin && (
         <section className="notes" aria-labelledby="notes-h">
           <div>
@@ -694,7 +742,7 @@ export function SheetFirmware({ st }: { st: Studio }) {
         )}
       </ol>
       <p className="safe">
-        途中でケーブルが抜けたり電池が切れたりしても、左右とも自動で元のバージョンに戻り、そのまま使えます。キー配列とトラックボールの設定は、更新しても残す予定です（実機では未確認）。
+        途中でケーブルが抜けたり電池が切れたりしても、左右とも自動で元のバージョンに戻り、そのまま使える設計です。キー配列とトラックボールの設定も、更新しても残す予定です（どちらも実機では未確認）。
       </p>
       <details className="tech" open={ui.techOpen} onToggle={(e) => act.set({ techOpen: e.currentTarget.open })}>
         <summary>技術的な詳細</summary>

@@ -15,6 +15,8 @@ Web Studio は Cloudflare Workers Static Assets で配信します。Worker の�
 - Node.js 26 と pnpm 11.25.0 で、リポジトリのルートで `pnpm install` を済ませておきます。
 - 検査に Playwright 1.64.1 の Chromium headless shell を使います。入っていなければ `pnpm exec playwright install --only-shell chromium` で入れます。
 - Cloudflare では、`e-sp9.dev` のゾーンがあるアカウントで Workers を編集できる権限が要ります。`omnis-studio.e-sp9.dev` に CNAME レコードがすでにあると、カスタムドメインを作れません。
+- ログインしたユーザーが複数のアカウントに属しているときは、環境変数 `CLOUDFLARE_ACCOUNT_ID` でデプロイ先のアカウントを指定します。指定しないと、wrangler はどのアカウントかを尋ねます。
+- API トークンを使うときは、ダッシュボードの「Account API tokens」で「Create Token」を選び、「Edit Cloudflare Workers」のテンプレートから作ります。対象のアカウントはデプロイ先の 1 つに絞り、カスタムドメインの DNS レコードを作るため、ゾーンには `e-sp9.dev` を含めます。トークンの値はリポジトリに置きません。
 
 ## 初回の手順
 

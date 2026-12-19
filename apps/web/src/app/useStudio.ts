@@ -11,6 +11,7 @@ import {
   chemistries,
   defaults,
   initialSync,
+  captureKey,
   pending,
   pickKey,
   restoreDraft,
@@ -51,6 +52,10 @@ export type UI = {
   copied: boolean;
   fwGo: boolean;
   techOpen: boolean;
+  // "End trial" asked to confirm discarding unwritten changes
+  confirmEnd: boolean;
+  // Another tab saved different unwritten changes
+  otherTab: boolean;
 };
 
 const actionSet = new Set(["None", ...groups.flatMap((g) => g[1])]);
@@ -98,6 +103,8 @@ function initialUI(): UI {
     copied: false,
     fwGo: false,
     techOpen: false,
+    confirmEnd: false,
+    otherTab: false,
   };
 }
 
@@ -128,22 +135,6 @@ function focusKind(): FocusKind {
   if (a.matches(":focus-visible")) return "keyboard";
   return "control";
 }
-
-// Event.key to the assignment it stands for, for "press a key to assign"
-const captureMap: Record<string, string> = {
-  Escape: "Esc",
-  Backspace: "Bksp",
-  Delete: "Del",
-  " ": "Space",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  PageUp: "PgUp",
-  PageDown: "PgDn",
-  Control: "Ctrl",
-  Meta: "GUI",
-};
 
 export function useStudio() {
   const t = backend.transport;
@@ -215,7 +206,19 @@ export function useStudio() {
   // Keep unwritten edits across a reload
   useEffect(() => {
     store.set("draft", saveDraft(s.device, s.draft));
+    // This tab's changes are the saved ones again
+    if (uiRef.current.otherTab) setUI({ otherTab: false });
   }, [s.device, s.draft]);
+
+  // Another tab saved its own unwritten edits; the last tab to save wins,
+  // so say so instead of letting one tab silently replace the other
+  useEffect(() => {
+    const on = (e: StorageEvent) => {
+      if (e.key === KEY + "draft" && pending(sRef.current).length) setUI({ otherTab: true });
+    };
+    window.addEventListener("storage", on);
+    return () => window.removeEventListener("storage", on);
+  }, []);
 
   // Firmware update: one press, then it runs until done or rolled back
   const stage = snap.update.stage;
@@ -238,10 +241,12 @@ export function useStudio() {
     return () => clearTimeout(timer);
   }, [ui.lampAt]);
 
-  const edit = useCallback((f: (d: Settings) => void, group?: string) => {
+  // `bulk`: a change of many things at once (a file, the defaults). It is
+  // never written live; see packages/core/src/sync.ts.
+  const edit = useCallback((f: (d: Settings) => void, group?: string, bulk = false) => {
     const d = structuredClone(sRef.current.draft);
     f(d);
-    dispatch({ type: "edit", draft: d, group });
+    dispatch({ type: "edit", draft: d, group, bulk });
   }, []);
 
   const startTrial = useCallback((note = "") => {
@@ -286,11 +291,25 @@ export function useStudio() {
     },
     connect: () => void connect(),
     trial: () => startTrial(),
+    // Unwritten changes stay on screen as trial changes
     async disconnect() {
+      const left = pending(sRef.current).length;
       await t.disconnect();
-      dispatch({ type: "reset", settings: defaults() });
-      setUI({ conn: "none", overlay: null, sel: null, fwGo: false });
+      dispatch({ type: "detach", reason: "接続を切りました。" });
+      if (!left) dispatch({ type: "reset", settings: defaults() });
+      setUI({
+        conn: left ? "trial" : "none",
+        overlay: null,
+        fwGo: false,
+        note: left ? `接続を切りました。未書き込みの変更 ${left} 件は、試用中の変更として残っています。` : "",
+      });
       void t.reset();
+    },
+    // Ending a trial with unwritten changes asks first
+    endTrial(confirmed = false) {
+      if (pending(sRef.current).length && !confirmed) return setUI({ confirmEnd: true });
+      dispatch({ type: "reset", settings: defaults() });
+      setUI({ conn: "none", overlay: null, sel: null, confirmEnd: false, note: "" });
     },
     select(id: Selection) {
       const u = uiRef.current;
@@ -382,10 +401,11 @@ export function useStudio() {
       const u = uiRef.current,
         st = sRef.current;
       if (u.capture && typeof u.sel === "number") {
+        const c = captureKey(e);
+        if (c.kind === "pass") return;
         e.preventDefault();
-        if (e.key === "Escape") return setUI({ capture: false });
-        const a = captureMap[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-        if (actionSet.has(a)) act.assign(a);
+        if (c.kind === "cancel") return setUI({ capture: false });
+        if (actionSet.has(c.action)) act.assign(c.action);
         return;
       }
       if (e.defaultPrevented || e.isComposing) return;
@@ -419,6 +439,9 @@ export function useStudio() {
       });
       if (pick.kind === "select") {
         e.preventDefault();
+        // Focus follows the choice when it was on the drawing
+        if (focusKind() === "board")
+          requestAnimationFrame(() => document.querySelector<SVGGElement>(`.board-area [data-key="${pick.id}"]`)?.focus());
         if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
         const n = pick.matches.length;
         setUI({

@@ -189,8 +189,10 @@ export class MockOmnisTransport implements OmnisTransport {
     this.listeners.forEach((cb) => cb());
   }
   async write(s: Settings) {
-    if (this.state.device.link === "未接続" || writing(this.state.update.stage))
-      throw Error("設定を書き込めません。");
+    if (this.state.device.link === "未接続")
+      throw Error("キーボードにつながっていないため、書き込めません。つなぎ直してから、もう一度書き込んでください。");
+    if (writing(this.state.update.stage))
+      throw Error("ファームウェアの更新中は、キー配列を書き込めません。更新が終わってから、もう一度書き込んでください。");
     if (this.delay) await new Promise((r) => setTimeout(r, this.delay));
     if (this.outcome === "timeout") return new Promise<void>(() => {});
     if (this.outcome === "disconnect") {
