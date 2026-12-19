@@ -37,22 +37,37 @@ export const initial: Device = {
   optical: 1,
   fault: "なし",
 };
-export function blocked(d: Device, update: Update) {
-  if (update.version === update.target)
-    return "現在のバージョンと更新ファイルが同じです。";
-  if (d.link !== links[0])
-    return "左手を USB で接続し、左右の BLE 接続を確認してください。";
-  if (d.fault === faults[1])
-    return "充電専用ケーブルです。データ通信対応の USB ケーブルに交換してください。";
+// Why an update cannot start or continue, as a code the screen can word
+export type Block =
+  | "same-version"
+  | "no-usb"
+  | "charge-only"
+  | "battery"
+  | "optical";
+export function updateBlock(d: Device, update: Update): Block | null {
+  if (update.version === update.target) return "same-version";
+  if (d.link !== links[0]) return "no-usb";
+  if (d.fault === faults[1]) return "charge-only";
   if (
     d.fault === faults[2] ||
     battery(d.left, d.type, true).state === "低残量" ||
     d.right < 1150
   )
-    return "電池残量不足です。電池を交換してください。";
-  if (d.fault === faults[3] || d.optical !== 1)
-    return "右手の光学部が停止し、状態が 1 になるまで待ってください。";
-  return "";
+    return "battery";
+  if (d.fault === faults[3] || d.optical !== 1) return "optical";
+  return null;
+}
+const blockText: Record<Block, string> = {
+  "same-version": "現在のバージョンと更新ファイルが同じです。",
+  "no-usb": "左手を USB で接続し、左右の BLE 接続を確認してください。",
+  "charge-only":
+    "充電専用ケーブルです。データ通信対応の USB ケーブルに交換してください。",
+  battery: "電池残量不足です。電池を交換してください。",
+  optical: "右手の光学部が停止し、状態が 1 になるまで待ってください。",
+};
+export function blocked(d: Device, update: Update) {
+  const code = updateBlock(d, update);
+  return code ? blockText[code] : "";
 }
 export type Stage =
   | "check"
@@ -115,14 +130,27 @@ function rollback(u: Update, reason: string): Update {
     reason,
   };
 }
+// How a mock write ends, to reproduce failures in the demo
+export const writeOutcomes = ["ok", "disconnect", "timeout"] as const;
+export type WriteOutcome = (typeof writeOutcomes)[number];
 export class MockOmnisTransport implements OmnisTransport {
-  private state: Snapshot = {
-    device: initial,
-    settings: defaults(),
-    update: idle,
-  };
+  private state: Snapshot;
   private listeners = new Set<() => void>();
   private buffer = new Uint8Array(100);
+  private outcome: WriteOutcome = "ok";
+  private delay: number;
+  constructor({
+    device = {},
+    settings = defaults(),
+    writeDelayMs = 0,
+  }: {
+    device?: Partial<Device>;
+    settings?: Settings;
+    writeDelayMs?: number;
+  } = {}) {
+    this.state = { device: { ...initial, ...device }, settings, update: idle };
+    this.delay = writeDelayMs;
+  }
   snapshot = () => this.state;
   subscribe = (cb: () => void) => {
     this.listeners.add(cb);
@@ -151,9 +179,20 @@ export class MockOmnisTransport implements OmnisTransport {
   async read() {
     return structuredClone(this.state.settings);
   }
+  writeOutcome = () => this.outcome;
+  simulateWrite(outcome: WriteOutcome) {
+    this.outcome = outcome;
+    this.listeners.forEach((cb) => cb());
+  }
   async write(s: Settings) {
     if (this.state.device.link === "未接続" || writing(this.state.update.stage))
       throw Error("設定を書き込めません。");
+    if (this.delay) await new Promise((r) => setTimeout(r, this.delay));
+    if (this.outcome === "timeout") return new Promise<void>(() => {});
+    if (this.outcome === "disconnect") {
+      await this.disconnect();
+      throw Error("キーボードとの接続が切れました。");
+    }
     this.publish({ settings: decode(encode(s)) });
   }
   async reset() {

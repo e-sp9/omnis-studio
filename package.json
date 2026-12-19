@@ -7,11 +7,13 @@
     "desktop": "pnpm --filter @omnis/desktop dev"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "vite": "^8",
-    "vitest": "^4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "prettier": "^3"
+    "axe-core": "4.14.1",
+    "playwright": "1.64.1",
+    "prettier": "^3",
+    "typescript": "^5.9.3",
+    "vite": "^8",
+    "vitest": "^4"
   }
 }

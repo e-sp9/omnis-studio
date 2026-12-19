@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "./zod";
 export const layers = [
   "Base",
   "Space · Numbers",
@@ -74,7 +74,7 @@ const action = z.enum(actions);
 const binding = z.strictObject({ tap: action, hold: action });
 export const dialActions = ["縦スクロール", "横スクロール", "音量"] as const;
 const wheel = z.enum(dialActions);
-const schema = z.strictObject({
+export const settingsSchema = z.strictObject({
   version: z.literal(1),
   mode: z.enum(modes),
   layers: z.array(z.array(binding).length(39)).length(4),
@@ -91,7 +91,7 @@ const schema = z.strictObject({
     })
     .refine((p) => Math.abs(Math.hypot(p.cos, p.sin) - 10000) < 1),
 });
-export type Settings = z.infer<typeof schema>;
+export type Settings = z.infer<typeof settingsSchema>;
 export function defaults(): Settings {
   return {
     version: 1,
@@ -139,9 +139,9 @@ export function defaults(): Settings {
     },
   };
 }
-export const decode = (json: string) => schema.parse(JSON.parse(json));
+export const decode = (json: string) => settingsSchema.parse(JSON.parse(json));
 export const encode = (settings: Settings) =>
-  JSON.stringify(schema.parse(settings), null, 2);
+  JSON.stringify(settingsSchema.parse(settings), null, 2);
 export function rotation(p: Settings["pointer"]) {
   let rx = 0,
     ry = 0;

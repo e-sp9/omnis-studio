@@ -8,9 +8,14 @@
     "dev": "vite --strictPort --port 5173"
   },
   "dependencies": {
-    "react": "^19",
+    "@fontsource-variable/jost": "5.3.1",
+    "@fontsource/share-tech-mono": "5.3.1",
     "@omnis/core": "workspace:*",
-    "react-dom": "^19",
-    "@omnis/ui": "workspace:*"
+    "@omnis/ui": "workspace:*",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.0"
   }
 }
