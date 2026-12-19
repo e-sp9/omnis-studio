@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { dialActions, keys, rotation, shortcuts, updateBlock, type Settings } from "@omnis/core";
 import {
+  ballAngle,
   bindingText,
   describe,
   groups,
@@ -14,7 +15,7 @@ import { backend } from "../sources";
 import type { Studio } from "./useStudio";
 import { blockText, rollbackText } from "./text";
 
-const angleOf = (p: Settings["pointer"]) => Math.round((Math.atan2(p.sin, p.cos) * 180) / Math.PI);
+const angleOf = ballAngle;
 function setAngle(d: Settings, a: number) {
   const r = (a * Math.PI) / 180;
   d.pointer.cos = Math.round(1e4 * Math.cos(r));

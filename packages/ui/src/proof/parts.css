@@ -1,0 +1,21 @@
+/* Small parts shared by the Web Studio and the desktop app (parts.tsx) */
+.dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  overflow: visible;
+}
+.dot .ring {
+  fill: none;
+  stroke: var(--val);
+  stroke-width: 1;
+}
+.dot .fill {
+  fill: var(--val);
+}
+.dot.on .ring {
+  fill: var(--lamp);
+}
+.dot.on {
+  filter: drop-shadow(0 0 3px var(--lamp));
+}

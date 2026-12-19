@@ -1,0 +1,6 @@
+{
+  "identifier": "windows",
+  "description": "The tray and the HUD may listen for the status event the Rust side sends after every change. Nothing else from the plugins is reachable from the web views: settings, the keymap, the file dialog and opening the Web Studio go through the app's own commands (status, set_keymap, pick_settings, toggle, hide_hud, studio).",
+  "windows": ["tray", "hud"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

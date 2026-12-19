@@ -149,3 +149,20 @@ export const activators = (s: Settings, layer: number) =>
   layer === 0
     ? []
     : s.layers[0].flatMap((b, id) => (b.hold === layerNames[layer] ? [id] : []));
+
+// Words joined with a space only where Latin text meets Japanese
+// ("Space を", "Esc か親指キーを")
+const latin = /[\x21-\x7e]/;
+const glue = (words: string[]) => words.reduce((a, w) => a + (latin.test(a.slice(-1)) || latin.test(w.slice(0, 1)) ? " " : "") + w);
+
+// When a layer is in effect, under its name on the drawing
+export function layerKind(s: Settings, layer: number) {
+  if (layer === 0) return "いつも有効なレイヤー";
+  const ids = activators(s, layer);
+  if (!ids.length) return "このレイヤーに切り替えるキーがありません";
+  const names = ids.map((i) => legend(s.layers[0][i].tap, s.mode) || "親指キー");
+  return glue([...names.flatMap((n, i) => (i ? ["か", n] : [n])), "を押している間"]);
+}
+
+// Trackball correction angle in whole degrees
+export const ballAngle = (p: Settings["pointer"]) => Math.round((Math.atan2(p.sin, p.cos) * 180) / Math.PI);

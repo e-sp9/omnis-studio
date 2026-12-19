@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { battery, modes, pending, type Stage } from "@omnis/core";
-import { activators, Board, Dot, layerNames, legend, type BoardFirmware } from "@omnis/ui/proof";
+import { activators, Board, Dot, layerKind, layerNames, type BoardFirmware } from "@omnis/ui/proof";
 import { backend } from "../sources";
 import { Band } from "./Band";
 import { DemoPanel } from "./Demo";
@@ -170,14 +170,8 @@ function Caption({ st }: { st: Studio }) {
     label = u.stage === "left" || u.stage === "manual" ? "LEFT" : u.stage === "right" || u.stage === "leftVerified" ? "RIGHT" : u.stage === "done" || u.version === u.target ? u.target : u.version;
     kind = u.stage === "left" ? "USB で左手に書き込み中" : u.stage === "right" ? "左手から右手へ無線で転送中" : u.version === u.target ? "左右とも最新" : "いまのバージョン";
   } else {
-    const ids = activators(s.draft, ui.layer);
     label = layerNames[ui.layer].toUpperCase();
-    kind =
-      ui.layer === 0
-        ? "いつも有効なレイヤー"
-        : ids.length
-          ? `${ids.map((i) => legend(s.draft.layers[0][i].tap, s.draft.mode) || "親指キー").join(" か ")} を押している間`
-          : "このレイヤーに切り替えるキーがありません";
+    kind = layerKind(s.draft, ui.layer);
     hint = ui.sel === null ? "キー、ダイヤル、ボールを選ぶと下で変更できます" : "";
   }
   return (

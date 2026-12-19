@@ -1,0 +1,244 @@
+/* The 39-key drawing (Board.tsx), the same on the Web Studio and the
+   desktop HUD. Colours come from tokens.css. */
+.board {
+  --k-face: #fcfcfc;
+  --k-edge: #b4b4b4;
+  --k-ink: #0a0a0a;
+  --k-sub: #454545;
+  --c-body: #ececec;
+  --c-line: #7d7d7d;
+  --k-sel: #0a0a0a;
+  --k-selink: #fff;
+  --k-selsub: #dcdcdc;
+}
+.board.case-charcoal {
+  --k-face: #444;
+  --k-edge: #111;
+  --k-ink: #fafafa;
+  --k-sub: #dadada;
+  --c-body: #2b2b2b;
+  --c-line: #8c8c8c;
+  --k-sel: #fafafa;
+  --k-selink: #0a0a0a;
+  --k-selsub: #3c3c3c;
+}
+.case path,
+.case rect,
+.case circle {
+  fill: var(--c-body);
+  stroke: var(--c-line);
+  stroke-width: 0.3;
+}
+.fold {
+  stroke: var(--cap-ink);
+  stroke-width: 0.25;
+  stroke-dasharray: 1 1.2;
+  fill: none;
+}
+.note {
+  fill: var(--cap-ink);
+  font: var(--note, 3.5px) var(--sans);
+}
+.key,
+.part {
+  cursor: pointer;
+  outline: none;
+}
+.key .rim {
+  fill: var(--k-edge);
+}
+.key .face {
+  fill: var(--k-face);
+  stroke: var(--k-edge);
+  stroke-width: 0.25;
+}
+.key .t {
+  fill: var(--k-ink);
+  font-family: var(--display);
+  font-weight: 600;
+  text-anchor: middle;
+}
+.key .h {
+  fill: var(--k-sub);
+  font-family: var(--mono);
+  text-anchor: middle;
+}
+.key .hl {
+  stroke: var(--k-sub);
+  stroke-width: 0.2;
+  stroke-dasharray: 0.6 0.6;
+}
+.key .bump {
+  stroke: var(--k-sub);
+  stroke-width: 0.55;
+}
+.key .pm {
+  fill: var(--k-ink);
+}
+.key .heldbar {
+  fill: var(--k-ink);
+}
+.key .auto {
+  fill: none;
+  stroke: var(--k-ink);
+  stroke-width: 0.5;
+  stroke-dasharray: 1.4 1;
+}
+.key:hover .face,
+.key:focus-visible .face {
+  stroke: var(--k-ink);
+  stroke-width: 0.7;
+}
+.key.is-sel .face,
+.key.is-new .face {
+  fill: var(--k-sel);
+  stroke: var(--k-sel);
+}
+.key.is-sel .t {
+  fill: var(--k-selink);
+}
+.key.is-sel .h {
+  fill: var(--k-selsub);
+}
+.key.is-sel .pm {
+  fill: var(--k-selink);
+}
+.key.is-sel .hl,
+.key.is-sel .bump {
+  stroke: var(--k-selsub);
+}
+.key.is-sel:focus-visible .face {
+  stroke: var(--cap-ink);
+  stroke-width: 0.9;
+}
+.marks {
+  stroke: var(--cap-ink);
+  stroke-width: 0.7;
+  fill: none;
+  pointer-events: none;
+}
+.part .ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 0.7;
+}
+.part:hover .ring,
+.part:focus-visible .ring {
+  stroke: var(--cap-ink);
+}
+.dial-body {
+  fill: #1c1c1c;
+  stroke: #000;
+  stroke-width: 0.3;
+}
+.dial-knurl {
+  fill: #333;
+  stroke: #bdbdbd;
+  stroke-width: 1.2;
+  stroke-dasharray: 0.3 0.7;
+}
+.dial-mark {
+  stroke: #fafafa;
+  stroke-width: 0.8;
+}
+.ball-cup {
+  fill: #101010;
+}
+.ball-arrow {
+  stroke: #0a0a0a;
+  stroke-width: 0.8;
+  fill: none;
+}
+.lamp {
+  opacity: 0;
+  pointer-events: none;
+}
+.board.lamp-both .lamp {
+  animation: lamp 2.6s ease-in-out both;
+}
+.lamp.is-low {
+  animation: lampLow 2.4s ease-in-out infinite;
+}
+.lamp.is-on {
+  opacity: 0.95;
+}
+@keyframes lamp {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes lampLow {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.is-fw .key {
+  cursor: default;
+}
+.cable {
+  stroke: var(--cap-ink);
+  stroke-width: 1.1;
+  fill: none;
+}
+.cable.off {
+  stroke-dasharray: 1.4 1.4;
+  opacity: 0.6;
+}
+.plug {
+  fill: var(--cap-ink);
+}
+.wave {
+  stroke: var(--cap-ink);
+  stroke-width: 0.7;
+  fill: none;
+  opacity: 0.25;
+}
+.waves.on .wave {
+  animation: wave 1.2s steps(1) infinite;
+}
+.waves.on .wave:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.waves.on .wave:nth-child(3) {
+  animation-delay: 0.4s;
+}
+.waves.done .wave {
+  opacity: 1;
+}
+@keyframes wave {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  34% {
+    opacity: 1;
+  }
+}
+/* Reduced motion: the light stays on instead of breathing */
+@media (prefers-reduced-motion: reduce) {
+  .board.lamp-both .lamp,
+  .lamp.is-low {
+    animation: none;
+    opacity: 0.95;
+  }
+  .waves.on .wave {
+    animation: none;
+    opacity: 1;
+  }
+}

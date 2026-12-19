@@ -10,26 +10,27 @@
   "app": {
     "macOSPrivateApi": true,
     "security": {
-      "csp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
-      "devCsp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5174"
+      "csp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
+      "devCsp": "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5174"
     },
     "windows": [
       {
         "label": "tray",
-        "width": 368,
-        "height": 448,
+        "width": 400,
+        "height": 630,
         "transparent": true,
         "visible": false,
         "decorations": false,
         "resizable": false,
         "alwaysOnTop": true,
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "acceptFirstMouse": true
       },
       {
         "label": "hud",
         "url": "index.html?hud",
         "width": 1000,
-        "height": 472,
+        "height": 440,
         "visible": false,
         "decorations": false,
         "transparent": true,
@@ -38,7 +39,9 @@
         "focusable": false,
         "alwaysOnTop": true,
         "center": true,
-        "skipTaskbar": true
+        "resizable": false,
+        "skipTaskbar": true,
+        "acceptFirstMouse": true
       }
     ]
   },

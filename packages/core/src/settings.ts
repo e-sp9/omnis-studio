@@ -140,6 +140,9 @@ export function defaults(): Settings {
   };
 }
 export const decode = (json: string) => settingsSchema.parse(JSON.parse(json));
+// The file the Web Studio saves ("ファイルに保存", omnis.json) and the
+// desktop app imports: the settings as JSON, indented by two spaces
+export const settingsFile = (settings: Settings) => JSON.stringify(settings, null, 2);
 export const encode = (settings: Settings) =>
   JSON.stringify(settingsSchema.parse(settings), null, 2);
 export function rotation(p: Settings["pointer"]) {
