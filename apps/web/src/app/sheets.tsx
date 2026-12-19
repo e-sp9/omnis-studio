@@ -178,7 +178,7 @@ export function SheetKey({ st }: { st: Studio }) {
     was = d[ui.slot];
   let hint: string;
   if (id === 32)
-    hint = `音声入力キーです。既定では、短く押すと音声入力を切り替え、押し続けている間だけ入力する使い方もできます（${m} では ${shortcuts[m].Toggle} と ${shortcuts[m].PTT} を送信）。`;
+    hint = `音声入力キーです。短く押すと切り替え（${shortcuts[m].Toggle}）、押し続ける間だけ入力（${shortcuts[m].PTT}）にもできます。`;
   else if (b.hold !== "None")
     hint = `${shortcuts.holdMs} ms より短く離すと「短く押す」、それより長く押すと「押し続ける」の動作になります。`;
   else if (id === 13 || id === 16) hint = `F と J を同時に押すと ${shortcuts[m].combo}（入力の切り替え）を送ります。`;
@@ -675,7 +675,7 @@ export function SheetFirmware({ st }: { st: Studio }) {
               この手順はデモ用です。実機での切り替え方は、まだ決まっていません。
               <div className="acts">
                 <button type="button" className="tool" data-act="fwmanual" onClick={act.fwManual}>
-                  左手が見つかったので続ける
+                  つなぎ直したので続ける
                 </button>
               </div>
             </div>

@@ -165,7 +165,9 @@ export function Board({
     const isNew = !!fw && i < done;
     const lampKey = k.id === 34 || k.id === 38;
     const low = (k.id === 34 && lamp.lowLeft) || (k.id === 38 && lamp.lowRight);
-    const label = `${where(k)}。短く押す: ${describe(b.tap, s.mode)}。押し続ける: ${describe(b.hold, s.mode)}${changed ? "。未書き込みの変更あり" : ""}`;
+    // Starts with what is printed on the cap, so speech input can use it
+    const shown = [tap, hold].filter(Boolean).join(" ");
+    const label = `${shown ? shown + "。" : ""}${where(k)}。短く押す: ${describe(b.tap, s.mode)}。押し続ける: ${describe(b.hold, s.mode)}${changed ? "。未書き込みの変更あり" : ""}`;
     const cls = ["key", sel && "is-sel", changed && "is-changed", isNew && "is-new", flash === k.id && "is-flash"]
       .filter(Boolean)
       .join(" ");
@@ -198,6 +200,8 @@ export function Board({
         )}
         {hold ? (
           <>
+            {/* Not drawn; separates the two legends in the element's text */}
+            {" "}
             <path className="hl" d={`M${-w / 2 + 1.6} ${(hy - 3.6).toFixed(2)}H${w / 2 - 1.6}`} />
             <text className="h" fontSize={hs.toFixed(2)} y={hy.toFixed(2)}>
               {hold}

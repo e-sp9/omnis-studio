@@ -74,7 +74,7 @@ export function rollbackText(cause: Cause | undefined): { reason: string; advice
     case "battery":
       return { reason: "電池が少なくなりました。", advice: "単3電池を交換してから、もう一度更新してください。" };
     case "optical":
-      return { reason: "右手のセンサーが動き出しました。", advice: "" };
+      return { reason: "右手のトラックボールのセンサーが動き始めました。", advice: "" };
     default:
       return { reason: "更新が止まりました。", advice: "" };
   }

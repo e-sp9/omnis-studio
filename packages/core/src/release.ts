@@ -32,7 +32,7 @@ export const sampleRelease: Release = {
   sample: true,
   highlights: [
     {
-      title: "見本：ここに、この版の主な変更点が入ります",
+      title: "見本：ここに、このバージョンの主な変更点が入ります",
       detail:
         "ファームウェアはまだ公開されていません。公開後は、配布元の更新内容をそのまま表示します。",
     },

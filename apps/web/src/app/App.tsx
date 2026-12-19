@@ -56,14 +56,7 @@ function Header({ st }: { st: Studio }) {
       r = battery(d.right, d.type);
     const low = (b: ReturnType<typeof battery>) => b.state === "低残量" || b.state === "停止";
     chip = (
-      <button
-        type="button"
-        className="chip"
-        data-act="device"
-        aria-haspopup="dialog"
-        aria-label={`本体の状態を開く。${linked ? `仮想キーボードにつながっています。左手 ${l.percent ?? "—"}%、右手 ${r.percent}%` : "接続が切れています"}`}
-        onClick={() => act.set({ overlay: "device", ioMsg: "" })}
-      >
+      <button type="button" className="chip" data-act="device" aria-haspopup="dialog" onClick={() => act.set({ overlay: "device", ioMsg: "" })}>
         <Dot state={linked ? "on" : "off"} />
         {linked ? (backend.kind === "mock" ? "仮想" : "接続中") : "切断"}
         {linked && (
@@ -72,6 +65,7 @@ function Header({ st }: { st: Studio }) {
             <span className={low(r) ? "low" : "wide"}>R {r.percent}%{low(r) ? " 電池交換" : ""}</span>
           </>
         )}
+        <span className="sr">。本体の状態を開く</span>
       </button>
     );
   }

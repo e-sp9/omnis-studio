@@ -32,7 +32,7 @@ export function fwMile(st: Studio) {
   return updateBlock(snap.device, u) ? 1 : 2;
 }
 
-function keymapModel(st: Studio): Model {
+export function keymapModel(st: Studio): Model {
   const { s, ui, linked, supported, kb, act } = st;
   const list = pending(s);
   const first = list[0] && changeText(list[0], s.device, s.draft);
@@ -68,7 +68,7 @@ function keymapModel(st: Studio): Model {
           {more}
         </>
       ),
-      small: supported ? "つなぐと、まとめて書き込めます" : "このブラウザからは書き込めません",
+      small: ui.note || (supported ? "つなぐと、まとめて書き込めます" : "このブラウザからは書き込めません"),
       actions: [discard, next],
       wedge: 5,
     };
@@ -161,7 +161,7 @@ function keymapModel(st: Studio): Model {
   };
 }
 
-function firmwareModel(st: Studio): Model {
+export function firmwareModel(st: Studio): Model {
   const { snap, ui, linked, act } = st,
     u = snap.update,
     d = snap.device;

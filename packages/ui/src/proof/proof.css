@@ -1648,27 +1648,27 @@ input[type="range"]::-moz-range-thumb {
   line-height: 1.65;
   color: var(--txt);
 }
-.chooser ul {
+.chooser .devices {
   border: 1px solid var(--border-hi);
   margin: 12px 0;
   padding: 4px;
 }
-.chooser li button {
+.chooser .devices button {
   width: 100%;
   padding: 9px 10px;
   display: flex;
   justify-content: space-between;
   font-size: 14px;
 }
-.chooser li button small {
+.chooser .devices button small {
   font: 12px/1.6 var(--mono);
   color: var(--txt);
 }
-.chooser li button[aria-selected="true"] {
+.chooser .devices button[aria-selected="true"] {
   background: var(--val);
   color: var(--bg);
 }
-.chooser li button[aria-selected="true"] small {
+.chooser .devices button[aria-selected="true"] small {
   color: var(--bg);
 }
 .chooser .pacts {
@@ -2058,28 +2058,30 @@ dialog.chooser::backdrop {
     min-height: 24px;
   }
 }
-/* Palette: buttons of all groups flow in one line box */
-.pal {
-  gap: 3px;
-}
-.grp {
-  display: contents;
-}
+/* Palette: each group wraps as a unit (PROOF); on narrow screens all
+   buttons share one line box so no line is left half empty */
 .glh {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  margin-left: 13px;
 }
-.grp:first-child .glh {
-  margin-left: 0;
+.ph .tool {
+  padding: 5px 8px;
+  min-height: 24px;
+  font-size: 12px;
 }
 @media (max-width: 1199px) {
   .pal {
     gap: 2px;
   }
+  .grp {
+    display: contents;
+  }
   .glh {
     gap: 2px;
     margin-left: 8px;
+  }
+  .grp:first-child .glh {
+    margin-left: 0;
   }
 }

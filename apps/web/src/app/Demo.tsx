@@ -19,7 +19,11 @@ export function DemoPanel({ st }: { st: Studio }) {
       {text}
     </button>
   );
-  const sim = (p: Partial<Device>) => m.simulate(p);
+  // A changed condition makes an earlier rollback notice out of date
+  const sim = (p: Partial<Device>) => {
+    m.simulate(p);
+    if (m.snapshot().update.stage === "rollback") void m.reset();
+  };
   const outcome = m.writeOutcome();
   return (
     <details className="proto" id="demo">

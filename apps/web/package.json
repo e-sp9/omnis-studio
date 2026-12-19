@@ -4,8 +4,16 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc",
+    "test": "vitest run",
     "build": "vite build",
-    "dev": "vite --strictPort --port 5173"
+    "dev": "vite --strictPort --port 5173",
+    "audit:dist": "node verify/audit-dist.mjs",
+    "verify": "node verify/verify.mjs",
+    "verify:quick": "node verify/verify.mjs --quick",
+    "verify:csp": "node verify/csp-before-after.mjs",
+    "ship:check": "pnpm run build && pnpm -w run check && pnpm run audit:dist && pnpm run verify:quick",
+    "ship:dry-run": "pnpm run ship:check && wrangler deploy --dry-run",
+    "ship": "pnpm run ship:check && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/jost": "5.3.1",

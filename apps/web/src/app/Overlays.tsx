@@ -41,15 +41,13 @@ export function DemoChooser({ st }: { st: Studio }) {
       </div>
       <h4>いまの Studio は、実機とまだ通信できません</h4>
       <p>
-        本番では、ここでブラウザが機器の一覧を出します。この画面はデモ用の代わりで、選ぶと仮想キーボードにつながります。実機には何も書き込みません。
+        本番では、ここでブラウザが機器の一覧を出します。いまはその代わりに、このデモ用の画面を出しています。選ぶと仮想キーボードにつながり、実機には何も書き込みません。
       </p>
-      <ul role="listbox" aria-label="機器">
-        <li>
-          <button type="button" role="option" aria-selected={ui.pick} data-act="pick" onClick={() => act.set({ pick: true })}>
-            Omnis（仮想キーボード）<small>DEMO</small>
-          </button>
-        </li>
-      </ul>
+      <div className="devices" role="listbox" aria-label="機器">
+        <button type="button" role="option" aria-selected={ui.pick} data-act="pick" onClick={() => act.set({ pick: true })}>
+          Omnis（仮想キーボード）<small>DEMO</small>
+        </button>
+      </div>
       <div className="pacts">
         <button type="button" data-act="closeoverlay" onClick={close}>
           キャンセル

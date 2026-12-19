@@ -4,7 +4,11 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "web": "pnpm --filter @omnis/web dev",
-    "desktop": "pnpm --filter @omnis/desktop dev"
+    "desktop": "pnpm --filter @omnis/desktop dev",
+    "check": "pnpm -r typecheck && pnpm -r test",
+    "web:verify": "pnpm --filter @omnis/web build && pnpm --filter @omnis/web run verify",
+    "web:ship:dry-run": "pnpm --filter @omnis/web run ship:dry-run",
+    "web:ship": "pnpm --filter @omnis/web run ship"
   },
   "devDependencies": {
     "@types/react": "^19",

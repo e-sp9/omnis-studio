@@ -13,13 +13,12 @@ export const groups: readonly (readonly [string, readonly string[]])[] = [
   ["レイヤー", ["Numbers", "Symbols", "Nav"]],
   ["マウス", ["Left", "Middle", "Right"]],
   ["記号", [...";,./[]'-=+\\`~()_*:!@#$%{}^&|<>?\""]],
-  // Voice and device actions fill the line after the symbols
-  ["音声", ["Toggle", "PTT"]],
-  ["本体", ["Profile", "Link", "Mac", "Windows"]],
   [
     "F",
     ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
   ],
+  ["音声", ["Toggle", "PTT"]],
+  ["本体", ["Profile", "Link", "Mac", "Windows"]],
 ];
 
 const os = (mode: Mode) => shortcuts[mode] as Record<string, string>;
