@@ -4,14 +4,20 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "web": "pnpm --filter @omnis/web dev",
-    "desktop": "pnpm --filter @omnis/desktop dev"
+    "desktop": "pnpm --filter @omnis/desktop dev",
+    "check": "pnpm -r typecheck && pnpm -r test",
+    "web:verify": "pnpm --filter @omnis/web build && pnpm --filter @omnis/web run verify",
+    "web:ship:dry-run": "pnpm --filter @omnis/web run ship:dry-run",
+    "web:ship": "pnpm --filter @omnis/web run ship"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "vite": "^8",
-    "vitest": "^4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "prettier": "^3"
+    "axe-core": "4.14.1",
+    "playwright": "1.64.1",
+    "prettier": "^3",
+    "typescript": "^5.9.3",
+    "vite": "^8",
+    "vitest": "^4"
   }
 }

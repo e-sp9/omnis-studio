@@ -2,12 +2,20 @@
   "name": "@omnis/ui",
   "private": true,
   "type": "module",
-  "exports": "./src/index.tsx",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./proof": "./src/proof/index.tsx",
+    "./proof/proof.css": "./src/proof/proof.css"
+  },
   "scripts": {
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "vitest run"
   },
   "dependencies": {
     "react": "^19",
     "@omnis/core": "workspace:*"
+  },
+  "devDependencies": {
+    "react-dom": "^19"
   }
 }

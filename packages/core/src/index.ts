@@ -3,3 +3,8 @@ export * from "./settings";
 export * from "./battery";
 export * from "./transport";
 export * from "./input";
+export * from "./changes";
+export * from "./sync";
+export * from "./keyselect";
+export * from "./release";
+export * from "./persist";

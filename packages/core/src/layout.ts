@@ -62,6 +62,11 @@ export function projectCorner(k: Pick<Key, "u" | "v">) {
   return { x: 127 - k.u, y: 56 - k.v };
 }
 
+// Where the trackball sits on the unfolded drawing: between the corner face
+// and the right-hand key plane. The drawing is not to scale across faces, so
+// this is a drawing position, not the ball's place in the case (`ball`).
+export const ballOnDrawing = { x: 190, y: 52, r: ball.diameter / 2 } as const;
+
 // Unfold the corner faces between the two key planes for inspection.
 export function project(k: Key) {
   const right = k.side === "R";

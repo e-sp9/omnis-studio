@@ -1,0 +1,19 @@
+// Cloudflare Workers Static Assets for https://omnis-studio.e-sp9.dev
+// The account comes from CLOUDFLARE_ACCOUNT_ID or a logged-in wrangler; no
+// account or zone IDs are kept in this repository. Headers live in
+// deploy/headers.mjs and reach dist/_headers through the build.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "omnis-studio",
+  "compatibility_date": "2026-12-19",
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths get index.html with 200, so ?view= links and reloads work
+    "not_found_handling": "single-page-application"
+  },
+  // Only the custom domain serves the site
+  "routes": [{ "pattern": "omnis-studio.e-sp9.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "send_metrics": false
+}
