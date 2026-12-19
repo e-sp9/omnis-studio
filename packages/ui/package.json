@@ -3,17 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.tsx",
     "./proof": "./src/proof/index.tsx",
-    "./proof/proof.css": "./src/proof/proof.css"
+    "./proof/*.css": "./src/proof/*.css"
   },
   "scripts": {
     "typecheck": "tsc",
     "test": "vitest run"
   },
   "dependencies": {
-    "react": "^19",
-    "@omnis/core": "workspace:*"
+    "@fontsource-variable/jost": "5.3.1",
+    "@fontsource/share-tech-mono": "5.3.1",
+    "@omnis/core": "workspace:*",
+    "react": "^19"
   },
   "devDependencies": {
     "react-dom": "^19"

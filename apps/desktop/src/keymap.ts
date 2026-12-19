@@ -1,0 +1,97 @@
+// Reading the settings file the Web Studio saves (omnis.json). The check is
+// @omnis/core's schema (zod, jitless, so no CSP violation); this module turns
+// its first problem into one sentence the tray can show.
+import { defaults, diff, keys, settingsSchema, type Settings } from "@omnis/core";
+import { layerNames, legend, where } from "@omnis/ui/proof";
+import type { Keymap } from "./types";
+
+// Same limit as the Rust side. A file the Web Studio saves is about 15 KB.
+export const SETTINGS_LIMIT = 256 * 1024;
+
+export type Read = { ok: true; settings: Settings } | { ok: false; reason: string };
+
+const base = defaults();
+const layerLabel = (i: unknown) => (typeof i === "number" && i < 4 ? `${layerNames[i]} レイヤー` : "レイヤー");
+// A key named by what Base has on it by default, else by its place
+function keyLabel(id: unknown) {
+  if (typeof id !== "number" || !keys[id]) return "キー";
+  const name = legend(base.layers[0][id].tap, base.mode);
+  return name ? `既定で ${name} があるキー` : `${where(keys[id])} のキー`;
+}
+const dialSlot: Record<string, string> = { normal: "回したとき", shift: "Shift を押して回したとき", nav: "Nav レイヤーで回したとき" };
+const pointerField: Record<string, string> = {
+  cos: "向き（cos）",
+  sin: "向き（sin）",
+  gain: "速さ（gain）",
+  swap: "縦と横の入れ替え（swap）",
+  invert_x: "左右の向き（invert_x）",
+  invert_y: "上下の向き（invert_y）",
+  autoClickMs: "自動クリックの時間（autoClickMs）",
+};
+function shown(v: unknown) {
+  const s = typeof v === "string" ? v : (JSON.stringify(v) ?? String(v));
+  return s.length > 16 ? s.slice(0, 15) + "…" : s;
+}
+const at = (data: unknown, path: readonly PropertyKey[]) => path.reduce<unknown>((v, k) => (v !== null && typeof v === "object" ? (v as Record<PropertyKey, unknown>)[k] : undefined), data);
+
+type Issue = { code: string; path: readonly PropertyKey[]; keys?: string[] };
+function reason(issue: Issue, data: unknown): string {
+  const p = issue.path;
+  const value = shown(at(data, p));
+  if (issue.code === "unrecognized_keys") {
+    const where = p[0] === "layers" ? `${layerLabel(p[1])}の${keyLabel(p[2])}に` : p.length ? `${String(p[0])} に` : "";
+    return `${where}Omnis の設定にない項目「${shown(issue.keys?.[0])}」があります。`;
+  }
+  switch (p[0]) {
+    case undefined:
+      return "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。";
+    case "version":
+      return `形式のバージョン（version: ${value}）が違います。読み込めるのは version 1 のファイルです。`;
+    case "mode":
+      return `パソコンの種類（mode: ${value}）が違います。Mac か Windows です。`;
+    case "layers":
+      if (p.length === 1) return "レイヤーが 4 つではありません。";
+      if (p.length === 2) return `${layerLabel(p[1])}のキーが 39 個ではありません。`;
+      if (p.length === 3) return `${layerLabel(p[1])}の${keyLabel(p[2])}の形式が違います（tap と hold を書きます）。`;
+      return `${layerLabel(p[1])}の${keyLabel(p[2])}で、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て「${value}」は使えません。`;
+    case "dial":
+      return p.length > 1 ? `ダイヤルを${dialSlot[String(p[1])] ?? ""}の動き「${value}」は使えません。` : "ダイヤルの設定（dial）がありません。";
+    case "pointer":
+      if (p.length === 1) return issue.code === "custom" ? "トラックボールの向き（cos と sin）の組み合わせが正しくありません。" : "トラックボールの設定（pointer）がありません。";
+      return `トラックボールの${pointerField[String(p[1])] ?? String(p[1])}が範囲外か、形式が違います（${value}）。`;
+  }
+  return `Omnis の設定ファイルとして読み取れません（${p.map(String).join(".")}）。`;
+}
+
+// `bytes`: the size of the file, when known before reading it
+export function readSettingsFile(text: string, bytes = new TextEncoder().encode(text).length): Read {
+  if (bytes > SETTINGS_LIMIT) return { ok: false, reason: `ファイルが大きすぎます（${Math.ceil(bytes / 1024)} KB）。Omnis の設定ファイルは ${SETTINGS_LIMIT / 1024} KB までです。` };
+  const body = text.replace(/^﻿/, "");
+  if (!body.trim()) return { ok: false, reason: "ファイルが空です。" };
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return { ok: false, reason: "JSON として読み取れません。Web Studio の「ファイルに保存」で書き出したファイルを選んでください。" };
+  }
+  const r = settingsSchema.safeParse(data);
+  if (!r.success) return { ok: false, reason: reason(r.error.issues[0] as Issue, data) };
+  return { ok: true, settings: r.data };
+}
+
+// What the windows show for the keymap the Rust side keeps. The stored file
+// is checked again here: anything the schema refuses shows the default.
+export type Applied = {
+  settings: Settings;
+  name: string | null;
+  importedAt: number | null;
+  // Places that differ from the default keymap
+  changes: number;
+  problem: string | null;
+};
+export function applied(k: Keymap | null): Applied {
+  if (!k) return { settings: defaults(), name: null, importedAt: null, changes: 0, problem: null };
+  const r = settingsSchema.safeParse(k.settings);
+  if (!r.success) return { settings: defaults(), name: null, importedAt: null, changes: 0, problem: "保存してある配列を読み取れないため、既定の配列を表示しています。" };
+  return { settings: r.data, name: k.name, importedAt: k.importedAt, changes: diff(base, r.data).length, problem: null };
+}

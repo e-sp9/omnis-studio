@@ -18,6 +18,7 @@ import {
   runWrite,
   saveDraft,
   sameDraft,
+  settingsFile,
   sync,
   transferring,
   type FocusKind,
@@ -388,7 +389,7 @@ export function useStudio() {
     },
     exportFile() {
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(sRef.current.draft, null, 2)], { type: "application/json" }));
+      a.href = URL.createObjectURL(new Blob([settingsFile(sRef.current.draft)], { type: "application/json" }));
       a.download = "omnis.json";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);

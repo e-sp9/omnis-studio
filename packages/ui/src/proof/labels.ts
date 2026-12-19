@@ -149,3 +149,15 @@ export const activators = (s: Settings, layer: number) =>
   layer === 0
     ? []
     : s.layers[0].flatMap((b, id) => (b.hold === layerNames[layer] ? [id] : []));
+
+// When a layer is in effect, under its name on the drawing
+export function layerKind(s: Settings, layer: number) {
+  if (layer === 0) return "いつも有効なレイヤー";
+  const ids = activators(s, layer);
+  return ids.length
+    ? `${ids.map((i) => legend(s.layers[0][i].tap, s.mode) || "親指キー").join(" か ")} を押している間`
+    : "このレイヤーに切り替えるキーがありません";
+}
+
+// Trackball correction angle in whole degrees
+export const ballAngle = (p: Settings["pointer"]) => Math.round((Math.atan2(p.sin, p.cos) * 180) / Math.PI);

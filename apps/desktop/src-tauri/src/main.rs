@@ -1,29 +1,74 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod device;
-use device::{Mock, Preferences, Reading, Transport};
+mod store;
+mod studio;
+use device::{Demo, Mock, Reading, Transport};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
-    fs,
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use store::{CaseColor, Chemistry, Keymap, Preferences, Store, Theme};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition,
+    AppHandle, Emitter, Manager, PhysicalPosition, Runtime,
 };
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
+// The tray and the HUD are separate web views. Everything they show lives
+// here; every change is saved and then sent to both as this event.
+const STATUS: &str = "status";
+
 struct Session {
+    store: Store,
     prefs: Preferences,
+    // Imported from the Web Studio; None shows the default keymap
+    keymap: Option<Keymap>,
+    // Why a saved keymap could not be used
+    notice: Option<String>,
+    demo: Demo,
     source: Box<dyn Transport>,
+    autostart: bool,
     low: bool,
     pressed: Option<Instant>,
     registered: Option<Shortcut>,
+    // Counts snapshots, so a window can drop a reply older than an event
+    rev: u64,
 }
+impl Session {
+    // What the previous run left in `store`
+    fn load(store: Store) -> Self {
+        let prefs = store.load_preferences();
+        let (keymap, notice) = match store.load_keymap() {
+            Ok(k) => (k, None),
+            Err(why) => (None, Some(why)),
+        };
+        Self {
+            store,
+            prefs,
+            keymap,
+            notice,
+            demo: Demo::Normal,
+            source: Box::new(Mock(Demo::Normal)),
+            autostart: false,
+            low: false,
+            pressed: None,
+            registered: None,
+            rev: 0,
+        }
+    }
+}
+type Shared = Mutex<Session>;
+
 #[derive(Default)]
 struct TrayBlur(Mutex<Option<Instant>>);
 impl TrayBlur {
@@ -34,22 +79,141 @@ impl TrayBlur {
             .is_some_and(|at| now.duration_since(at) < Duration::from_millis(200))
     }
 }
-type Shared = Mutex<Session>;
+// Set while the file dialog is open, so the tray stays open behind it
+#[derive(Default)]
+struct Picking(AtomicBool);
+
 #[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Patch {
     #[serde(rename = "type")]
-    chemistry: Option<String>,
+    chemistry: Option<Chemistry>,
     shortcut: Option<String>,
     autostart: Option<bool>,
+    theme: Option<Theme>,
+    #[serde(rename = "case")]
+    case_color: Option<CaseColor>,
+    demo: Option<Demo>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeymapIn {
+    name: String,
+    settings: Value,
 }
 #[derive(Serialize)]
+struct Picked {
+    name: String,
+    text: String,
+}
+#[derive(Serialize, Clone)]
 struct Status {
+    rev: u64,
     #[serde(flatten)]
     reading: Reading,
     #[serde(flatten)]
     prefs: Preferences,
     autostart: bool,
+    demo: Demo,
+    keymap: Option<Keymap>,
+    notice: Option<String>,
+    // Where "Web Studio を開く" goes, and why OMNIS_STUDIO_URL was refused
+    studio: String,
+    #[serde(rename = "studioNote")]
+    studio_note: Option<String>,
 }
+fn snapshot(s: &mut Session, target: &studio::Target) -> Status {
+    s.rev += 1;
+    Status {
+        rev: s.rev,
+        reading: s.source.read(),
+        prefs: s.prefs.clone(),
+        autostart: s.autostart,
+        demo: s.demo,
+        keymap: s.keymap.clone(),
+        notice: s.notice.clone(),
+        studio: target.url.to_string(),
+        studio_note: target.note.clone(),
+    }
+}
+// Both windows, and the battery levels in the menu bar
+fn publish<R: Runtime>(app: &AppHandle<R>, status: &Status) {
+    if let Err(e) = app.emit(STATUS, status) {
+        eprintln!("{e}")
+    }
+    let title = status.reading.title(status.prefs.chemistry);
+    if let Some(tray) = app.tray_by_id("omnis") {
+        #[cfg(target_os = "macos")]
+        let _ = tray.set_title(Some(&title));
+        let _ = tray.set_tooltip(Some(&title));
+    }
+}
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// Theme, case colour, battery type and the demo state: saved before they
+// are shown, so what the windows show is what the next launch restores
+fn apply_preferences(s: &mut Session, patch: &Patch) -> Result<(), String> {
+    let mut next = s.prefs.clone();
+    if let Some(c) = patch.chemistry {
+        next.chemistry = c
+    }
+    if let Some(t) = patch.theme {
+        next.theme = t
+    }
+    if let Some(c) = patch.case_color {
+        next.case_color = c
+    }
+    if let Some(d) = patch.demo {
+        s.demo = d;
+        s.source = Box::new(Mock(d));
+    }
+    if let Some(key) = &patch.shortcut {
+        next.shortcut = key.clone()
+    }
+    if next != s.prefs {
+        let saved = s.store.save_preferences(&next);
+        // In effect either way: a new shortcut is already registered
+        s.prefs = next;
+        saved.map_err(|e| format!("設定を保存できません（{e}）。次に起動したときは前の設定に戻ります。"))?;
+    }
+    Ok(())
+}
+
+// Import (Some) or go back to the default keymap (None). The file is
+// written first; if that fails, the keymap in use stays as it was.
+fn apply_keymap<R: Runtime>(app: &AppHandle<R>, input: Option<KeymapIn>, at: u64) -> Result<Status, String> {
+    let keymap = match input {
+        Some(k) => {
+            store::check_outline(&k.settings)?;
+            Some(Keymap {
+                format: 1,
+                name: store::clean_name(&k.name),
+                imported_at: at,
+                settings: k.settings,
+            })
+        }
+        None => None,
+    };
+    let state = app.state::<Shared>();
+    let mut s = state.lock().unwrap();
+    s.store
+        .save_keymap(keymap.as_ref())
+        .map_err(|e| format!("配列を保存できません（{e}）。いまの配列はそのままです。"))?;
+    s.keymap = keymap;
+    s.notice = None;
+    let status = snapshot(&mut s, &app.state::<studio::Target>());
+    drop(s);
+    publish(app, &status);
+    Ok(status)
+}
+
 fn hide(app: &AppHandle) {
     let _ = app.get_webview_window("hud").unwrap().hide();
     let _ = app.global_shortcut().unregister("Escape");
@@ -68,9 +232,6 @@ fn toggle(app: AppHandle) -> Result<(), String> {
         });
     }
     Ok(())
-}
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
 }
 // Only unregister shortcuts that this session successfully registered.
 fn replace_shortcut(
@@ -134,17 +295,13 @@ fn bind(app: &AppHandle, key: Shortcut) -> Result<(), String> {
         })
         .map_err(err)
 }
+// Takes no URL from the web view: it opens the one checked at start-up
 #[tauri::command]
 fn studio(app: AppHandle) -> Result<(), String> {
+    let target = app.state::<studio::Target>();
     app.opener()
-        .open_url("http://localhost:5173", None::<&str>)
+        .open_url(target.url.as_str(), None::<&str>)
         .map_err(err)
-}
-fn preference_file(app: &AppHandle) -> std::path::PathBuf {
-    app.path()
-        .app_config_dir()
-        .unwrap()
-        .join("preferences.json")
 }
 #[tauri::command]
 fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
@@ -159,25 +316,13 @@ fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
         }
         .map_err(err)?;
     }
-    let save = patch.chemistry.is_some() || patch.shortcut.is_some();
-    if let Some(kind) = patch.chemistry {
-        if !matches!(kind.as_str(), "NiMH" | "アルカリ" | "直線") {
-            return Err("電池種別を確認してください。".into());
-        }
-        data.prefs.chemistry = kind
+    data.autostart = auto.is_enabled().map_err(err)?;
+    if let Some(key) = &patch.shortcut {
+        configure_shortcut(&app, &mut data.registered, key)?;
     }
-    if let Some(key) = patch.shortcut {
-        configure_shortcut(&app, &mut data.registered, &key)?;
-        data.prefs.shortcut = key;
-    }
-    let prefs = data.prefs.clone();
-    if save {
-        let path = preference_file(&app);
-        fs::create_dir_all(path.parent().unwrap()).map_err(err)?;
-        fs::write(path, serde_json::to_vec(&prefs).map_err(err)?).map_err(err)?;
-    }
-    let reading = data.source.read();
-    let low = reading.right < 1150 || (300..1150).contains(&reading.left);
+    let saved = apply_preferences(&mut data, &patch);
+    let status = snapshot(&mut data, &app.state::<studio::Target>());
+    let low = status.reading.low();
     let notify = low && !data.low;
     data.low = low;
     drop(data);
@@ -189,17 +334,41 @@ fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
             .body("電池残量が少なくなりました。")
             .show();
     }
-    let title = reading.title(&prefs.chemistry);
-    if let Some(tray) = app.tray_by_id("omnis") {
-        #[cfg(target_os = "macos")]
-        tray.set_title(Some(&title)).map_err(err)?;
-        tray.set_tooltip(Some(&title)).map_err(err)?;
-    }
-    Ok(Status {
-        prefs,
-        reading,
-        autostart: auto.is_enabled().map_err(err)?,
+    publish(&app, &status);
+    saved.map(|()| status)
+}
+#[tauri::command]
+fn set_keymap(app: AppHandle, keymap: Option<KeymapIn>) -> Result<Status, String> {
+    apply_keymap(&app, keymap, now_ms())
+}
+// The native file dialog, so the tray can stay open behind it. Returns the
+// text for the web view to check against @omnis/core's schema.
+#[tauri::command]
+async fn pick_settings(app: AppHandle) -> Result<Option<Picked>, String> {
+    app.state::<Picking>().0.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        handle
+            .dialog()
+            .file()
+            .set_title("Web Studio で保存した設定ファイルを選ぶ")
+            .add_filter("Omnis の設定ファイル（JSON）", &["json"])
+            .blocking_pick_file()
     })
+    .await
+    .map_err(err);
+    app.state::<Picking>().0.store(false, Ordering::SeqCst);
+    if let Some(tray) = app.get_webview_window("tray") {
+        let _ = tray.set_focus();
+    }
+    let Some(path) = picked? else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("ファイルの場所を読み取れません（{e}）。"))?;
+    let (name, text) = store::read_settings_file(&path)?;
+    Ok(Some(Picked { name, text }))
 }
 fn popover(app: &AppHandle, pos: PhysicalPosition<f64>) -> tauri::Result<()> {
     let win = app.get_webview_window("tray").unwrap();
@@ -227,16 +396,37 @@ fn popover(app: &AppHandle, pos: PhysicalPosition<f64>) -> tauri::Result<()> {
     win.show()?;
     win.set_focus()
 }
+fn demo(app: &AppHandle, d: Demo) {
+    let patch = Patch {
+        demo: Some(d),
+        ..Patch::default()
+    };
+    if let Err(e) = status(app.clone(), patch) {
+        eprintln!("{e}")
+    }
+}
 fn main() {
     tauri::Builder::default()
         .manage(TrayBlur::default())
+        .manage(Picking::default())
+        .manage(studio::from_env())
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![toggle, studio, status])
+        .invoke_handler(tauri::generate_handler![
+            toggle,
+            studio,
+            status,
+            set_keymap,
+            pick_settings
+        ])
         .on_window_event(|win, event| {
-            if win.label() == "tray" && matches!(event, tauri::WindowEvent::Focused(false)) {
+            if win.label() == "tray"
+                && matches!(event, tauri::WindowEvent::Focused(false))
+                && !win.state::<Picking>().0.load(Ordering::SeqCst)
+            {
                 *win.state::<TrayBlur>().0.lock().unwrap() = Some(Instant::now());
                 let _ = win.hide();
             }
@@ -245,18 +435,16 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle();
-            let prefs: Preferences = fs::read(preference_file(handle))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default();
-            let key = prefs.shortcut.clone();
-            app.manage(Mutex::new(Session {
-                prefs,
-                registered: None,
-                source: Box::new(Mock(false)),
-                low: false,
-                pressed: None,
-            }));
+            if let Some(note) = &app.state::<studio::Target>().note {
+                eprintln!("{note}")
+            }
+            let dir = app.path().app_config_dir()?;
+            let session = Session::load(Store::new(dir));
+            if let Some(note) = &session.notice {
+                eprintln!("{note}")
+            }
+            let key = session.prefs.shortcut.clone();
+            app.manage(Mutex::new(session));
             {
                 let state = app.state::<Shared>();
                 let mut session = state.lock().unwrap();
@@ -266,12 +454,11 @@ fn main() {
             }
             let menu = Menu::new(app)?;
             for (id, title) in [
-                ("hud", "HUD 表示切替"),
-                ("NiMH", "電池 · NiMH"),
-                ("アルカリ", "電池 · アルカリ"),
+                ("hud", "HUD の表示を切り替える"),
                 ("web", "Web Studio を開く"),
-                ("auto", "自動起動の切替"),
-                ("low", "モック · 低残量の切替"),
+                ("normal", "デモ · 電池を通常に戻す"),
+                ("low", "デモ · 電池を低残量にする"),
+                ("absent", "デモ · 左手の電池を外す"),
                 ("quit", "終了"),
             ] {
                 menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?;
@@ -293,33 +480,20 @@ fn main() {
                         let _ = popover(tray.app_handle(), position);
                     }
                 })
-                .on_menu_event(|a, event| {
-                    let mut patch = Patch::default();
-                    match event.id.as_ref() {
-                        "quit" => return a.exit(0),
-                        "hud" => {
-                            let _ = toggle(a.clone());
-                            return;
-                        }
-                        "web" => {
-                            let _ = studio(a.clone());
-                            return;
-                        }
-                        "auto" => {
-                            if let Ok(v) = a.autolaunch().is_enabled() {
-                                patch.autostart = Some(!v)
-                            }
-                        }
-                        "low" => {
-                            let state = a.state::<Shared>();
-                            let mut s = state.lock().unwrap();
-                            s.source = Box::new(Mock(!s.low))
-                        }
-                        v => patch.chemistry = Some(v.to_owned()),
+                .on_menu_event(|a, event| match event.id.as_ref() {
+                    "quit" => a.exit(0),
+                    "hud" => {
+                        let _ = toggle(a.clone());
                     }
-                    if let Err(e) = status(a.clone(), patch) {
-                        eprintln!("{e}")
+                    "web" => {
+                        if let Err(e) = studio(a.clone()) {
+                            eprintln!("{e}")
+                        }
                     }
+                    "normal" => demo(a, Demo::Normal),
+                    "low" => demo(a, Demo::Low),
+                    "absent" => demo(a, Demo::Absent),
+                    _ => (),
                 })
                 .build(app)?;
             status(handle.clone(), Patch::default())?;
@@ -332,6 +506,10 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::sync::Arc;
+    use store::tests::{settings, Scratch};
+    use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
 
     #[test]
     fn invalid_saved_shortcut_can_be_replaced_without_unregistering_it() {
@@ -374,5 +552,116 @@ mod tests {
         *blur.0.lock().unwrap() = Some(now);
         assert!(blur.recent(now + Duration::from_millis(199)));
         assert!(!blur.recent(now + Duration::from_millis(200)));
+    }
+
+    // A mock app with the tray and HUD web views, a session on `dir`, and
+    // the payloads each window received
+    type Inbox = Arc<Mutex<Vec<Value>>>;
+    fn app_on(dir: &Scratch) -> (tauri::App<tauri::test::MockRuntime>, Inbox, Inbox) {
+        let app = tauri::test::mock_app();
+        app.manage(Mutex::new(Session::load(Store::new(dir.0.clone()))));
+        app.manage(studio::resolve(None));
+        let inbox = |label: &str| {
+            let win = WebviewWindowBuilder::new(&app, label, WebviewUrl::default()).build().unwrap();
+            let got: Inbox = Arc::default();
+            let sink = got.clone();
+            win.listen(STATUS, move |e| sink.lock().unwrap().push(serde_json::from_str(e.payload()).unwrap()));
+            got
+        };
+        let tray = inbox("tray");
+        let hud = inbox("hud");
+        (app, tray, hud)
+    }
+    fn last(inbox: &Inbox) -> Value {
+        inbox.lock().unwrap().last().cloned().unwrap()
+    }
+
+    #[test]
+    fn importing_tells_both_windows_and_survives_a_restart() {
+        let dir = Scratch::new();
+        let (app, tray, hud) = app_on(&dir);
+        let mut custom = settings();
+        custom["layers"][0][0] = json!({ "tap": "Esc", "hold": "Nav" });
+        custom["dial"]["normal"] = json!("音量");
+        let st = apply_keymap(app.handle(), Some(KeymapIn { name: "/tmp/omnis.json".into(), settings: custom.clone() }), 1_766_140_000_000).unwrap();
+        assert_eq!(st.keymap.as_ref().unwrap().name, "omnis.json");
+        for inbox in [&tray, &hud] {
+            let got = last(inbox);
+            assert_eq!(got["keymap"]["settings"], custom);
+            assert_eq!(got["keymap"]["importedAt"], 1_766_140_000_000u64);
+            assert_eq!(got["studio"], studio::PRODUCTION);
+        }
+        // The next launch reads the same keymap
+        let again = Session::load(Store::new(dir.0.clone()));
+        assert_eq!(again.keymap.unwrap().settings, custom);
+        assert_eq!(again.notice, None);
+
+        // Going back to the default removes the file and tells both windows
+        apply_keymap(app.handle(), None, 2).unwrap();
+        for inbox in [&tray, &hud] {
+            assert_eq!(last(inbox)["keymap"], Value::Null);
+            assert_eq!(inbox.lock().unwrap().len(), 2);
+            // Newer than the import, so a window never goes back to it
+            assert!(last(inbox)["rev"].as_u64().unwrap() > st.rev);
+        }
+        assert_eq!(Session::load(Store::new(dir.0.clone())).keymap, None);
+    }
+
+    #[test]
+    fn a_refused_import_keeps_the_keymap_in_use_and_sends_nothing() {
+        let dir = Scratch::new();
+        let (app, tray, hud) = app_on(&dir);
+        apply_keymap(app.handle(), Some(KeymapIn { name: "good.json".into(), settings: settings() }), 1).unwrap();
+        let before = std::fs::read(Store::new(dir.0.clone()).keymap_path()).unwrap();
+        for bad in [json!({ "version": 2 }), json!([]), json!({ "version": 1, "layers": [[]] })] {
+            assert!(apply_keymap(app.handle(), Some(KeymapIn { name: "bad.json".into(), settings: bad }), 3).is_err());
+        }
+        let s = app.state::<Shared>();
+        assert_eq!(s.lock().unwrap().keymap.as_ref().unwrap().name, "good.json");
+        assert_eq!(std::fs::read(Store::new(dir.0.clone()).keymap_path()).unwrap(), before);
+        assert_eq!(tray.lock().unwrap().len(), 1);
+        assert_eq!(hud.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn theme_case_and_battery_type_are_saved_for_the_next_launch() {
+        let dir = Scratch::new();
+        let (app, _, _) = app_on(&dir);
+        let patch: Patch = serde_json::from_value(json!({ "type": "アルカリ", "theme": "dark", "case": "charcoal", "demo": "low" })).unwrap();
+        {
+            let state = app.state::<Shared>();
+            let mut s = state.lock().unwrap();
+            apply_preferences(&mut s, &patch).unwrap();
+            let st = snapshot(&mut s, &studio::resolve(None));
+            let v = serde_json::to_value(&st).unwrap();
+            assert_eq!((v["type"].as_str(), v["theme"].as_str(), v["case"].as_str(), v["demo"].as_str()), (Some("アルカリ"), Some("dark"), Some("charcoal"), Some("low")));
+            assert_eq!((v["left"].as_u64(), v["right"].as_u64()), (Some(1140), Some(1130)));
+        }
+        let again = Session::load(Store::new(dir.0.clone()));
+        assert_eq!((again.prefs.chemistry, again.prefs.theme, again.prefs.case_color), (Chemistry::Alkaline, Theme::Dark, CaseColor::Charcoal));
+        // The demo state is for trying the screens and starts normal
+        assert_eq!(again.demo, Demo::Normal);
+        // Unknown fields and values are refused before anything changes
+        assert!(serde_json::from_value::<Patch>(json!({ "theme": "sepia" })).is_err());
+        assert!(serde_json::from_value::<Patch>(json!({ "url": "javascript:alert(1)" })).is_err());
+        assert!(serde_json::from_value::<KeymapIn>(json!({ "name": "a", "settings": {}, "path": "/etc" })).is_err());
+    }
+
+    #[test]
+    fn a_damaged_keymap_at_launch_is_reported_and_reset_clears_it() {
+        let dir = Scratch::new();
+        let store = Store::new(dir.0.clone());
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(store.keymap_path(), "{\"format\":1,\"name\":").unwrap();
+        let (app, tray, _) = app_on(&dir);
+        {
+            let s = app.state::<Shared>();
+            let s = s.lock().unwrap();
+            assert_eq!(s.keymap, None);
+            assert_eq!(s.notice.as_deref(), Some("保存してある配列が壊れているため、既定の配列を表示しています。"));
+        }
+        apply_keymap(app.handle(), None, 1).unwrap();
+        assert_eq!(last(&tray)["notice"], Value::Null);
+        assert!(!store.keymap_path().exists());
     }
 }

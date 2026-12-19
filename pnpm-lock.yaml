@@ -35,6 +35,12 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@fontsource-variable/jost':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/share-tech-mono':
+        specifier: 5.3.1
+        version: 5.3.1
       '@omnis/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -88,6 +94,12 @@ importers:
 
   packages/ui:
     dependencies:
+      '@fontsource-variable/jost':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/share-tech-mono':
+        specifier: 5.3.1
+        version: 5.3.1
       '@omnis/core':
         specifier: workspace:*
         version: link:../core

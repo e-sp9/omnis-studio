@@ -1,7 +1,8 @@
+use crate::store::Chemistry;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
 pub struct Reading {
     pub left: u16,
     pub right: u16,
@@ -9,12 +10,12 @@ pub struct Reading {
     pub link: &'static str,
 }
 impl Reading {
-    pub fn title(&self, kind: &str) -> String {
+    pub fn title(&self, kind: Chemistry) -> String {
         let level = |mv, usb| {
             if self.link == "未接続" || (usb && mv < 300) {
                 "—".to_owned()
             } else {
-                format!("{}%", percent(mv, kind))
+                format!("{}%", percent(mv, kind.as_str()))
             }
         };
         format!(
@@ -23,32 +24,38 @@ impl Reading {
             level(self.right, false)
         )
     }
+    // Below 1150 mV on either side; an absent left battery (USB power) is not low
+    pub fn low(&self) -> bool {
+        self.right < 1150 || (300..1150).contains(&self.left)
+    }
 }
 pub trait Transport: Send + Sync {
     fn read(&self) -> Reading;
 }
-pub struct Mock(pub bool);
+
+// What the virtual keyboard shows, switched from the tray to try the
+// low-battery warning and an absent left battery before real hardware
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Demo {
+    #[default]
+    Normal,
+    Low,
+    Absent,
+}
+pub struct Mock(pub Demo);
 impl Transport for Mock {
     fn read(&self) -> Reading {
+        let (left, right) = match self.0 {
+            Demo::Normal => (1290, 1240),
+            Demo::Low => (1140, 1130),
+            Demo::Absent => (0, 1240),
+        };
         Reading {
-            left: 1290,
-            right: if self.0 { 1130 } else { 1240 },
+            left,
+            right,
             optical: 1,
             link: "USB + BLE",
-        }
-    }
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Preferences {
-    pub shortcut: String,
-    #[serde(rename = "type")]
-    pub chemistry: String,
-}
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            shortcut: "CommandOrControl+Shift+K".into(),
-            chemistry: "NiMH".into(),
         }
     }
 }
@@ -74,14 +81,14 @@ mod tests {
         let mut reading = Reading {
             left: 299,
             right: 1100,
-            ..Mock(false).read()
+            ..Mock(Demo::Normal).read()
         };
-        assert_eq!(reading.title("NiMH"), "L —  R 0%");
+        assert_eq!(reading.title(Chemistry::NiMH), "L —  R 0%");
         reading.left = 300;
-        assert_eq!(reading.title("NiMH"), "L 0%  R 0%");
+        assert_eq!(reading.title(Chemistry::NiMH), "L 0%  R 0%");
         reading.left = 299;
         reading.link = "BLE";
-        assert_eq!(reading.title("NiMH"), "L 0%  R 0%");
+        assert_eq!(reading.title(Chemistry::NiMH), "L 0%  R 0%");
     }
     #[test]
     fn interpolation() {
@@ -89,10 +96,24 @@ mod tests {
         assert_eq!(percent(1290, "NiMH"), 83);
         assert_eq!(percent(1550, "アルカリ"), 100);
         assert_eq!(percent(1300, "直線"), 50);
+        // The same file and the same names as @omnis/core
+        for c in [Chemistry::NiMH, Chemistry::Alkaline, Chemistry::Linear] {
+            assert!(percent(1250, c.as_str()) > 0);
+        }
+        assert_eq!(percent(1290, Chemistry::Alkaline.as_str()), 43);
     }
     #[test]
-    fn low_battery() {
-        assert!(Mock(true).read().right < 1150);
-        assert!(Mock(false).read().right >= 1150)
+    fn demo_states() {
+        let normal = Mock(Demo::Normal).read();
+        assert!(!normal.low());
+        assert_eq!(normal.title(Chemistry::NiMH), "L 83%  R 58%");
+        let low = Mock(Demo::Low).read();
+        assert!(low.low() && low.left < 1150 && low.right < 1150);
+        assert_eq!(low.title(Chemistry::NiMH), "L 6%  R 5%");
+        let absent = Mock(Demo::Absent).read();
+        assert!(!absent.low());
+        assert_eq!(absent.title(Chemistry::NiMH), "L —  R 58%");
+        // The tray sends these names
+        assert_eq!(serde_json::to_string(&Demo::Absent).unwrap(), "\"absent\"");
     }
 }

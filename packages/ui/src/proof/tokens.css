@@ -1,0 +1,84 @@
+/* PROOF: tokens follow e-sp9.dev/omnis (Jost + Share Tech Mono, square
+   corners, monochrome). The one colour is --lamp, the warm white of the
+   status light under Space and Enter. */
+:root {
+  --bg: #f4f4f4;
+  --surface: #fff;
+  --border: #d4d4d4;
+  --border-hi: #999;
+  --txt: #404040;
+  --val: #0a0a0a;
+  --dim: #5e5e5e;
+  --cap-ink: #101010;
+  --lamp: #ffc27a;
+  --ja: "Hiragino Sans", "Noto Sans JP", "BIZ UDPGothic", Meiryo, sans-serif;
+  --display: "Jost", "Futura", Arial, var(--ja);
+  --sans: "Helvetica Neue", Arial, var(--ja);
+  --mono: "Share Tech Mono", Menlo, monospace, var(--ja);
+  --gut: clamp(22px, 3.125vw, 88px);
+  --photo: clamp(330px, 100svh - 548px, 440px);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="dark"] {
+  --bg: #0a0a0a;
+  --surface: #1a1a1a;
+  --border: #474747;
+  --border-hi: #686868;
+  --txt: #ccc;
+  --val: #fafafa;
+  --dim: #b2b2b2;
+  --cap-ink: #fff;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
+:lang(ja) p,
+:lang(ja) li,
+:lang(ja) .bmsg {
+  word-break: auto-phrase;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  text-align: inherit;
+}
+button:disabled {
+  cursor: default;
+}
+ol,
+ul {
+  list-style: none;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--val);
+  outline-offset: 2px;
+}
+::selection {
+  background: var(--val);
+  color: var(--surface);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
