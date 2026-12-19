@@ -1775,9 +1775,23 @@ input[type="range"]::-moz-range-thumb {
     flex-direction: row;
     align-items: flex-end;
     gap: 12px;
+    flex: none;
   }
   .cap-hint {
     display: none;
+  }
+  /* One row under the drawing: layer name, then the key-press note */
+  .caption {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 18px;
+  }
+  .cap-note {
+    max-width: none;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .cols {
     grid-template-columns: 236px minmax(0, 1fr);

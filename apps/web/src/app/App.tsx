@@ -13,7 +13,7 @@ function boardFirmware(st: Studio): BoardFirmware {
   const map: Record<Stage, BoardFirmware["stage"]> = {
     check: "idle",
     usb: "idle",
-    manual: "left",
+    manual: "idle",
     left: "left",
     leftVerified: "right",
     right: "right",

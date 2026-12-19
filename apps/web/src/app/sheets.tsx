@@ -181,7 +181,7 @@ export function SheetKey({ st }: { st: Studio }) {
     hint = `音声入力キーです。短く押すと切り替え（${shortcuts[m].Toggle}）、押し続ける間だけ入力（${shortcuts[m].PTT}）にもできます。`;
   else if (b.hold !== "None")
     hint = `${shortcuts.holdMs} ms より短く離すと「短く押す」、それより長く押すと「押し続ける」の動作になります。`;
-  else if (id === 13 || id === 16) hint = `F と J を同時に押すと ${shortcuts[m].combo}（入力の切り替え）を送ります。`;
+  else if ((id === 13 || id === 16) && ui.layer === 0) hint = `F と J を同時に押すと ${shortcuts[m].combo}（入力の切り替え）を送ります。`;
   else hint = `変更は ${layerNames[ui.layer]} レイヤーのこのキーだけに反映されます。`;
   return (
     <>

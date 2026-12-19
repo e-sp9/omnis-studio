@@ -59,7 +59,7 @@ export function DemoPanel({ st }: { st: Studio }) {
         )}
         {row(
           "右手の光学部",
-          [1, 6].map((i) => btn("optical", String(i), d.optical === i, `${i} · ${optical[i]}`, () => sim({ optical: i }))),
+          optical.map((name, i) => btn("optical", String(i), d.optical === i, `${i} · ${name}`, () => sim({ optical: i }))),
         )}
         {row(
           "キー配列の書き込み",
