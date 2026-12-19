@@ -4,12 +4,14 @@
 //! start-up, points it at another Web Studio (a local `pnpm web`, a preview
 //! deployment). That value is checked here before anything is opened:
 //!
-//! - `https://` with a host, or `http://` on `localhost` / `127.0.0.1`
-//!   (any port) is used as given, after URL normalisation.
+//! - `https://` with a host name (labels of letters, digits and inner
+//!   hyphens, after IDNA) or an IP address, or `http://` on `localhost` /
+//!   `127.0.0.1` (any port) is used as given, after URL normalisation.
 //! - Anything else is refused: other schemes (`javascript:`, `file:`,
 //!   `data:`, `tauri:`, custom schemes), plain `http://` to another host,
-//!   user names or passwords, spaces and control characters. The production
-//!   site is opened instead and the tray shows why.
+//!   hosts such as `.` or `-`, user names or passwords, spaces, control
+//!   characters and invisible ones (soft hyphen, zero-width space, BOM).
+//!   The production site is opened instead and the tray shows why.
 //!
 //! The opener always receives the normalised `Url`, never the raw text, and
 //! no command takes a URL from the web view.
@@ -19,6 +21,7 @@ use url::{Host, Url};
 pub const PRODUCTION: &str = "https://omnis-studio.e-sp9.dev/";
 pub const ENV: &str = "OMNIS_STUDIO_URL";
 const MAX_LEN: usize = 2048;
+const SPACES: &str = "空白、制御文字、見えない文字を含む URL は使えません。";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
@@ -40,14 +43,32 @@ fn raw_authority(raw: &str) -> &str {
     &rest[..end]
 }
 
+// Characters that print as nothing. The URL parser drops some of them (a
+// soft hyphen in a host), so a value could open somewhere other than it reads.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
+// A DNS name as the parser leaves it (lower case, IDNA applied): labels of
+// a-z, 0-9 and hyphens, none empty, none starting or ending with a hyphen
+fn host_name(d: &str) -> bool {
+    d.len() <= 253
+        && d.split('.').all(|l| {
+            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
 pub fn check(raw: &str) -> Result<Url, String> {
     if raw.len() > MAX_LEN {
         return Err(format!("URL が長すぎます（{MAX_LEN} 文字まで）。"));
     }
     // The URL parser would quietly drop tabs, line breaks and leading or
     // trailing spaces; refuse them instead of guessing what was meant
-    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("空白や制御文字を含む URL は使えません。".into());
+    if raw.chars().any(|c| c.is_whitespace() || c.is_control() || invisible(c)) {
+        return Err(SPACES.into());
     }
     let url = Url::parse(raw).map_err(|e| format!("URL として読み取れません（{e}）。"))?;
     if !url.username().is_empty() || url.password().is_some() || raw_authority(raw).contains('@') {
@@ -55,9 +76,9 @@ pub fn check(raw: &str) -> Result<Url, String> {
     }
     match url.scheme() {
         "https" => match url.host() {
-            Some(Host::Domain(d)) if !d.is_empty() => Ok(url),
+            Some(Host::Domain(d)) if host_name(d) => Ok(url),
             Some(Host::Ipv4(_) | Host::Ipv6(_)) => Ok(url),
-            _ => Err("https の URL にはホスト名が要ります。".into()),
+            _ => Err("https の URL には正しいホスト名が要ります（例: https://example.com）。".into()),
         },
         "http" => match url.host() {
             Some(Host::Domain("localhost")) => Ok(url),
@@ -210,7 +231,7 @@ mod tests {
             "https://example.com/\u{2028}",
             "https://example.com/\u{3000}",
         ] {
-            assert_eq!(check(raw).unwrap_err(), "空白や制御文字を含む URL は使えません。", "{raw:?}");
+            assert_eq!(check(raw).unwrap_err(), SPACES, "{raw:?}");
         }
         for raw in ["", "example.com", "//example.com", "https://", "http://", "localhost:5173"] {
             assert!(check(raw).is_err(), "{raw}");
@@ -218,6 +239,48 @@ mod tests {
         }
         let long = format!("https://example.com/{}", "a".repeat(MAX_LEN));
         assert!(check(&long).unwrap_err().contains("長すぎます"));
+    }
+
+    #[test]
+    fn refuses_hosts_that_are_not_names() {
+        for raw in [
+            "https://.",
+            "https://-",
+            "https://..",
+            "https://./x",
+            "https://-example.com",
+            "https://example-.com",
+            "https://exa..mple.com",
+            "https://.example.com",
+            "https://example.com.",
+            "https://exa_mple.com",
+            "https://exa*mple.com",
+            &format!("https://{}.com", "a".repeat(64)),
+        ] {
+            let e = check(raw).map(|u| u.to_string()).unwrap_err();
+            assert!(e.starts_with("https の URL には正しいホスト名が要ります") || e.starts_with("URL として読み取れません"), "{raw}: {e}");
+            assert_eq!(resolve(Some(raw)).url.as_str(), PRODUCTION, "{raw}");
+        }
+        // Names that are fine, including international ones after IDNA
+        for (raw, opened) in [
+            ("https://a-b.example.com", "https://a-b.example.com/"),
+            ("https://xn--r8jz45g.jp", "https://xn--r8jz45g.jp/"),
+            ("https://例え.jp", "https://xn--r8jz45g.jp/"),
+            ("https://localhost:8443", "https://localhost:8443/"),
+            ("https://[2001:db8::1]/", "https://[2001:db8::1]/"),
+        ] {
+            assert_eq!(check(raw).unwrap().as_str(), opened, "{raw}");
+        }
+    }
+
+    #[test]
+    fn refuses_invisible_characters() {
+        for c in ['\u{AD}', '\u{FEFF}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{202E}', '\u{180E}', '\u{FE0F}', '\u{E0001}'] {
+            for raw in [format!("https://exa{c}mple.com"), format!("{c}https://example.com"), format!("https://example.com/{c}"), format!("http://local{c}host:5173")] {
+                assert_eq!(check(&raw).unwrap_err(), SPACES, "{raw:?}");
+                assert_eq!(resolve(Some(&raw)).url.as_str(), PRODUCTION);
+            }
+        }
     }
 
     #[test]

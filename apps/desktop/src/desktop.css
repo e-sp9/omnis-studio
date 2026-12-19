@@ -294,6 +294,8 @@ body {
   -webkit-user-select: text;
   user-select: text;
   word-break: auto-phrase;
+  /* A name without spaces breaks anywhere instead of running out sideways */
+  overflow-wrap: anywhere;
 }
 .t-msg.is-error {
   border-left-color: var(--val);
@@ -330,6 +332,11 @@ body {
   font: 11px/1 var(--mono);
   letter-spacing: 0.12em;
   color: var(--txt);
+}
+.t-off {
+  font: 700 11px/1 var(--sans);
+  letter-spacing: 0;
+  color: var(--val);
 }
 .t-keyrow {
   display: flex;
@@ -404,6 +411,10 @@ body {
 }
 .t-band kbd {
   font: 12.5px/1 var(--mono);
+}
+/* A shortcut another app holds: struck through, and said in the message */
+.t-band kbd.is-off s {
+  text-decoration-thickness: 1.5px;
 }
 
 /* HUD: the Web Studio's film plate at the size of the HUD window */
@@ -492,20 +503,33 @@ body {
 .hud .cap-kind {
   font-size: 13.5px;
 }
+/* The longest values (both dials scrolling, -135°, ×3.00, 2000 ms, all three
+   flips) fit with the band's 12px right margin kept; should a fallback font
+   be wider, the trackball text shortens with an ellipsis (full in its title) */
 .h-band {
   flex: none;
-  gap: 18px;
+  gap: 14px;
   padding: 8px 12px 8px 6px;
   white-space: nowrap;
 }
 .h-item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 7px;
+}
+.h-item[data-info="ball"] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.h-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .h-item small {
   color: var(--b-dim);
   font: 12px/1 var(--mono);
   letter-spacing: 0.06em;
-  margin-left: 5px;
+  margin-left: 3px;
 }

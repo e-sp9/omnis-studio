@@ -73,10 +73,16 @@ describe("PROOF words", () => {
 
 describe("shared with the desktop HUD", () => {
   it("words a layer the same way on both", () => {
-    expect([0, 1, 2, 3].map((l) => layerKind(s, l))).toEqual(["いつも有効なレイヤー", "Space を押している間", "Enter を押している間", "親指キー を押している間"]);
+    expect([0, 1, 2, 3].map((l) => layerKind(s, l))).toEqual(["いつも有効なレイヤー", "Space を押している間", "Enter を押している間", "親指キーを押している間"]);
     const none = structuredClone(s);
     none.layers[0][37].hold = "None";
     expect(layerKind(none, 3)).toBe("このレイヤーに切り替えるキーがありません");
+    // Two keys: a space only between Latin and Japanese
+    const two = structuredClone(s);
+    two.layers[0][0] = { tap: "Esc", hold: "Nav" };
+    expect(layerKind(two, 3)).toBe("Esc か親指キーを押している間");
+    two.layers[0][38].hold = "Numbers";
+    expect(layerKind(two, 1)).toBe("Space か Enter を押している間");
     expect(ballAngle(s.pointer)).toBe(35);
     expect(ballAngle({ ...s.pointer, cos: 0, sin: -10000 })).toBe(-90);
   });

@@ -1,12 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { battery, type Chemistry } from "@omnis/core";
 import { Dot, type CaseColor } from "@omnis/ui/proof";
 import { backend } from "./backend";
+import { reasonOf } from "./failure";
 import { applied, readSettingsFile, SETTINGS_LIMIT } from "./keymap";
+import { messages, middle, noMsg, shortcutRefused, shownMessage, type Said } from "./message";
 import { prettyShortcut, useStatus, useTheme, when } from "./state";
-import type { Demo, Patch, Theme } from "./types";
-
-type Msg = { kind: "ok" | "error"; text: ReactNode } | null;
+import type { Demo, Patch, Status, Theme } from "./types";
 
 function Seg<T extends string>({ label, items, value, onPick, act }: { label: string; items: readonly (readonly [T, string, string?])[]; value: T; onPick: (v: T) => void; act: string }) {
   return (
@@ -66,23 +66,56 @@ const themes: readonly (readonly [Theme, string, string])[] = [
   ["system", "SYSTEM", "SYSTEM（OS の設定に合わせる）"],
 ];
 
+// The HUD button names the shortcut only while it works
+export function HudButton({ status: s, onClick }: { status: Pick<Status, "shortcut" | "shortcutError">; onClick?: () => void }) {
+  const key = prettyShortcut(s.shortcut);
+  return (
+    <button type="button" className="bbtn primary" data-act="hud" title={s.shortcutError ? `ショートカット ${key} は、いまは使えません` : undefined} onClick={onClick}>
+      HUD を表示{" "}
+      {s.shortcutError ? (
+        <kbd className="is-off">
+          <s>{key}</s>
+        </kbd>
+      ) : (
+        <kbd>{key}</kbd>
+      )}
+    </button>
+  );
+}
+
+// A file name in a message: shortened in the middle, in full in the title
+const FileName = ({ name }: { name: string }) => <b title={name}>{middle(name)}</b>;
+
 export function Tray() {
   const { status: s, take, error } = useStatus();
-  const [msg, setMsg] = useState<Msg>(null);
+  const [{ msg }, dispatch] = useReducer(messages, noMsg);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   useTheme(s?.theme);
+  // Closing the tray and opening it again starts without the old result
+  useEffect(() => {
+    const blur = () => dispatch({ type: "blur", at: performance.now() });
+    const focus = () => dispatch({ type: "focus" });
+    window.addEventListener("blur", blur);
+    window.addEventListener("focus", focus);
+    return () => {
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("focus", focus);
+    };
+  }, []);
   if (!s) return error ? <p className="boot-error">{error}</p> : null;
   const k = applied(s.keymap);
   const host = new URL(s.studio).host;
-  const fail = (e: unknown) => setMsg({ kind: "error", text: String(e) });
+  const say = (kind: Said["kind"], text: ReactNode) => dispatch({ type: "say", said: { kind, text }, at: performance.now() });
+  const fail = (e: unknown) => say("error", reasonOf(e));
 
-  async function change(patch: Patch, why = (e: unknown) => String(e)) {
+  async function change(patch: Patch, why = reasonOf) {
     try {
       take(await backend.change(patch));
+      dispatch({ type: "done" });
       return true;
     } catch (e) {
-      setMsg({ kind: "error", text: why(e) });
+      say("error", why(e));
       return false;
     }
   }
@@ -90,23 +123,19 @@ export function Tray() {
   async function importText(name: string, text: string, bytes?: number) {
     const r = readSettingsFile(text, bytes);
     if (!r.ok)
-      return setMsg({
-        kind: "error",
-        text: (
-          <>
-            <b>{name}</b> は読み込めません。{r.reason}
-          </>
-        ),
-      });
-    take(await backend.setKeymap({ name, settings: r.settings }));
-    setMsg({
-      kind: "ok",
-      text: (
+      return say(
+        "error",
         <>
-          <b>{name}</b> を読み込み、HUD の図に反映しました。
-        </>
-      ),
-    });
+          <FileName name={name} /> は読み込めません。{r.reason}
+        </>,
+      );
+    take(await backend.setKeymap({ name, settings: r.settings }));
+    say(
+      "ok",
+      <>
+        <FileName name={name} /> を読み込み、HUD の図に反映しました。
+      </>,
+    );
   }
   async function pickNative() {
     setBusy(true);
@@ -122,14 +151,14 @@ export function Tray() {
   async function reset() {
     try {
       take(await backend.setKeymap(null));
-      setMsg({ kind: "ok", text: "既定の配列に戻しました。ファイルをもう一度読み込むと元に戻せます。" });
+      say("ok", "既定の配列に戻しました。ファイルをもう一度読み込むと元に戻せます。");
     } catch (e) {
       fail(e);
     }
   }
   const usb = s.link === "USB + BLE";
   const notice = k.problem ?? s.notice;
-  const shown: Msg = msg ?? (notice ? { kind: "error", text: notice } : s.studioNote ? { kind: "error", text: s.studioNote } : null);
+  const shown = shownMessage(msg, s, k.problem);
 
   return (
     <main className="tray">
@@ -230,22 +259,23 @@ export function Tray() {
                 e.preventDefault();
                 // A shortcut that cannot be registered leaves the one in use
                 if (key)
-                  void change({ shortcut: key }, (e) => `${key} は使えません（${e}）。HUD のショートカットは ${prettyShortcut(s.shortcut)} のままです。`).then((ok) => {
+                  void change({ shortcut: key }, (e) => shortcutRefused(key, s.shortcut, e)).then((ok) => {
                     if (!ok) return;
                     setKey("");
-                    setMsg({ kind: "ok", text: `HUD のショートカットを ${prettyShortcut(key)} にしました。` });
+                    say("ok", `HUD のショートカットを ${prettyShortcut(key)} にしました。`);
                   });
               }}
             >
               <label className="t-lab" htmlFor="shortcut">
                 HUD SHORTCUT
+                {s.shortcutError && <span className="t-off"> · いまは使えません</span>}
               </label>
               <span className="t-keyrow">
                 <input
                   id="shortcut"
                   value={key}
                   placeholder={s.shortcut.replace(/^CommandOrControl\+/i, "CmdOrCtrl+")}
-                  title={`いまは ${s.shortcut}。例: CmdOrCtrl+Shift+K`}
+                  title={s.shortcutError ? `${s.shortcut} は、いまは使えません。例: CmdOrCtrl+Shift+K` : `いまは ${s.shortcut}。例: CmdOrCtrl+Shift+K`}
                   spellCheck={false}
                   autoComplete="off"
                   onChange={(e) => setKey(e.target.value)}
@@ -275,9 +305,7 @@ export function Tray() {
       </section>
 
       <nav className="band t-band" aria-label="開く">
-        <button type="button" className="bbtn primary" data-act="hud" onClick={() => void backend.toggleHud().catch(fail)}>
-          HUD を表示 <kbd>{prettyShortcut(s.shortcut)}</kbd>
-        </button>
+        <HudButton status={s} onClick={() => void backend.toggleHud().catch(fail)} />
         <button type="button" className="bbtn" data-act="studio" title={s.studio} onClick={() => void backend.openStudio().catch(fail)}>
           Web Studio を開く ↗
         </button>

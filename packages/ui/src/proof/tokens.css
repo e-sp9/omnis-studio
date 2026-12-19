@@ -82,3 +82,13 @@ a {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* Motion off when the OS asks for less (Web Studio and the desktop app) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+}

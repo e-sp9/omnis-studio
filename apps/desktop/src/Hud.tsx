@@ -14,8 +14,9 @@ export function Hud() {
   const [hidden, setHidden] = useState(false);
   useTheme(s?.theme);
   const reduce = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Hides, never toggles: a late Esc or click cannot bring the HUD back
+  const close = () => (backend.native ? void backend.hideHud() : setHidden(true));
   useEffect(() => {
-    const close = () => (backend.native ? void backend.toggleHud() : setHidden(true));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
       else if (/^[1-4]$/.test(e.key)) setLayer(+e.key - 1);
@@ -37,7 +38,6 @@ export function Hud() {
         {hidden ? "HUD を閉じました" : ""}
       </p>
     );
-  const close = () => (backend.native ? void backend.toggleHud() : setHidden(true));
   return <HudView status={s} layer={layer} onLayer={setLayer} onClose={close} reduce={reduce} />;
 }
 
@@ -47,6 +47,8 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
   const st = k.settings;
   const usb = s.link === "USB + BLE";
   const p = st.pointer;
+  const flips = [p.swap && "縦横入替", p.invert_x && "左右逆", p.invert_y && "上下逆"].filter(Boolean);
+  const ball = `${ballAngle(p)}° · ×${(p.gain / 1000).toFixed(2)} · 自動クリック ${p.autoClickMs ? `${p.autoClickMs} ms` : "なし"}${flips.length ? ` · ${flips.join("・")}` : ""}`;
   return (
     <main className="hud plate" aria-label="Omnis のキー配列の早見表" data-layer={layer}>
       <div className="edge">
@@ -81,7 +83,7 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
         </span>
         <span className="h-mode">{st.mode === "Mac" ? "MAC" : "WIN"}</span>
         <span className="frame-code">0{layer + 1}A</span>
-        <button type="button" className="h-close" data-act="close" aria-label="Esc で閉じる" title={`Esc か ${prettyShortcut(s.shortcut)} で閉じる`} onClick={onClose}>
+        <button type="button" className="h-close" data-act="close" aria-label="Esc で閉じる" title={s.shortcutError ? "Esc で閉じる" : `Esc か ${prettyShortcut(s.shortcut)} で閉じる`} onClick={onClose}>
           ESC <span aria-hidden="true">✕</span>
         </button>
       </div>
@@ -122,10 +124,9 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
           <small>Nav</small>
           {st.dial.nav}
         </span>
-        <span className="h-item" data-info="ball">
+        <span className="h-item" data-info="ball" title={ball}>
           <span className="btag">BALL</span>
-          {ballAngle(p)}° · ×{(p.gain / 1000).toFixed(2)} · 自動クリック {p.autoClickMs ? `${p.autoClickMs} ms` : "なし"}
-          {p.swap || p.invert_x || p.invert_y ? ` · ${[p.swap && "縦横入替", p.invert_x && "左右逆", p.invert_y && "上下逆"].filter(Boolean).join("・")}` : ""}
+          <span className="h-val">{ball}</span>
         </span>
         <span className="h-item" data-info="combo">
           <span className="btag">F+J</span>

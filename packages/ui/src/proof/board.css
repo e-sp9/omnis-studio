@@ -230,3 +230,15 @@
     opacity: 1;
   }
 }
+/* Reduced motion: the light stays on instead of breathing */
+@media (prefers-reduced-motion: reduce) {
+  .board.lamp-both .lamp,
+  .lamp.is-low {
+    animation: none;
+    opacity: 0.95;
+  }
+  .waves.on .wave {
+    animation: none;
+    opacity: 1;
+  }
+}

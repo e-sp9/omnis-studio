@@ -20,6 +20,10 @@ export type Status = {
   demo: Demo;
   keymap: Keymap | null;
   notice: string | null;
+  // The saved preferences could not be read; the defaults are in use
+  prefsNotice: string | null;
+  // Why the shortcut in `shortcut` is not registered (another app has it)
+  shortcutError: string | null;
   studio: string;
   studioNote: string | null;
 };

@@ -35,6 +35,10 @@ struct Session {
     keymap: Option<Keymap>,
     // Why a saved keymap could not be used
     notice: Option<String>,
+    // Why the saved preferences could not be read (the defaults are in use)
+    prefs_notice: Option<String>,
+    // Why the saved HUD shortcut could not be registered at launch
+    shortcut_error: Option<String>,
     demo: Demo,
     source: Box<dyn Transport>,
     autostart: bool,
@@ -47,7 +51,8 @@ struct Session {
 impl Session {
     // What the previous run left in `store`
     fn load(store: Store) -> Self {
-        let prefs = store.load_preferences();
+        store.remove_leftovers();
+        let (prefs, prefs_notice) = store.load_preferences();
         let (keymap, notice) = match store.load_keymap() {
             Ok(k) => (k, None),
             Err(why) => (None, Some(why)),
@@ -57,6 +62,8 @@ impl Session {
             prefs,
             keymap,
             notice,
+            prefs_notice,
+            shortcut_error: None,
             demo: Demo::Normal,
             source: Box::new(Mock(Demo::Normal)),
             autostart: false,
@@ -117,6 +124,11 @@ struct Status {
     demo: Demo,
     keymap: Option<Keymap>,
     notice: Option<String>,
+    #[serde(rename = "prefsNotice")]
+    prefs_notice: Option<String>,
+    // The shortcut in `prefs` is not registered; the tray says so
+    #[serde(rename = "shortcutError")]
+    shortcut_error: Option<String>,
     // Where "Web Studio を開く" goes, and why OMNIS_STUDIO_URL was refused
     studio: String,
     #[serde(rename = "studioNote")]
@@ -132,6 +144,8 @@ fn snapshot(s: &mut Session, target: &studio::Target) -> Status {
         demo: s.demo,
         keymap: s.keymap.clone(),
         notice: s.notice.clone(),
+        prefs_notice: s.prefs_notice.clone(),
+        shortcut_error: s.shortcut_error.clone(),
         studio: target.url.to_string(),
         studio_note: target.note.clone(),
     }
@@ -156,6 +170,23 @@ fn now_ms() -> u64 {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
+// What went wrong in `status`, so the tray can tell a shortcut that could
+// not be registered from one that is registered but not saved
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "message", rename_all = "lowercase")]
+enum Failure {
+    Shortcut(String),
+    Save(String),
+    Other(String),
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Shortcut(m) | Self::Save(m) | Self::Other(m) => f.write_str(m),
+        }
+    }
+}
+impl std::error::Error for Failure {}
 
 // Theme, case colour, battery type and the demo state: saved before they
 // are shown, so what the windows show is what the next launch restores
@@ -182,8 +213,29 @@ fn apply_preferences(s: &mut Session, patch: &Patch) -> Result<(), String> {
         // In effect either way: a new shortcut is already registered
         s.prefs = next;
         saved.map_err(|e| format!("設定を保存できません（{e}）。次に起動したときは前の設定に戻ります。"))?;
+        // The file on disk is whole again
+        s.prefs_notice = None;
     }
     Ok(())
+}
+
+// A new shortcut is registered first; only then are the preferences saved
+fn update(s: &mut Session, patch: &Patch, register: impl FnOnce(&mut Option<Shortcut>, &str) -> Result<(), String>) -> Result<(), Failure> {
+    if let Some(key) = &patch.shortcut {
+        register(&mut s.registered, key).map_err(Failure::Shortcut)?;
+        s.shortcut_error = None;
+    }
+    apply_preferences(s, patch).map_err(Failure::Save)
+}
+
+// The saved shortcut at launch. If another app holds it, the tray says so
+// instead of showing it as working.
+fn register_saved(s: &mut Session, register: impl FnOnce(&mut Option<Shortcut>, &str) -> Result<(), String>) {
+    let key = s.prefs.shortcut.clone();
+    if let Err(e) = register(&mut s.registered, &key) {
+        eprintln!("Shortcut unavailable: {e}");
+        s.shortcut_error = Some(e);
+    }
 }
 
 // Import (Some) or go back to the default keymap (None). The file is
@@ -217,6 +269,12 @@ fn apply_keymap<R: Runtime>(app: &AppHandle<R>, input: Option<KeymapIn>, at: u64
 fn hide(app: &AppHandle) {
     let _ = app.get_webview_window("hud").unwrap().hide();
     let _ = app.global_shortcut().unregister("Escape");
+}
+// Esc and the close button: hiding a hidden HUD does nothing, so a late
+// click never brings it back
+#[tauri::command]
+fn hide_hud(app: AppHandle) {
+    hide(&app)
 }
 #[tauri::command]
 fn toggle(app: AppHandle) -> Result<(), String> {
@@ -304,35 +362,30 @@ fn studio(app: AppHandle) -> Result<(), String> {
         .map_err(err)
 }
 #[tauri::command]
-fn status(app: AppHandle, patch: Patch) -> Result<Status, String> {
+fn status(app: AppHandle, patch: Patch) -> Result<Status, Failure> {
     let state = app.state::<Shared>();
     let mut data = state.lock().unwrap();
     let auto = app.autolaunch();
+    let other = |e: tauri_plugin_autostart::Error| Failure::Other(err(e));
     if let Some(enabled) = patch.autostart {
         if enabled {
             auto.enable()
         } else {
             auto.disable()
         }
-        .map_err(err)?;
+        .map_err(other)?;
     }
-    data.autostart = auto.is_enabled().map_err(err)?;
-    if let Some(key) = &patch.shortcut {
-        configure_shortcut(&app, &mut data.registered, key)?;
-    }
-    let saved = apply_preferences(&mut data, &patch);
+    data.autostart = auto.is_enabled().map_err(other)?;
+    let saved = update(&mut data, &patch, |registered, key| configure_shortcut(&app, registered, key));
     let status = snapshot(&mut data, &app.state::<studio::Target>());
     let low = status.reading.low();
     let notify = low && !data.low;
     data.low = low;
     drop(data);
     if notify {
-        let _ = app
-            .notification()
-            .builder()
-            .title("Omnis")
-            .body("電池残量が少なくなりました。")
-            .show();
+        if let Err(e) = app.notification().builder().title("Omnis").body("電池残量が少なくなりました。").show() {
+            eprintln!("Notification failed: {e}")
+        }
     }
     publish(&app, &status);
     saved.map(|()| status)
@@ -348,12 +401,19 @@ async fn pick_settings(app: AppHandle) -> Result<Option<Picked>, String> {
     app.state::<Picking>().0.store(true, Ordering::SeqCst);
     let handle = app.clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        handle
+        let dialog = handle
             .dialog()
             .file()
             .set_title("Web Studio で保存した設定ファイルを選ぶ")
-            .add_filter("Omnis の設定ファイル（JSON）", &["json"])
-            .blocking_pick_file()
+            .add_filter("Omnis の設定ファイル（JSON）", &["json"]);
+        // On Windows a dialog without an owner opens under the tray, which
+        // stays on top. macOS puts the panel above it on its own. Compiled
+        // everywhere, applied on Windows only.
+        let dialog = match handle.get_webview_window("tray") {
+            Some(tray) if cfg!(target_os = "windows") => dialog.set_parent(&tray),
+            _ => dialog,
+        };
+        dialog.blocking_pick_file()
     })
     .await
     .map_err(err);
@@ -417,6 +477,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             toggle,
+            hide_hud,
             studio,
             status,
             set_keymap,
@@ -443,14 +504,14 @@ fn main() {
             if let Some(note) = &session.notice {
                 eprintln!("{note}")
             }
-            let key = session.prefs.shortcut.clone();
+            if let Some(note) = &session.prefs_notice {
+                eprintln!("{note}")
+            }
             app.manage(Mutex::new(session));
             {
                 let state = app.state::<Shared>();
                 let mut session = state.lock().unwrap();
-                if let Err(e) = configure_shortcut(handle, &mut session.registered, &key) {
-                    eprintln!("Shortcut unavailable: {e}")
-                }
+                register_saved(&mut session, |registered, key| configure_shortcut(handle, registered, key));
             }
             let menu = Menu::new(app)?;
             for (id, title) in [
@@ -542,6 +603,65 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(registered, Some(old));
         assert_eq!(removed.get(), Some(new.parse().unwrap()));
+    }
+
+    #[test]
+    fn a_shortcut_taken_at_launch_is_reported_until_one_is_registered() {
+        let dir = Scratch::new();
+        let mut s = Session::load(Store::new(dir.0.clone()));
+        register_saved(&mut s, |_, key| Err(format!("{key} is already registered")));
+        assert_eq!(s.registered, None);
+        let v = serde_json::to_value(snapshot(&mut s, &studio::resolve(None))).unwrap();
+        assert_eq!(v["shortcutError"], "CommandOrControl+Shift+K is already registered");
+        assert_eq!(v["shortcut"], "CommandOrControl+Shift+K");
+        // A refused change keeps the report
+        let patch = Patch { shortcut: Some("Ctrl+Shift+J".into()), ..Patch::default() };
+        assert_eq!(update(&mut s, &patch, |_, _| Err("in use".into())), Err(Failure::Shortcut("in use".into())));
+        assert!(s.shortcut_error.is_some());
+        // Registering one (even the same key, once it is free) clears it
+        update(&mut s, &patch, |r, key| replace_shortcut(r, key, |_| Ok(()), |_| Ok(()))).unwrap();
+        assert_eq!(s.shortcut_error, None);
+        assert_eq!(s.prefs.shortcut, "Ctrl+Shift+J");
+        let v = serde_json::to_value(snapshot(&mut s, &studio::resolve(None))).unwrap();
+        assert_eq!(v["shortcutError"], Value::Null);
+        // Launching on a free shortcut reports nothing
+        let mut s = Session::load(Store::new(dir.0.clone()));
+        register_saved(&mut s, |r, key| replace_shortcut(r, key, |_| Ok(()), |_| Ok(())));
+        assert_eq!((s.shortcut_error, s.registered), (None, Some("Ctrl+Shift+J".parse().unwrap())));
+    }
+
+    #[test]
+    fn a_registered_shortcut_that_cannot_be_saved_is_a_save_failure() {
+        let dir = Scratch::new();
+        // A file where the config directory should be: every write fails
+        std::fs::write(&dir.0, b"").unwrap();
+        let mut s = Session::load(Store::new(dir.0.clone()));
+        let patch = Patch { shortcut: Some("Ctrl+Shift+J".into()), ..Patch::default() };
+        let got = update(&mut s, &patch, |r, key| replace_shortcut(r, key, |_| Ok(()), |_| Ok(())));
+        let Err(Failure::Save(why)) = got else { panic!("{got:?}") };
+        assert!(why.starts_with("設定を保存できません"), "{why}");
+        // In effect for this run: registered and shown
+        assert_eq!(s.prefs.shortcut, "Ctrl+Shift+J");
+        assert_eq!(s.registered, Some("Ctrl+Shift+J".parse().unwrap()));
+        // The web view tells the two apart by kind
+        assert_eq!(serde_json::to_value(Failure::Save("x".into())).unwrap(), json!({ "kind": "save", "message": "x" }));
+        assert_eq!(serde_json::to_value(Failure::Shortcut("y".into())).unwrap(), json!({ "kind": "shortcut", "message": "y" }));
+        let _ = std::fs::remove_file(&dir.0);
+    }
+
+    #[test]
+    fn damaged_preferences_are_reported_until_saved_again() {
+        let dir = Scratch::new();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(Store::new(dir.0.clone()).preferences_path(), "{").unwrap();
+        let mut s = Session::load(Store::new(dir.0.clone()));
+        let v = serde_json::to_value(snapshot(&mut s, &studio::resolve(None))).unwrap();
+        assert_eq!(v["prefsNotice"], "保存してある設定が壊れているため、既定の設定で起動しました。");
+        assert_eq!(v["notice"], Value::Null);
+        let patch: Patch = serde_json::from_value(json!({ "theme": "dark" })).unwrap();
+        update(&mut s, &patch, |_, _| panic!()).unwrap();
+        assert_eq!(s.prefs_notice, None);
+        assert_eq!(Session::load(Store::new(dir.0.clone())).prefs.theme, Theme::Dark);
     }
 
     #[test]

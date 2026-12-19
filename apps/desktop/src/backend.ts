@@ -6,6 +6,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Settings } from "@omnis/core";
+import { failure, Failure } from "./failure";
 import { DEFAULT_SHORTCUT, PRODUCTION, type Demo, type Keymap, type Patch, type Picked, type Status } from "./types";
 
 export interface Backend {
@@ -18,13 +19,18 @@ export interface Backend {
   pick?: () => Promise<Picked | null>;
   subscribe(cb: (s: Status) => void): () => void;
   toggleHud(): Promise<void>;
+  // Esc and the close button: hides the HUD, never shows it
+  hideHud(): Promise<void>;
   openStudio(): Promise<void>;
 }
 
 const tauri: Backend = {
   native: true,
   load: () => invoke<Status>("status", { patch: {} }),
-  change: (patch) => invoke<Status>("status", { patch }),
+  change: (patch) =>
+    invoke<Status>("status", { patch }).catch((e) => {
+      throw failure(e);
+    }),
   setKeymap: (keymap) => invoke<Status>("set_keymap", { keymap }),
   pick: () => invoke<Picked | null>("pick_settings"),
   subscribe(cb) {
@@ -32,6 +38,7 @@ const tauri: Backend = {
     return () => void off.then((f) => f());
   },
   toggleHud: () => invoke("toggle"),
+  hideHud: () => invoke("hide_hud"),
   openStudio: () => invoke("studio"),
 };
 
@@ -78,17 +85,30 @@ function read(): Status {
   const demo = one(get(keys.demo), ["normal", "low", "absent"], "normal");
   const [left, right] = readings[demo];
   const rev = Number(get(keys.rev)) || 0;
-  return { rev, left, right, optical: 1, link: "USB + BLE", ...prefs, autostart: get(keys.autostart) === "true", demo, keymap, notice, studio: PRODUCTION, studioNote: null };
+  return { rev, left, right, optical: 1, link: "USB + BLE", ...prefs, autostart: get(keys.autostart) === "true", demo, keymap, notice, prefsNotice: null, shortcutError: null, studio: PRODUCTION, studioNote: null };
 }
 
 function browser(): Backend {
   const listeners = new Set<(s: Status) => void>();
+  const bump = () => localStorage.setItem(keys.rev, String((Number(localStorage.getItem(keys.rev)) || 0) + 1));
   const tell = () => {
-    localStorage.setItem(keys.rev, String((Number(localStorage.getItem(keys.rev)) || 0) + 1));
+    bump();
     const s = read();
     listeners.forEach((cb) => cb(s));
     return s;
   };
+  // Opening the tray page is a launch of the app, which starts the demo
+  // battery at normal (src-tauri/src/main.rs, Session::load). The HUD page
+  // follows through the storage event.
+  if (globalThis.location && !location.search.includes("hud"))
+    try {
+      if (localStorage.getItem(keys.demo) !== null) {
+        localStorage.removeItem(keys.demo);
+        bump();
+      }
+    } catch {
+      /* no storage: nothing was kept */
+    }
   // Another page saved something; the rev it wrote comes last
   globalThis.window?.addEventListener("storage", (e) => {
     if (e.key === null || e.key === keys.rev) {
@@ -105,7 +125,7 @@ function browser(): Backend {
       if (demo) localStorage.setItem(keys.demo, demo);
       if (autostart !== undefined) localStorage.setItem(keys.autostart, String(autostart));
       if (Object.keys(rest).length) {
-        if (rest.shortcut !== undefined && !/(^|\+)(CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super)\+/i.test(rest.shortcut)) throw "修飾キーを指定してください。";
+        if (rest.shortcut !== undefined && !/(^|\+)(CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super)\+/i.test(rest.shortcut)) throw new Failure("shortcut", "修飾キーを指定してください。");
         const prefs: Prefs = { shortcut: s.shortcut, type: s.type, theme: s.theme, case: s.case, ...rest };
         localStorage.setItem(keys.prefs, JSON.stringify(prefs));
       }
@@ -123,6 +143,9 @@ function browser(): Backend {
     async toggleHud() {
       if (location.search.includes("hud")) window.dispatchEvent(new Event("omnis:hide"));
       else window.open("./?hud", "omnis-hud");
+    },
+    async hideHud() {
+      if (location.search.includes("hud")) window.dispatchEvent(new Event("omnis:hide"));
     },
     async openStudio() {
       window.open(read().studio, "_blank", "noopener,noreferrer");

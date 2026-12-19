@@ -23,6 +23,7 @@ use std::{
 // Same limit as the import screen. A file the Web Studio saves is about 15 KB.
 pub const SETTINGS_LIMIT: u64 = 256 * 1024;
 const NAME_LIMIT: usize = 120;
+const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Chemistry {
@@ -174,6 +175,26 @@ pub fn read_settings_file(path: &Path) -> Result<(String, String), String> {
     Ok((name, text))
 }
 
+// One of the app's own files, refused before reading when it is over
+// `limit` bytes. Ok(None): the file is not there.
+fn read_limited(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let too_big = || io::Error::new(io::ErrorKind::FileTooLarge, "too large");
+    if f.metadata()?.len() > limit {
+        return Err(too_big());
+    }
+    let mut bytes = Vec::new();
+    f.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_big());
+    }
+    Ok(Some(bytes))
+}
+
 #[derive(Clone, Debug)]
 pub struct Store {
     dir: PathBuf,
@@ -189,13 +210,41 @@ impl Store {
         self.dir.join("keymap.json")
     }
 
-    // A missing or unreadable file gives the defaults
-    pub fn load_preferences(&self) -> Preferences {
-        fs::read(self.preferences_path())
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .map(|v| Preferences::from_json(&v))
-            .unwrap_or_default()
+    // Temporary files a crashed run left behind (".keymap.json.<pid>.tmp").
+    // Only the names write_atomic gives, from another process, and only
+    // once they are a minute old, so a write in progress is never touched.
+    pub fn remove_leftovers(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else { return };
+        let ours = format!(".{}.tmp", std::process::id());
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(pid) = [".preferences.json.", ".keymap.json."].iter().find_map(|p| name.strip_prefix(p)).and_then(|r| r.strip_suffix(".tmp")) else {
+                continue;
+            };
+            if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) || name.ends_with(&ours) {
+                continue;
+            }
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= LEFTOVER_AGE);
+            if old && e.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+
+    // A missing file gives the defaults quietly. One that cannot be read or
+    // is not a JSON object gives the defaults and the reason for the tray;
+    // the next change overwrites it.
+    pub fn load_preferences(&self) -> (Preferences, Option<String>) {
+        let bytes = match read_limited(&self.preferences_path(), SETTINGS_LIMIT) {
+            Ok(Some(b)) => b,
+            Ok(None) => return (Preferences::default(), None),
+            Err(e) => return (Preferences::default(), Some(format!("保存してある設定を読み取れないため（{e}）、既定の設定で起動しました。"))),
+        };
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(v) if v.is_object() => (Preferences::from_json(&v), None),
+            _ => (Preferences::default(), Some("保存してある設定が壊れているため、既定の設定で起動しました。".into())),
+        }
     }
     pub fn save_preferences(&self, p: &Preferences) -> io::Result<()> {
         write_atomic(&self.preferences_path(), &serde_json::to_vec_pretty(p)?)
@@ -204,16 +253,13 @@ impl Store {
     // Ok(None): nothing imported. Err: a file is there but cannot be used;
     // the default keymap is shown and the reason goes to the tray.
     pub fn load_keymap(&self) -> Result<Option<Keymap>, String> {
-        let path = self.keymap_path();
-        let bytes = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        let broken = "保存してある配列が壊れているため、既定の配列を表示しています。";
+        let bytes = match read_limited(&self.keymap_path(), SETTINGS_LIMIT * 2) {
+            Ok(Some(b)) => b,
+            Ok(None) => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => return Err(broken.into()),
             Err(e) => return Err(format!("保存してある配列を読み取れません（{e}）。")),
         };
-        let broken = "保存してある配列が壊れているため、既定の配列を表示しています。";
-        if bytes.len() as u64 > SETTINGS_LIMIT * 2 {
-            return Err(broken.into());
-        }
         let k: Keymap = serde_json::from_slice(&bytes).map_err(|_| broken.to_string())?;
         if k.format != 1 || check_outline(&k.settings).is_err() {
             return Err(broken.into());
@@ -274,11 +320,11 @@ pub(crate) mod tests {
     fn preferences_round_trip_and_survive_a_restart() {
         let dir = Scratch::new();
         let store = Store::new(dir.0.clone());
-        assert_eq!(store.load_preferences(), Preferences::default());
+        assert_eq!(store.load_preferences(), (Preferences::default(), None));
         let p = Preferences { shortcut: "Ctrl+Shift+J".into(), chemistry: Chemistry::Alkaline, theme: Theme::Dark, case_color: CaseColor::Charcoal };
         store.save_preferences(&p).unwrap();
         // A new Store on the same directory is what the next launch sees
-        assert_eq!(Store::new(dir.0.clone()).load_preferences(), p);
+        assert_eq!(Store::new(dir.0.clone()).load_preferences(), (p, None));
         let text = fs::read_to_string(store.preferences_path()).unwrap();
         assert!(text.contains("\"type\": \"アルカリ\"") && text.contains("\"case\": \"charcoal\"") && text.contains("\"theme\": \"dark\""), "{text}");
         assert!(leftovers(&dir.0).is_empty());
@@ -291,15 +337,73 @@ pub(crate) mod tests {
         fs::create_dir_all(&dir.0).unwrap();
         // The Phase 1 file: shortcut and battery type only
         fs::write(store.preferences_path(), r#"{"shortcut":"Alt+Shift+K","type":"直線"}"#).unwrap();
-        let p = store.load_preferences();
+        let (p, notice) = store.load_preferences();
+        assert_eq!(notice, None);
         assert_eq!((p.shortcut.as_str(), p.chemistry, p.theme, p.case_color), ("Alt+Shift+K", Chemistry::Linear, Theme::System, CaseColor::Offwhite));
         fs::write(store.preferences_path(), r#"{"shortcut":"Alt+Shift+K","type":"lithium","theme":"sepia","case":"charcoal"}"#).unwrap();
-        let p = store.load_preferences();
+        let (p, _) = store.load_preferences();
         assert_eq!((p.shortcut.as_str(), p.chemistry, p.theme, p.case_color), ("Alt+Shift+K", Chemistry::NiMH, Theme::System, CaseColor::Charcoal));
+        // A file that is not a JSON object is not reset quietly
         for broken in ["", "{", "null", "[1,2]", "\u{0}\u{1}"] {
             fs::write(store.preferences_path(), broken).unwrap();
-            assert_eq!(store.load_preferences(), Preferences::default(), "{broken:?}");
+            let (p, notice) = store.load_preferences();
+            assert_eq!(p, Preferences::default(), "{broken:?}");
+            assert_eq!(notice.as_deref(), Some("保存してある設定が壊れているため、既定の設定で起動しました。"), "{broken:?}");
         }
+        // Nor one too large to be ours: refused by its size before reading
+        fs::write(store.preferences_path(), vec![b' '; SETTINGS_LIMIT as usize + 1]).unwrap();
+        let (p, notice) = store.load_preferences();
+        assert_eq!(p, Preferences::default());
+        assert!(notice.unwrap().starts_with("保存してある設定を読み取れないため"));
+        // Saving again makes the file whole
+        store.save_preferences(&Preferences::default()).unwrap();
+        assert_eq!(store.load_preferences(), (Preferences::default(), None));
+    }
+
+    #[test]
+    fn own_files_are_refused_by_size_before_reading() {
+        let dir = Scratch::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let f = dir.0.join("a.json");
+        assert!(read_limited(&f, 4).unwrap().is_none());
+        fs::write(&f, b"1234").unwrap();
+        assert_eq!(read_limited(&f, 4).unwrap().unwrap(), b"1234");
+        fs::write(&f, b"12345").unwrap();
+        assert_eq!(read_limited(&f, 4).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+    }
+
+    #[test]
+    fn temporary_files_left_by_a_crash_are_removed() {
+        let dir = Scratch::new();
+        fs::create_dir_all(&dir.0).unwrap();
+        let store = Store::new(dir.0.clone());
+        let old = std::time::SystemTime::now() - LEFTOVER_AGE - std::time::Duration::from_secs(1);
+        let make = |name: &str, aged: bool| {
+            let p = dir.0.join(name);
+            let f = fs::File::create(&p).unwrap();
+            if aged {
+                f.set_modified(old).unwrap();
+            }
+            p
+        };
+        let crashed = [make(".keymap.json.4242.tmp", true), make(".preferences.json.17.tmp", true)];
+        // Kept: a write in progress (recent), this process's own, other names
+        let kept = [
+            make(".keymap.json.4343.tmp", false),
+            make(&format!(".keymap.json.{}.tmp", std::process::id()), true),
+            make(".keymap.json.x1.tmp", true),
+            make("notes.tmp", true),
+            make("keymap.json", true),
+        ];
+        store.remove_leftovers();
+        for p in &crashed {
+            assert!(!p.exists(), "{p:?}");
+        }
+        for p in &kept {
+            assert!(p.exists(), "{p:?}");
+        }
+        // No directory yet: nothing to do
+        Store::new(dir.0.join("missing")).remove_leftovers();
     }
 
     #[test]

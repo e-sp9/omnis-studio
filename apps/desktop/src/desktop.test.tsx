@@ -5,6 +5,9 @@ import { activators, Board } from "@omnis/ui/proof";
 import { HudView } from "./Hud";
 import { applied, readSettingsFile, SETTINGS_LIMIT } from "./keymap";
 import { prettyShortcut } from "./state";
+import { failure, Failure } from "./failure";
+import { messages, middle, noMsg, shortcutRefused, shortcutUnavailable, shownMessage, type MsgEvent, type MsgState } from "./message";
+import { HudButton } from "./Tray";
 import { PRODUCTION, type Status } from "./types";
 
 // A keymap edited in the Web Studio: keys, tap/hold, dial and trackball
@@ -36,6 +39,8 @@ const status = (keymap: Status["keymap"], patch: Partial<Status> = {}): Status =
   demo: "normal",
   keymap,
   notice: null,
+  prefsNotice: null,
+  shortcutError: null,
   studio: PRODUCTION,
   studioNote: null,
   ...patch,
@@ -114,17 +119,27 @@ describe("files the desktop app refuses, with the reason", () => {
     [withValue((s) => (s.layers[0][3] = "R")), "Base レイヤーの既定で R があるキーの形式が違います（tap と hold を書きます）。"],
     [withValue((s) => (s.layers[1][34].hold = "Hyper")), "Numbers レイヤーの既定で Space があるキーで、押し続けたときの割り当て「Hyper」は使えません。"],
     [withValue((s) => (s.layers[3][37].tap = 42)), "Nav レイヤーの右手 · 親指 · 中央 1u のキーで、短く押したときの割り当て「42」は使えません。"],
-    [withValue((s) => (s.layers[0][0].macro = "x")), "Base レイヤーの既定で Q があるキーにOmnis の設定にない項目「macro」があります。"],
+    [withValue((s) => (s.layers[0][0].macro = "x")), "Base レイヤーの既定で Q があるキーに Omnis の設定にない項目「macro」があります。"],
     [withValue((s) => (s.extra = true)), "Omnis の設定にない項目「extra」があります。"],
-    [withValue((s) => (s.dial.shift = "zoom")), "ダイヤルをShift を押して回したときの動き「zoom」は使えません。"],
+    [withValue((s) => (s.dial.shift = "zoom")), "Shift を押しながらダイヤルを回したときの動き「zoom」は使えません。"],
     [withValue((s) => delete s.dial), "ダイヤルの設定（dial）がありません。"],
     [withValue((s) => (s.pointer.gain = 5000)), "トラックボールの速さ（gain）が範囲外か、形式が違います（5000）。"],
     [withValue((s) => (s.pointer.autoClickMs = 1.5)), "トラックボールの自動クリックの時間（autoClickMs）が範囲外か、形式が違います（1.5）。"],
     [withValue((s) => (s.pointer.swap = "yes")), "トラックボールの縦と横の入れ替え（swap）が範囲外か、形式が違います（yes）。"],
     [withValue((s) => (s.pointer.cos = 1)), "トラックボールの向き（cos と sin）の組み合わせが正しくありません。"],
+    // Missing fields are named as missing
+    [withValue((s) => delete s.mode), "パソコンの種類（mode）が書かれていません。Mac か Windows を書きます。"],
+    [withValue((s) => delete s.version), "形式のバージョン（version）が書かれていません。読み込めるのは version 1 のファイルです。"],
+    [withValue((s) => delete s.layers), "レイヤー（layers）が書かれていません。"],
+    [withValue((s) => delete s.layers[0][0].hold), "Base レイヤーの既定で Q があるキーに、押し続けたときの割り当て（hold）がありません。"],
+    [withValue((s) => delete s.dial.nav), "Nav レイヤーでダイヤルを回したときの動き（nav）が書かれていません。"],
+    [withValue((s) => (s.dial.normal = "zoom")), "ダイヤルを回したときの動き「zoom」は使えません。"],
+    [withValue((s) => delete s.pointer.gain), "トラックボールの速さ（gain）が書かれていません。"],
   ];
   it.each(cases)("%#", (text, reason) => {
     expect(readSettingsFile(text)).toEqual({ ok: false, reason });
+    // No "undefined", and a space wherever Latin text meets Japanese
+    expect(reason).not.toMatch(/undefined|[\u3040-\u30ff\u4e00-\u9fff][A-Za-z]|[A-Za-z][\u3040-\u30ff\u4e00-\u9fff]/);
   });
   it("refuses a file over the limit before reading it, by the size the OS reports", () => {
     expect(readSettingsFile("", SETTINGS_LIMIT + 1)).toEqual({ ok: false, reason: "ファイルが大きすぎます（257 KB）。Omnis の設定ファイルは 256 KB までです。" });
@@ -136,7 +151,7 @@ describe("files the desktop app refuses, with the reason", () => {
     expect(readSettingsFile(settingsFile(defaults()) + " ".repeat(SETTINGS_LIMIT - bytes + 1)).ok).toBe(false);
   });
   it("accepts a byte order mark and other indentation", () => {
-    expect(readSettingsFile("﻿" + JSON.stringify(custom())).ok).toBe(true);
+    expect(readSettingsFile("\uFEFF" + JSON.stringify(custom())).ok).toBe(true);
     expect(readSettingsFile(JSON.stringify(custom(), null, "\t")).ok).toBe(true);
   });
   it("keeps the reason short enough for the tray's three lines", () => {
@@ -166,6 +181,70 @@ describe("files the desktop app refuses, with the reason", () => {
       globalThis.Function = original;
     }
     expect(calls).toBe(0);
+  });
+});
+
+describe("the tray's message line", () => {
+  const run = (events: MsgEvent[], from: MsgState = noMsg) => events.reduce(messages, from);
+  const refused = { type: "say", said: { kind: "error", text: "bad.json は読み込めません。" }, at: 10 } as const;
+  it("drops a result once another action succeeds", () => {
+    expect(run([refused]).msg?.text).toBe("bad.json は読み込めません。");
+    expect(run([refused, { type: "done" }]).msg).toBeNull();
+  });
+  it("drops a result from before the tray was closed when it opens again", () => {
+    expect(run([refused, { type: "blur", at: 20 }, { type: "focus" }]).msg).toBeNull();
+    // Said after the last blur (the file dialog closing): kept
+    expect(run([{ type: "blur", at: 5 }, refused, { type: "focus" }]).msg?.text).toBe("bad.json は読み込めません。");
+    // Nothing said: focus changes nothing
+    expect(run([{ type: "focus" }])).toEqual(noMsg);
+  });
+  it("shows, once the result is gone, what the Rust side reports", () => {
+    const s = status(null, { notice: "保存してある配列が壊れているため、既定の配列を表示しています。", shortcutError: "taken", prefsNotice: "p", studioNote: "u" });
+    expect(shownMessage(null, s, null)?.text).toBe(s.notice);
+    expect(shownMessage(null, { ...s, notice: null }, null)?.text).toBe(shortcutUnavailable(s));
+    expect(shownMessage(null, { ...s, notice: null, shortcutError: null }, null)?.text).toBe("p");
+    expect(shownMessage(null, { ...s, notice: null, shortcutError: null, prefsNotice: null }, null)?.text).toBe("u");
+    expect(shownMessage(run([refused]).msg, s, null)?.text).toBe("bad.json は読み込めません。");
+    expect(shownMessage(null, status(null), null)).toBeNull();
+  });
+  it("shortens a long file name in the middle and keeps the extension", () => {
+    expect(middle("omnis.json")).toBe("omnis.json");
+    const ja = "とても長い名前の設定ファイル".repeat(8).slice(0, 115) + ".json";
+    expect(Array.from(middle(ja))).toHaveLength(24);
+    expect(middle(ja)).toBe("とても長い名前の設定ファイルとて…イル.json");
+    expect(middle("W".repeat(115) + ".json")).toBe("W".repeat(16) + "…" + "WW.json");
+    // Characters outside the BMP count as one
+    expect(Array.from(middle("😀".repeat(40)))).toHaveLength(24);
+  });
+  it("tells a shortcut that was not registered from one that was not saved", () => {
+    const save = failure({ kind: "save", message: "設定を保存できません（disk full）。次に起動したときは前の設定に戻ります。" });
+    expect(save).toBeInstanceOf(Failure);
+    expect(shortcutRefused("CmdOrCtrl+Alt+J", "CommandOrControl+Shift+K", save, false)).toBe(
+      "HUD のショートカットを Ctrl+Alt+J にしましたが、設定を保存できません（disk full）。次に起動したときは前の設定に戻ります。",
+    );
+    const taken = failure({ kind: "shortcut", message: "in use" });
+    expect(shortcutRefused("CmdOrCtrl+Alt+J", "CommandOrControl+Shift+K", taken, false)).toBe("CmdOrCtrl+Alt+J は使えません（in use）。HUD のショートカットは Ctrl+Shift+K のままです。");
+    expect(failure("plain").kind).toBe("other");
+    expect(shortcutRefused("Ctrl+" + "A".repeat(300), "CommandOrControl+Shift+K", taken, false).length).toBeLessThan(80);
+  });
+});
+
+describe("a shortcut another app holds", () => {
+  const taken = status(null, { shortcutError: "HotKey already registered" });
+  it("is struck through on the HUD button, with the reason in its title", () => {
+    const ok = renderToStaticMarkup(<HudButton status={status(null)} />);
+    expect(ok).toContain("<kbd>" + prettyShortcut("CommandOrControl+Shift+K") + "</kbd>");
+    expect(ok).not.toContain("title=");
+    const off = renderToStaticMarkup(<HudButton status={taken} />);
+    expect(off).toContain('<kbd class="is-off"><s>' + prettyShortcut("CommandOrControl+Shift+K") + "</s></kbd>");
+    expect(off).toContain("は、いまは使えません");
+  });
+  it("is not offered on the HUD's close button", () => {
+    expect(hud(status(null), 0)).toContain(`title="Esc か ${prettyShortcut("CommandOrControl+Shift+K")} で閉じる"`);
+    expect(hud(taken, 0)).toContain('title="Esc で閉じる"');
+  });
+  it("is said in the tray's message line", () => {
+    expect(shortcutUnavailable(taken, true)).toBe("HUD のショートカット ⌘⇧K は、いまは使えません。ほかのアプリが使っていないか確かめるか、下の SETTINGS で別のキーに変えてください（HotKey already registered）。");
   });
 });
 

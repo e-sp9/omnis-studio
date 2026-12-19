@@ -78,6 +78,19 @@ function custom() {
   return s;
 }
 const customFile = Buffer.from(core.settingsFile(custom()));
+// The widest band the HUD can show: both dials scrolling, -135°, ×3.00,
+// 2000 ms and all three flips, for a Mac and for Windows
+function widest(mode) {
+  const s = core.defaults();
+  s.mode = mode;
+  s.dial = { normal: "横スクロール", shift: "縦スクロール", nav: "横スクロール" };
+  const r = (-135 * Math.PI) / 180;
+  s.pointer = { cos: Math.round(1e4 * Math.cos(r)), sin: Math.round(1e4 * Math.sin(r)), gain: 3000, swap: true, invert_x: true, invert_y: true, autoClickMs: 2000 };
+  return Buffer.from(core.settingsFile(s));
+}
+// Names as long as the Rust side keeps (clean_name: 120 characters)
+const LONG_JA = "とても長い名前の設定ファイル".repeat(8).slice(0, 115) + ".json";
+const LONG_ASCII = "W".repeat(115) + ".json";
 const brokenFile = (() => {
   const s = JSON.parse(core.settingsFile(core.defaults()));
   s.layers[1][34].hold = "Hyper";
@@ -143,8 +156,10 @@ try {
   await matrix();
   await states();
   await hudLayers();
+  await hudBand();
   await sync();
   await systemTheme();
+  await reducedMotion();
 } finally {
   await browser?.close();
   server.close();
@@ -349,6 +364,87 @@ async function states() {
   const syntax = await tray.evaluate(() => document.querySelector(".t-msg").textContent);
   await importFile(tray, "huge.json", Buffer.alloc(256 * 1024 + 1, 0x20));
   const huge = await tray.evaluate(() => document.querySelector(".t-msg").textContent);
+  // The result goes once another action succeeds, or when the tray is
+  // closed and opened again, so it no longer hides what comes after it
+  const line = () => tray.evaluate(() => ({ text: document.querySelector(".t-msg").textContent, error: document.querySelector(".t-msg").classList.contains("is-error") }));
+  await click(tray, "theme", "dark");
+  const afterTheme = await line();
+  await click(tray, "theme", "light");
+  await importFile(tray, "broken.json", brokenFile);
+  const beforeReopen = await line();
+  await tray.evaluate(() => {
+    window.dispatchEvent(new FocusEvent("blur"));
+    window.dispatchEvent(new FocusEvent("focus"));
+  });
+  await tray.waitForTimeout(60);
+  const afterReopen = await line();
+  // Said after the blur (a file picked in the native dialog): kept on focus
+  await tray.evaluate(() => window.dispatchEvent(new FocusEvent("blur")));
+  await importFile(tray, "broken.json", brokenFile);
+  await tray.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await tray.waitForTimeout(60);
+  const keptAfterDialog = await line();
+  await click(tray, "theme", "light");
+  const idle = "Web Studio の「ファイルに保存」で書き出した JSON を読み込むと";
+  gate(
+    "tray message: a refusal goes once another change succeeds or the tray is opened again, and stays when said after the dialog",
+    !afterTheme.text.includes("broken.json") &&
+      afterTheme.text.startsWith(idle) &&
+      beforeReopen.text.includes("broken.json は読み込めません") &&
+      afterReopen.text.startsWith(idle) &&
+      !afterReopen.error &&
+      keptAfterDialog.text.includes("broken.json は読み込めません"),
+    { afterTheme, beforeReopen, afterReopen, keptAfterDialog },
+  );
+
+  // A very long name is shortened in the middle: the reason stays in view
+  const longNames = [];
+  for (const [tag, name] of [
+    ["long-ja", LONG_JA],
+    ["long-ascii", LONG_ASCII],
+  ]) {
+    await importFile(tray, name, brokenFile);
+    const got = await tray.evaluate(() => {
+      const m = document.querySelector(".t-msg"),
+        b = m.querySelector("b");
+      const r = m.getBoundingClientRect();
+      // The last line of text must be inside the box
+      const range = document.createRange();
+      range.selectNodeContents(m);
+      const rects = [...range.getClientRects()];
+      return {
+        text: m.textContent,
+        shown: b.textContent,
+        title: b.title,
+        sw: m.scrollWidth,
+        cw: m.clientWidth,
+        sh: m.scrollHeight,
+        ch: m.clientHeight,
+        // Past the box's bottom and right edges (0 or less: inside)
+        below: +(Math.max(...rects.map((x) => x.bottom)) - r.bottom).toFixed(1),
+        beyond: +(Math.max(...rects.map((x) => x.right)) - r.right).toFixed(1),
+      };
+    });
+    longNames.push({ tag, name: name.length, ...got });
+    await audit(tray, decoder, "tray", `${tag}-refused`);
+  }
+  gate(
+    "tray message: a 120-character Japanese or unbroken ASCII file name is shortened to 24 (full name in the title); the reason is in view and nothing runs out sideways",
+    longNames.every(
+      (x, i) =>
+        Array.from(x.shown).length === 24 &&
+        x.shown.includes("…") &&
+        x.title === [LONG_JA, LONG_ASCII][i] &&
+        x.text.includes("は読み込めません。Numbers レイヤーの既定で Space があるキーで、押し続けたときの割り当て「Hyper」は使えません。") &&
+        x.sw <= x.cw + 1 &&
+        x.sh <= x.ch + 1 &&
+        x.below <= 0.5 &&
+        x.beyond <= 0.5,
+    ),
+    { longNames },
+  );
+  report.longNames = longNames;
+
   gate(
     "tray import: refused files give the reason in Japanese and keep the keymap in use",
     refused.error &&
@@ -448,6 +544,49 @@ async function hudLayers() {
   await ctx.close();
 }
 
+// 3b. The HUD's band with the widest values on a Mac and on Windows, and the
+//     battery badges of a low battery: the 12px right margin is kept
+async function hudBand() {
+  const ctx = await context();
+  const tray = await open(ctx, TRAY, win.tray);
+  const hud = await open(ctx, HUD, win.hud);
+  const decoder = await ctx.newPage();
+  await click(tray, "theme", "dark");
+  await click(tray, "demo", "low");
+  const bands = [];
+  for (const mode of ["Mac", "Windows"]) {
+    const file = `wide-${mode === "Mac" ? "mac" : "win"}.json`;
+    await importFile(tray, file, widest(mode));
+    await until(hud, (f) => document.querySelector(".h-src")?.dataset.keymap === f, file);
+    const got = await hud.evaluate(() => {
+      const band = document.querySelector(".h-band"),
+        items = [...band.querySelectorAll(".h-item")],
+        val = band.querySelector(".h-val");
+      const b = band.getBoundingClientRect(),
+        last = items.at(-1).getBoundingClientRect();
+      return {
+        text: band.textContent,
+        right: +(b.right - Math.max(...items.map((i) => i.getBoundingClientRect().right))).toFixed(1),
+        toWindow: +(innerWidth - last.right).toFixed(1),
+        ellipsis: val.scrollWidth > val.clientWidth + 0.5,
+        title: band.querySelector('[data-info="ball"]').title,
+        overflow: band.scrollWidth > band.clientWidth + 0.5,
+      };
+    });
+    bands.push({ mode, ...got });
+    await audit(hud, decoder, "hud", `widest-${mode.toLowerCase()}`, { hud: true });
+  }
+  report.hudBand = bands;
+  gate(
+    "HUD band: the widest values on a Mac and on Windows keep >= 12 px on the right, unshortened",
+    bands.every((b) => b.right >= 12 && !b.ellipsis && !b.overflow && b.text.includes("-135° · ×3.00 · 自動クリック 2000 ms · 縦横入替・左右逆・上下逆") && b.title.startsWith("-135°")) &&
+      bands[0].text.includes(core.shortcuts.Mac.combo) &&
+      bands[1].text.includes(core.shortcuts.Windows.combo),
+    { bands: bands.map(({ mode, right, toWindow, ellipsis }) => ({ mode, right, toWindow, ellipsis })) },
+  );
+  await ctx.close();
+}
+
 // bindingText as the drawing writes it (data-label)
 function bindingText([tap, hold], mode) {
   const legend = (a) =>
@@ -513,6 +652,7 @@ async function sync() {
     keymap: document.querySelector("[data-keymap]").dataset.keymap,
     chem: document.querySelector('[data-act="chem"][aria-pressed="true"]').dataset.v,
     theme: document.querySelector('[data-act="theme"][aria-pressed="true"]').dataset.v,
+    demo: document.querySelector('[data-act="demo"][aria-pressed="true"]').dataset.v,
   }));
   await timed(
     "reset",
@@ -523,13 +663,15 @@ async function sync() {
   report.sync.afterReload = { hud: after, tray: trayAfter };
   const slowest = Math.max(...Object.values(report.sync).filter((v) => typeof v === "number"));
   gate(
-    "Tray -> HUD: import, theme, case, battery type, demo state and reset reach the HUD at once and survive a reload",
+    "Tray -> HUD: import, theme, case, battery type, demo state and reset reach the HUD at once; a reload keeps all but the demo state, which starts normal",
     slowest < 1000 &&
       after.theme === "dark" &&
       after.charcoal &&
       after.keymap === "omnis.json" &&
       after.key0 === "Esc / 04 Nav" &&
-      after.left === "L 8%" &&
+      // A new launch starts the demo battery at normal, as the app does
+      after.left === "L 43%" &&
+      trayAfter.demo === "normal" &&
       trayAfter.keymap === "omnis.json" &&
       trayAfter.chem === "アルカリ" &&
       trayAfter.theme === "dark",
@@ -549,6 +691,50 @@ async function systemTheme() {
   const light = await tray.evaluate(() => document.documentElement.dataset.theme);
   gate("THEME SYSTEM follows the OS (dark, then light)", dark === "dark" && light === "light", { dark, light });
   await ctx.close();
+}
+
+// 6. prefers-reduced-motion: the light under Space and Enter stays on
+//    without breathing, and the tray's switch moves without a transition.
+//    The same pages with no preference animate, so the check can fail.
+async function reducedMotion() {
+  const out = {};
+  for (const motion of ["reduce", "no-preference"]) {
+    const ctx = await context({ reducedMotion: motion });
+    const tray = await open(ctx, TRAY, win.tray);
+    const hud = await open(ctx, HUD, win.hud);
+    await click(tray, "demo", "low");
+    await until(hud, () => document.querySelectorAll(".lamp.is-low").length === 2);
+    const samples = [];
+    for (let i = 0; i < 4; i++) {
+      samples.push(
+        await hud.evaluate(() =>
+          [...document.querySelectorAll(".lamp.is-low")].map((e) => {
+            const cs = getComputedStyle(e);
+            return { opacity: +(+cs.opacity).toFixed(3), name: cs.animationName, running: e.getAnimations().length };
+          }),
+        ),
+      );
+      await hud.waitForTimeout(350);
+    }
+    const sw = await tray.evaluate(() => getComputedStyle(document.querySelector(".t-switch i"), "::after").transitionDuration);
+    if (motion === "reduce") await hud.screenshot({ path: path.join(OUT, "hud", "reduced-motion-low.png") });
+    out[motion] = { samples: samples.flat(), switchTransition: sw };
+    await ctx.close();
+  }
+  report.reducedMotion = out;
+  const r = out.reduce.samples,
+    n = out["no-preference"].samples;
+  gate(
+    "reduced motion: the low-battery light is still (no animation, opacity 0.95) and the tray switch has no transition",
+    r.length === 8 &&
+      r.every((x) => x.name === "none" && x.running === 0 && x.opacity === 0.95) &&
+      out.reduce.switchTransition === "0s" &&
+      // Without the preference the same light does breathe
+      n.some((x) => x.name === "lampLow" && x.running > 0) &&
+      new Set(n.map((x) => x.opacity)).size > 1 &&
+      out["no-preference"].switchTransition !== "0s",
+    out,
+  );
 }
 
 // --- checks run in the page ------------------------------------------------
