@@ -53,8 +53,10 @@ export type SyncState = {
   } | null;
   paused: boolean;
   // Units written since the keyboard was last idle, and the finished group
+  // with the keyboard's contents before and after it
   burst: Unit[];
-  last: { at: number; units: Unit[] } | null;
+  burstFrom: Settings | null;
+  last: { at: number; units: Unit[]; from: Settings; to: Settings } | null;
   undo: { draft: Settings; group?: string }[];
   seq: number;
   at: number;
@@ -94,6 +96,7 @@ export function initialSync(
     failure: null,
     paused: false,
     burst: [],
+    burstFrom: null,
     last: null,
     undo: [],
     seq: 0,
@@ -120,7 +123,11 @@ function settle(s: SyncState): SyncState {
     ...s,
     commit: null,
     burst: [],
-    last: s.burst.length ? { at: s.at, units: s.burst } : s.last,
+    burstFrom: null,
+    last:
+      s.burst.length && s.burstFrom
+        ? { at: s.at, units: s.burst, from: s.burstFrom, to: s.device }
+        : s.last,
   };
 }
 
@@ -227,6 +234,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         writing: null,
         commit: s.commit && { ...s.commit, done: s.commit.done + 1 },
         burst: [...s.burst.filter((u) => unitKey(u) !== unitKey(unit)), unit],
+        burstFrom: s.burstFrom ?? s.device,
         at: e.at,
       });
     }

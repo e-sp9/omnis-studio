@@ -78,9 +78,12 @@ export type Stage =
   | "done"
   | "rollback"
   | "manual";
+// Why an update was rolled back
+export type Cause = Block | "cancel" | "transfer" | "crc";
 export type Update = {
   stage: Stage;
   interrupted?: "left" | "right";
+  cause?: Cause;
   progress: number;
   reason: string;
   slot: "A" | "B";
@@ -122,12 +125,13 @@ export const transferring = (stage: Stage) =>
 export const writing = (stage: Stage) =>
   transferring(stage) || stage === "leftVerified";
 
-function rollback(u: Update, reason: string): Update {
+function rollback(u: Update, reason: string, cause: Cause): Update {
   return {
     ...u,
     stage: "rollback",
     interrupted: u.stage === "right" ? "right" : "left",
     reason,
+    cause,
   };
 }
 // How a mock write ends, to reproduce failures in the demo
@@ -165,9 +169,9 @@ export class MockOmnisTransport implements OmnisTransport {
   simulate(patch: Partial<Device>) {
     const device = { ...this.state.device, ...patch },
       u = this.state.update;
-    const reason = blocked(device, u);
-    if (reason && writing(u.stage))
-      this.publish({ device, update: rollback(u, reason) });
+    const code = updateBlock(device, u);
+    if (code && writing(u.stage))
+      this.publish({ device, update: rollback(u, blockText[code], code) });
     else this.publish({ device });
   }
   async connect(link: Device["link"]) {
@@ -199,7 +203,7 @@ export class MockOmnisTransport implements OmnisTransport {
     const u = this.state.update;
     this.publish({
       update: writing(u.stage)
-        ? rollback(u, "更新を中止しました。")
+        ? rollback(u, "更新を中止しました。", "cancel")
         : { ...idle, slot: u.slot, version: u.version },
     });
   }
@@ -226,13 +230,18 @@ export class MockOmnisTransport implements OmnisTransport {
             update: rollback(
               { ...u, progress },
               "右手への転送が中断しました。",
+              "transfer",
             ),
           });
         if (progress < 100) return next(u.stage, progress);
         if (device.fault === faults[6]) this.buffer[0] ^= 1;
         if (crc32(this.buffer) !== checksum)
           return this.publish({
-            update: rollback({ ...u, progress }, "CRC32 が一致しません。"),
+            update: rollback(
+              { ...u, progress },
+              "CRC32 が一致しません。",
+              "crc",
+            ),
           });
         if (u.stage === "left") return next("leftVerified", 100);
         this.publish({

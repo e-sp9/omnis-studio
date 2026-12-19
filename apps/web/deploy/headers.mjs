@@ -1,0 +1,63 @@
+// Response headers for omnis-studio.e-sp9.dev. The build writes them to
+// dist/_headers; Workers Static Assets applies that file to every response,
+// including the index.html served for unknown paths. The checks in verify/
+// read this module too, so the policy is stated once.
+
+// Content-Security-Policy, starting from nothing. Each entry says why it is
+// there. There is no 'unsafe-inline' and no 'unsafe-eval' anywhere.
+export const csp = [
+  ["default-src", ["'none'"], "Anything not listed below is refused."],
+  ["script-src", ["'self'"], "The bundle and theme-init.js, both files on this site. No inline script and no eval: zod runs with jitless."],
+  ["style-src", ["'self'"], "One stylesheet on this site. React sets the few dynamic styles through the CSSOM, which this directive does not restrict."],
+  ["img-src", ["'self'"], "The favicon and the two grain textures, SVG files on this site."],
+  ["font-src", ["'self'"], "Jost and Share Tech Mono, served from this site."],
+  ["base-uri", ["'none'"], "The page has no <base>; an injected one could redirect relative URLs."],
+  ["form-action", ["'none'"], "Nothing is submitted anywhere."],
+  ["frame-ancestors", ["'none'"], "No site may frame the studio."],
+];
+export const cspValue = csp.map(([name, values]) => `${name} ${values.join(" ")}`).join("; ");
+
+// Phase 2 talks to the keyboard through WebHID and WebUSB, so those stay
+// allowed for this origin. Everything the studio never uses is switched off.
+export const permissions = [
+  ["hid", "(self)"],
+  ["usb", "(self)"],
+  ["clipboard-write", "(self)"],
+  ["serial", "()"],
+  ["bluetooth", "()"],
+  ["camera", "()"],
+  ["microphone", "()"],
+  ["geolocation", "()"],
+  ["payment", "()"],
+  ["display-capture", "()"],
+];
+export const permissionsValue = permissions.map(([f, v]) => `${f}=${v}`).join(", ");
+
+// Applied to every path
+export const security = {
+  "Content-Security-Policy": cspValue,
+  "Permissions-Policy": permissionsValue,
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  // This host only. includeSubDomains and preload would cover all of
+  // e-sp9.dev and are left to the owner of the zone.
+  "Strict-Transport-Security": "max-age=31536000",
+};
+
+// Files under /assets/ have a content hash in their names, so they never
+// change. Everything else keeps the Workers default
+// (public, max-age=0, must-revalidate), so index.html is checked every time.
+export const immutable = "public, max-age=31536000, immutable";
+
+export function headersFile() {
+  const block = (path, h) => [path, ...Object.entries(h).map(([k, v]) => `  ${k}: ${v}`)].join("\n");
+  return [
+    "# Generated from apps/web/deploy/headers.mjs at build time. Edit that file instead.",
+    block("/*", security),
+    block("/assets/*", { "Cache-Control": immutable }),
+    "",
+  ].join("\n");
+}

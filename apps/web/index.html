@@ -1,13 +1,21 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Omnis Studio</title>
-    <link rel="icon" href="data:," />
-  </head>
-  <body style="margin: 0">
-    <div id="root"></div>
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f4f4" />
+    <title>RYOTA KATADA / OMNIS STUDIO</title>
+    <meta
+      name="description"
+      content="左右分割キーボード Omnis のキー配列の変更とファームウェア更新を、ブラウザで行う Studio です。いまは実機と通信せず、仮想キーボードで操作を試せます。"
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme-init.js"></script>
     <script type="module" src="/src/main.tsx"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript><p class="noscript">Omnis Studio を使うには JavaScript を有効にしてください。</p></noscript>
   </body>
 </html>

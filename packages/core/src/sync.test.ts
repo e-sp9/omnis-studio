@@ -77,7 +77,9 @@ describe("live writing", () => {
     expect(s.device.layers[0][0].tap).toBe("Q");
     s = ok(s, 42);
     expect(s.device.layers[0][0].tap).toBe("Esc");
-    expect(s.last).toEqual({ at: 42, units: [{ kind: "key", layer: 0, id: 0 }] });
+    expect(s.last).toMatchObject({ at: 42, units: [{ kind: "key", layer: 0, id: 0 }] });
+    expect(s.last?.from.layers[0][0].tap).toBe("Q");
+    expect(s.last?.to.layers[0][0].tap).toBe("Esc");
     expect(keys(s)).toEqual([]);
   });
   it.each([

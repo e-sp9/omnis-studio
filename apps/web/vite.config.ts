@@ -1,0 +1,34 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { defineConfig, type Plugin } from "vite";
+import { headersFile } from "./deploy/headers.mjs";
+
+const require = createRequire(import.meta.url);
+
+// Writes dist/_headers and the font licences next to the build
+function deployFiles(): Plugin {
+  return {
+    name: "omnis-deploy-files",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "_headers", source: headersFile() });
+      for (const [pkg, name] of [
+        ["@fontsource-variable/jost", "jost-OFL.txt"],
+        ["@fontsource/share-tech-mono", "share-tech-mono-OFL.txt"],
+      ])
+        this.emitFile({
+          type: "asset",
+          fileName: `licenses/${name}`,
+          source: readFileSync(require.resolve(`${pkg}/LICENSE`)),
+        });
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [deployFiles()],
+  build: {
+    // Never inline assets as data: URLs; the CSP allows files from this site only
+    assetsInlineLimit: 0,
+  },
+});
