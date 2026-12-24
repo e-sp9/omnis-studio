@@ -122,11 +122,64 @@ export async function tabConflict(page) {
   assert.doesNotMatch(await page.locator(".notice").textContent(), /別のタブ/);
   await palette(second, "Tab").click();
   await status(page, "別のタブで設定が変わりました");
+  await status(page, "このタブの未反映の変更は消えます");
+  await upload(page, '{"version":99}');
+  await status(page, "「version」が不正です");
+  await page.getByRole("button", { name: "エラーを閉じる" }).click();
+  await status(page, "このタブの未反映の変更は消えます");
   assert.equal(await key(page, 13).textContent(), "Esc");
   await page.reload();
   await page.locator(".cap").first().waitFor();
   assert.equal(await key(page, 13).textContent(), "Tab");
   await second.close();
+}
+
+export async function fileErrors(page, core) {
+  await page.clock.install();
+  await page.evaluate(() => localStorage.setItem("omnis-studio:draft", "{"));
+  await page.reload();
+  await status(page, "保存した変更を破棄しました");
+  await page.clock.fastForward(5000);
+  await status(page, "JSON として読み取れません");
+  const settings = core.defaults();
+  settings.pointer.gain = 0;
+  await upload(page, JSON.stringify(settings));
+  await status(page, "pointer.gain");
+  await page.clock.fastForward(5000);
+  await status(page, "pointer.gain");
+  await upload(page, core.settingsFile(core.defaults()));
+  await status(page, "設定を読み込みました");
+}
+
+export async function shortcuts(page) {
+  const press = (key) => page.keyboard.press(key);
+  await page.locator(".advance button").click();
+  await page.locator(".inspector .capture").click();
+  await press("Insert");
+  await status(page, "「Insert」は割り当てられません");
+  await selected(page, 13);
+  await press("x");
+  await press("y");
+  await selected(page, 15);
+  for (const [undo, redo] of [["Meta+z", "Meta+Shift+z"], ["Control+z", "Control+Shift+z"], ["Control+z", "Control+y"]]) {
+    await press(undo);
+    await selected(page, 14);
+    assert.equal(await key(page, 14).textContent(), "G");
+    await pending(page, 1);
+    await press(redo);
+    await selected(page, 15);
+    assert.equal(await key(page, 14).textContent(), "Y");
+    await pending(page, 2);
+  }
+  for (const save of ["Control+s", "Meta+s"]) {
+    await press(save);
+    await page.locator(".commit > span").filter({ hasText: "反映済み" }).waitFor();
+    assert.equal(await page.locator(".inspector .capture").getAttribute("aria-pressed"), "true");
+    await press("v");
+    await pending(page, 1);
+  }
+  assert.equal(await key(page, 15).textContent(), "V");
+  assert.equal(await key(page, 16).textContent(), "V");
 }
 
 export async function liveRules(page, core) {
@@ -213,6 +266,17 @@ export async function firmware(page) {
   assert.deepEqual(await history.jsonValue(), [2, 3, 4, 5]);
   assert.equal(await fw.locator("h2").textContent(), "左右とも最新です");
   assert.equal(await fw.locator(".versions").innerText(), before.trim().split(/\s+/).at(-1));
+  await page.locator(".device > button").click();
+  await page.getByText("デモ機の接続を解除").click();
+  await fw.getByText("デモ機を接続").waitFor();
+  assert.equal(await fw.locator("h2").textContent(), "接続を確認してください");
+  await step(1);
+  await fw.getByText("更新前の状態に戻す").click();
+  assert.equal(await fw.locator(".versions").textContent(), before);
+  await start();
+  await step(2);
+  await start();
+  await step(5);
   await fw.getByText("キーマップに戻る").click();
   await page.locator(".slots").waitFor();
 }

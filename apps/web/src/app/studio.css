@@ -67,6 +67,7 @@ button {
     background 0.14s,
     color 0.14s;
   min-height: 36px;
+  min-width: 24px;
 }
 button:disabled {
   cursor: default;
@@ -80,7 +81,8 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 summary:focus-visible,
-a:focus-visible {
+a:focus-visible,
+.firmware h2:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 3px;
 }
@@ -283,6 +285,9 @@ nav .dot {
   justify-content: space-between;
 }
 .popover a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   font: 11px var(--mono);
   color: var(--muted);
 }
@@ -309,6 +314,9 @@ main {
 }
 .layers > div:first-child {
   gap: clamp(16px, 2.2vw, 36px);
+}
+.layers .hands {
+  display: none;
 }
 .layers button {
   font-size: 15px;
@@ -356,6 +364,7 @@ main {
   font-weight: 450;
 }
 .viewbar {
+  position: relative;
   height: 94px;
   flex: none;
   display: grid;
@@ -400,6 +409,11 @@ main {
 .accessories button[aria-pressed="true"] {
   color: var(--signal);
 }
+.board-scroll {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .board-area {
   flex: 1;
   position: relative;
@@ -422,8 +436,11 @@ main {
 .board-area:not(.flat) .legends {
   overflow: hidden;
 }
-.board-area[data-ready="pending"] .legends {
-  visibility: hidden;
+@keyframes reveal {
+  from { opacity: 0.8; }
+}
+.board-area:not(.flat) canvas {
+  animation: reveal 180ms ease-out;
 }
 .board-area:active {
   cursor: grabbing;
@@ -476,9 +493,42 @@ main {
 .board-area .part[data-key="32"] {
   font-size: clamp(10px, 1.18cqw, 15px);
 }
-.board-area .part:focus-visible .legend {
-  outline: 1.5px dashed currentColor;
-  outline-offset: 3px;
+.board-area .cap:focus-visible {
+  outline: none;
+}
+.board-area .cap:focus-visible .legend {
+  position: relative;
+}
+.board-area .cap:focus-visible .legend::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 2px;
+}
+.board-area .ball:focus-visible {
+  border-radius: 50%;
+}
+.board-area .cap:focus-visible .legend::before,
+.board-area.inspect .cap:focus-visible::before,
+.board-area .part:not(.cap):focus-visible {
+  outline: 2px solid #c8141b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #fff;
+}
+.board-area.inspect .cap:focus-visible::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+}
+.board-area .cap[aria-pressed="true"] .legend::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 5px);
+  top: calc(50% + 0.65em);
+  width: 10px;
+  height: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #111;
 }
 .dirty:not([aria-pressed="true"]):after {
   content: "";
@@ -495,7 +545,7 @@ main {
 .updating .part {
   pointer-events: none;
 }
-.inspect .part:not([aria-pressed="true"]),
+.inspect .part:not([tabindex="0"]),
 .inspect .legend,
 .updating .legend,
 .inspect .dirty:after,
@@ -523,7 +573,6 @@ main {
   margin: auto;
 }
 .flat .part {
-  transform: translate(-50%, -50%);
   background: #38383b;
   border-radius: 6px;
   box-shadow: 0 2px 0 #111;
@@ -664,6 +713,7 @@ h2 {
 .find input {
   flex: 1;
   min-width: 0;
+  min-height: 24px;
   color: var(--ink);
   font-size: 14px;
 }
@@ -734,6 +784,7 @@ kbd {
   margin-top: 14px;
   grid-template-columns: 1fr;
   overflow: auto;
+  padding: 5px;
   max-height: 30vh;
 }
 .searching button {
@@ -815,7 +866,7 @@ kbd {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 0;
+  bottom: 100%;
   font-size: 13px;
   color: var(--muted);
 }
@@ -845,7 +896,7 @@ kbd {
   width: 100%;
   accent-color: var(--ink);
   cursor: pointer;
-  height: 16px;
+  height: 24px;
 }
 .switches {
   border-block: 1px solid var(--line);
@@ -868,7 +919,8 @@ h3 {
 }
 footer {
   border-top: 1px solid var(--line);
-  height: var(--foot);
+  min-height: var(--foot);
+  padding-block: 6px;
   flex: none;
   gap: 24px;
 }
@@ -900,6 +952,14 @@ footer {
   font-size: 12px;
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.notice button {
+  flex: none;
+  min-height: 24px;
 }
 .commit {
   gap: 26px;
@@ -1190,7 +1250,6 @@ progress::-moz-progress-bar {
   }
   .board-area {
     height: 50vw;
-    flex: none;
   }
   .inspector {
     border-left: 0;
@@ -1282,6 +1341,17 @@ progress::-moz-progress-bar {
   .os button {
     min-height: 26px;
   }
+  .layers .hands {
+    display: flex;
+    gap: 16px;
+  }
+  .hands button {
+    min-height: 26px;
+    gap: 3px;
+  }
+  .workspace:has(.inspect) .hands {
+    visibility: hidden;
+  }
   .viewbar {
     height: 60px;
   }
@@ -1294,7 +1364,7 @@ progress::-moz-progress-bar {
     display: none;
   }
   .cases button {
-    width: 23px;
+    width: 24px;
   }
   .cases i {
     width: 15px;
@@ -1340,16 +1410,36 @@ progress::-moz-progress-bar {
   .notice:empty {
     display: none;
   }
-  .board-area .part {
-    font-size: 10px;
+  .board-scroll {
+    flex: none;
+    overflow-x: auto;
+  }
+  .board-area:not(.updating, .inspect) {
+    min-width: 760px;
+    height: 368px;
+    touch-action: auto;
+  }
+  .board-area.inspect:has(.axis) {
+    height: 88vw;
+    max-height: 400px;
+  }
+  .inspector:has(.identity) {
+    padding-top: 16px;
+  }
+  .identity {
+    min-height: 48px;
+  }
+  .slots {
+    margin-top: 8px;
   }
   .board-area .part.long,
-  .board-area .part[data-key="32"] {
-    font-size: 6px;
-  }
   .board-area .part[data-key="30"],
-  .board-area .part[data-key="31"] {
-    font-size: 8px;
+  .board-area .part[data-key="31"],
+  .board-area .part[data-key="32"] {
+    font-size: 11px;
+  }
+  .board-area .part[data-key="34"] {
+    font-size: 11px;
   }
   .board-area {
     overflow: hidden;

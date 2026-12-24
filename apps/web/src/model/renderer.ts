@@ -96,7 +96,7 @@ function program(gl: WebGLRenderingContext) {
 export async function renderer(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: false });
   if (!gl) throw Error("WebGL");
-  const { meshes, parts } = await unpack(await fetch(modelUrl));
+  const { meshes, parts } = await unpack(await fetch(modelUrl, { signal: AbortSignal.timeout(10_000) }));
   const bezel = parts.find((part) => part.name === "right_ball_bezel")!;
   const ball = parts.find((part) => part.kind === "ball")!;
   const aperture = bezel.pos.map((v, i) => v - ball.pos[i]) as [number, number, number];

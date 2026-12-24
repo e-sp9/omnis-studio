@@ -19,6 +19,7 @@ describe("pending edits in the footer", () => {
     s = assign(s, 1, "Tab");
     s = sync(s, { type: "failed", id: s.writing!.id, reason: "timeout" });
     expect(writeNotice(s, "saved")).toBe("timeout");
+    expect(writeNotice(s, "saved", true)).toBe("timeout");
     s = assign(s, 2, "Del");
     s = assign(s, 1, "W");
     expect(writeNotice(s, "")).toContain("変更を反映");
@@ -63,10 +64,19 @@ describe("firmware inspector", () => {
     expect(html).not.toContain("更新を始める");
   });
   it("reports combined progress and offers recovery after interruption", () => {
-    expect(render({}, { stage: "right", progress: 46 })).toContain('value="73"');
+    const writing = render({}, { stage: "right", progress: 46 });
+    expect(writing).toContain('value="73"');
+    expect(writing).toContain("仮想キーボード（デモ）");
     const failed = render({}, { stage: "rollback", cause: "transfer", interrupted: "right" });
+    expect(failed).toContain("仮想キーボード（デモ）");
     expect(failed).toContain("右手への転送が途中で切れました");
     expect(failed).toContain("もう一度更新する");
     expect(render({}, { stage: "done", version: "0.9.1" })).toContain("左右とも最新です");
+  });
+  it("prioritizes reconnecting over the cached version and still offers a reset", () => {
+    const html = render({ link: "未接続" }, { stage: "check", version: "0.9.1" });
+    expect(html).toContain("デモ機を接続");
+    expect(html).toContain("更新前の状態に戻す");
+    expect(html).not.toContain("左右とも最新です");
   });
 });

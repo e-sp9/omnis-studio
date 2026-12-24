@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { battery, decode, modes, pending, unitKey } from "@omnis/core";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { battery, modes, pending, settingsSchema, unitKey } from "@omnis/core";
 import { layerNames } from "@omnis/ui/proof";
 import { useStudio, type Studio } from "./useStudio";
 import { changeText, unsupported, writeNotice } from "./text";
@@ -135,6 +135,22 @@ function Layers({ st }: { st: Studio }) {
           </button>
         ))}
       </div>
+      <div className="hands" role="group" aria-label="表示する側">
+        {["左手", "右手"].map((side, i) => (
+          <button
+            key={side}
+            aria-controls="board-scroll"
+            onClick={() => {
+              const viewport = document.getElementById("board-scroll")!;
+              viewport.scrollLeft = i * viewport.scrollWidth;
+            }}
+          >
+            {!i && <Icon name="back" size={14} />}
+            {side}
+            {!!i && <Icon name="next" size={14} />}
+          </button>
+        ))}
+      </div>
       <div className="os" role="group" aria-label="OS">
         {modes.map((m) => (
           <button key={m} aria-pressed={s.draft.mode === m} onClick={() => act.mode(m)}>
@@ -151,23 +167,32 @@ function Footer({ st }: { st: Studio }) {
   const input = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   async function load(file: File) {
+    const reject = (reason: string) => act.set({ ioMsg: "", ioError: "設定を読み込めません。" + reason });
+    if (file.size > 1000000) return reject("1 MB 以下のファイルを選んでください。");
+    let data: unknown;
     try {
-      if (file.size > 1000000) throw Error();
-      const draft = decode(await file.text());
-      act.dispatch({ type: "edit", draft, bulk: true });
-      act.set({ ioMsg: "設定を読み込みました。" });
+      data = JSON.parse(await file.text());
     } catch {
-      act.set({ ioMsg: "設定を読み込めません。JSON の内容を確認してください。" });
+      return reject("JSON の形式を確認してください。");
     }
+    const result = settingsSchema.safeParse(data);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const field = [...issue.path, ...(issue.code === "unrecognized_keys" ? issue.keys.slice(0, 1) : [])].join(
+        ".",
+      );
+      return reject(field ? `「${field.slice(0, 48)}」が不正です。` : "設定の形式が合いません。");
+    }
+    act.dispatch({ type: "edit", draft: result.data, bulk: true });
+    act.set({ ioMsg: "設定を読み込みました。", ioError: "" });
   }
   useEffect(() => {
     if (!ui.ioMsg && !ui.note && !ui.hint) return;
     const timer = setTimeout(() => act.set({ ioMsg: "", note: "", hint: "" }), 4000);
     return () => clearTimeout(timer);
   }, [ui.ioMsg, ui.note, ui.hint]);
-  const status = ui.otherTab
-    ? "別のタブで設定が変わりました。"
-    : writeNotice(s, ui.ioMsg || ui.note || ui.hint) || (!st.supported && unsupported);
+  const status =
+    writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError) || (!st.supported && unsupported);
   return (
     <footer>
       <div className="history">
@@ -177,7 +202,7 @@ function Footer({ st }: { st: Studio }) {
             disabled={!s[a].length}
             aria-label={i ? "やり直す" : "取り消す"}
             title={i ? "やり直す ⌘⇧Z" : "取り消す ⌘Z"}
-            onClick={() => act.dispatch({ type: a })}
+            onClick={() => act.history(a)}
           >
             <Icon name={a} size={21} />
           </button>
@@ -207,6 +232,11 @@ function Footer({ st }: { st: Studio }) {
       </div>
       <div className="notice" role="status">
         {status}
+        {ui.ioError && !s.failure && (
+          <button aria-label="エラーを閉じる" onClick={() => act.set({ ioError: "" })}>
+            <Icon name="close" size={16} />
+          </button>
+        )}
       </div>
       <div className="commit">
         {changes.length ? (
@@ -218,6 +248,7 @@ function Footer({ st }: { st: Studio }) {
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
+                e.currentTarget.querySelector("summary")?.focus();
                 e.currentTarget.open = false;
               }
             }}
@@ -234,7 +265,9 @@ function Footer({ st }: { st: Studio }) {
                     if (u.kind === "key") {
                       act.layer(u.layer);
                       act.select(u.id);
-                    } else if (u.kind !== "mode") act.select(u.kind === "pointer" ? "ball" : "dial");
+                    } else if (u.kind === "mode") {
+                      document.querySelector<HTMLButtonElement>('.os [aria-pressed="true"]')?.focus();
+                    } else act.select(u.kind === "pointer" ? "ball" : "dial");
                     if (menu.current) menu.current.open = false;
                   }}
                 >
@@ -273,8 +306,39 @@ function Footer({ st }: { st: Studio }) {
 export function App() {
   const st = useStudio(),
     fw = st.ui.view === "firmware";
+  // Keep the original region as well as the element: a removed button no
+  // longer has ancestors when React has finished committing the new screen.
+  const last = useRef<{ element: HTMLElement; device: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const prev = last.current;
+    if (!prev) return;
+    const { element, device } = prev;
+    const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus();
+    if (element === document.activeElement && element.matches(".firmware h2")) {
+      focus(".firmware .primary:enabled");
+      return;
+    }
+    if (
+      element.isConnected &&
+      !element.matches(":disabled") &&
+      element.checkVisibility({ visibilityProperty: true })
+    )
+      return;
+    if (device) focus(".device > button");
+    else if (fw) focus(".firmware .primary:enabled");
+    else if (element.matches(".history button")) focus(".history button:enabled");
+    else if (st.ui.sel === null) focus(".empty button");
+    else focus('.board-area [tabindex="0"]');
+    if (document.activeElement === document.body || document.activeElement === element)
+      focus(fw ? ".firmware h2" : "nav [aria-current]");
+  });
   return (
-    <div className="studio">
+    <div
+      className="studio"
+      onFocusCapture={(e) => {
+        last.current = { element: e.target, device: !!e.target.closest(".device") };
+      }}
+    >
       <Header st={st} />
       <main>
         <section className="workspace" aria-label="Omnis REV.0">

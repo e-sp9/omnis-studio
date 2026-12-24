@@ -10,6 +10,7 @@ import {
 import {
   chemistries,
   defaults,
+  diff,
   initialSync,
   captureKey,
   pending,
@@ -51,6 +52,7 @@ export type UI = {
   note: string;
   hint: string;
   ioMsg: string;
+  ioError: string;
   fwGo: boolean;
   // Another tab saved different unwritten changes
   otherTab: boolean;
@@ -98,6 +100,7 @@ function initialUI(): UI {
     note: "",
     hint: "",
     ioMsg: "",
+    ioError: "",
     fwGo: false,
     otherTab: false,
   };
@@ -109,6 +112,7 @@ function initialSyncState() {
   const text = store.get("draft");
   let s = initialSync(defaults(), mode);
   let restored = "";
+  let ioError = "";
   if (text) {
     const r = restoreDraft(text);
     if (r.ok) {
@@ -116,10 +120,10 @@ function initialSyncState() {
       restored = `前回の未反映の変更 ${r.count} 件を復元しました。`;
     } else {
       store.set("draft", null);
-      restored = `保存した変更を読み取れなかったため、破棄しました。${r.reason}`;
+      ioError = `保存した変更を破棄しました。${r.reason}`;
     }
   }
-  return { s, restored };
+  return { s, restored, ioError };
 }
 
 function focusKind(): FocusKind {
@@ -136,7 +140,11 @@ export function useStudio() {
   const snap = useSyncExternalStore(t.subscribe, t.snapshot);
   const boot = useMemo(initialSyncState, []);
   const [s, dispatch] = useReducer(sync, boot.s);
-  const [ui, setUI] = useReducer((u: UI, p: Partial<UI>) => ({ ...u, ...p }), undefined, initialUI);
+  const [ui, setUI] = useReducer(
+    (u: UI, p: Partial<UI>) => ({ ...u, ...p, lastKey: typeof p.sel === "number" ? p.sel : u.lastKey }),
+    undefined,
+    initialUI,
+  );
   const [reduce, setReduce] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const uiRef = useRef(ui);
@@ -151,7 +159,8 @@ export function useStudio() {
 
   // Restored edits are rebased when the demo keyboard attaches.
   useEffect(() => {
-    if (boot.restored) setUI({ conn: boot.s.draft === boot.s.origin ? "none" : "trial", note: boot.restored });
+    if (boot.restored) setUI({ conn: "trial", note: boot.restored });
+    if (boot.ioError) setUI({ ioError: boot.ioError });
   }, [boot]);
 
   useEffect(() => {
@@ -258,6 +267,20 @@ export function useStudio() {
 
   const act = {
     dispatch: (e: SyncEvent) => dispatch(e),
+    history(type: "undo" | "redo") {
+      const state = sRef.current;
+      const next = type === "undo" ? state.undo.at(-1)?.draft : state.redo.at(-1);
+      if (!next) return;
+      const changes = diff(state.draft, next);
+      const key = changes[0];
+      if (changes.length === 1 && key.kind === "key") {
+        const { layer, id } = key;
+        const tapChanged = state.draft.layers[layer][id].tap !== next.layers[layer][id].tap;
+        const advance = type === "redo" && uiRef.current.advance && id < 38;
+        setUI({ layer, sel: advance ? id + 1 : id, slot: tapChanged ? "tap" : "hold", hint: "" });
+      }
+      dispatch({ type });
+    },
     edit,
     set: setUI,
     theme() {
@@ -289,7 +312,7 @@ export function useStudio() {
     select(id: Selection) {
       const u = uiRef.current;
       if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
-      setUI({ lastKey: typeof u.sel === "number" ? u.sel : u.lastKey, sel: id, slot: "tap", capture: false, hint: "" });
+      setUI({ sel: id, slot: "tap", capture: false, hint: "" });
     },
     layer(i: number) {
       setUI({ layer: i, hint: "" });
@@ -356,7 +379,7 @@ export function useStudio() {
 
   // Keyboard: capture, shortcuts, and choosing the key to edit by pressing it
   useEffect(() => {
-    // "Press a key to assign". True while waiting, so nothing else runs.
+    // Shortcuts must still pass through captureKey to clear a pending lone modifier.
     function capture(e: KeyboardEvent | null) {
       const u = uiRef.current;
       if (!u.capture || typeof u.sel !== "number") {
@@ -382,10 +405,11 @@ export function useStudio() {
       alone.current = c.alone;
       if (c.kind === "cancel") {
         e?.preventDefault();
-        setUI({ capture: false });
-      } else if (c.kind === "assign" && actionSet.has(c.action)) {
+        setUI({ capture: false, hint: "" });
+      } else if (c.kind === "assign") {
         e?.preventDefault();
-        act.assign(c.action);
+        if (actionSet.has(c.action)) act.assign(c.action);
+        else setUI({ hint: `「${c.action}」は割り当てられません。別のキーを押してください。` });
       }
       return true;
     }
@@ -399,24 +423,26 @@ export function useStudio() {
     function onKey(e: KeyboardEvent) {
       const u = uiRef.current,
         st = sRef.current;
-      if (e.defaultPrevented || capture(e)) return;
-      if (e.isComposing) return;
+      if (e.defaultPrevented) return;
+      const capturing = capture(e);
+      if (e.isComposing || e.keyCode === 229) return;
       const mod = e.metaKey || e.ctrlKey;
       const typing = focusKind() === "text";
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
-        if (u.view === "keymap" && st.attached && pending(st).length && !st.writing) {
+      const key = e.key.toLowerCase();
+      if (u.view === "keymap" && mod && !e.altKey) {
+        if (key === "s" && !e.shiftKey) {
           e.preventDefault();
-          dispatch({ type: "commit" });
+          if (st.attached && pending(st).length && !st.writing) dispatch({ type: "commit" });
+          return;
         }
-        return;
-      }
-      if (mod && !e.altKey && e.key.toLowerCase() === "z" && !(e.target instanceof HTMLInputElement && e.target.type === "text" && e.target.value)) {
-        if (u.view === "keymap") {
+        if (key === "z" || (key === "y" && e.ctrlKey && !e.shiftKey)) {
+          if (e.target instanceof HTMLInputElement && e.target.type === "text" && e.target.value) return;
           e.preventDefault();
-          dispatch({ type: e.shiftKey ? "redo" : "undo" });
+          act.history(e.shiftKey || key === "y" ? "redo" : "undo");
+          return;
         }
-        return;
       }
+      if (capturing) return;
       if (u.view === "keymap" && !u.overlay && ((mod && e.key.toLowerCase() === "k") || (!typing && e.key === "/"))) {
         e.preventDefault();
         const field = document.querySelector<HTMLInputElement>("#search");
@@ -429,8 +455,10 @@ export function useStudio() {
       }
       if (e.key === "Escape") {
         if (u.view === "firmware" && !u.overlay) return;
-        if (u.overlay) setUI({ overlay: null });
-        else setUI({ sel: null, hint: "", note: "", ioMsg: "" });
+        if (u.overlay) {
+          document.querySelector<HTMLButtonElement>(".device > button")?.focus();
+          setUI({ overlay: null });
+        } else setUI({ sel: null, hint: "", note: "", ioMsg: "" });
         return;
       }
       const pick = pickKey(st.draft, e, {
@@ -442,9 +470,6 @@ export function useStudio() {
       });
       if (pick.kind === "select") {
         e.preventDefault();
-        // Focus follows the choice when it was on the drawing
-        if (focusKind() === "board")
-          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`.board-area [data-key="${pick.id}"]`)?.focus());
         if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
         const n = pick.matches.length;
         setUI({

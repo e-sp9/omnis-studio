@@ -1,10 +1,4 @@
-import {
-  MockOmnisTransport,
-  parseRelease,
-  sampleRelease,
-  type OmnisTransport,
-  type Release,
-} from "@omnis/core";
+import { MockOmnisTransport, type OmnisTransport } from "@omnis/core";
 
 // The one place that decides what the studio talks to. Step 1 has no code
 // that reaches a real keyboard: connecting, writing and updating all run on
@@ -20,8 +14,6 @@ export type Backend = {
   mock: MockOmnisTransport;
   // Whether this browser has the APIs a real keyboard needs
   supported(): boolean;
-  // Notes for the firmware the update would install
-  release(): Promise<Release>;
 };
 
 const mock = new MockOmnisTransport({
@@ -34,5 +26,4 @@ export const backend: Backend = {
   transport: mock,
   mock,
   supported: () => "hid" in navigator && navigator.hid != null && "usb" in navigator && navigator.usb != null,
-  release: async () => parseRelease(sampleRelease),
 };

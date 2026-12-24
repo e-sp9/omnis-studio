@@ -71,16 +71,20 @@ function Palette({ st, id }: { st: Studio; id: number }) {
         .sort((a, b) => Number(b.toLowerCase().startsWith(clean)) - Number(a.toLowerCase().startsWith(clean)))
     : categories[category][1];
   const values = results.map((a) => name(a, mode));
+  const focusKey = () => document.querySelector<HTMLButtonElement>('.board-area [tabindex="0"]')?.focus();
   const assign = (a: string) => {
     act.assign(a);
-    setQuery("");
-    setIndex(0);
-    if (!ui.advance) search.current?.blur();
-    else if (query) search.current?.focus();
+    if (query || document.activeElement === search.current) {
+      setQuery("");
+      setIndex(0);
+      if (ui.advance) search.current?.focus();
+      else focusKey();
+    }
   };
   useEffect(() => {
     setQuery("");
-    setIndex(0);
+    const option = document.activeElement?.getAttribute("data-option");
+    setIndex(option ? Number(option) : 0);
   }, [id, ui.layer, ui.slot]);
   const pick = primary[id].tap;
   return (
@@ -113,7 +117,11 @@ function Palette({ st, id }: { st: Studio; id: number }) {
           </button>
         ))}
       </div>
-      <button className="capture" aria-pressed={ui.capture} onClick={() => act.set({ capture: !ui.capture })}>
+      <button
+        className="capture"
+        aria-pressed={ui.capture}
+        onClick={() => act.set({ capture: !ui.capture, hint: "" })}
+      >
         <Icon name="keyboard" size={20} />
         {ui.capture ? "キーを押してください" : "キーを押して割り当てる"}
         {ui.capture && <kbd>Esc</kbd>}
@@ -138,7 +146,7 @@ function Palette({ st, id }: { st: Studio; id: number }) {
               e.preventDefault();
               setQuery("");
               setIndex(0);
-              e.currentTarget.blur();
+              focusKey();
             } else if (e.key === "Enter" && results[index]) {
               e.preventDefault();
               assign(results[index]);
@@ -185,6 +193,15 @@ function Palette({ st, id }: { st: Studio; id: number }) {
       <div
         className={`palette ${clean ? "searching" : category === 1 || category === 2 ? "dense" : category === 3 ? "wide" : ""}`}
         key={clean || category}
+        role="group"
+        aria-label="割り当て候補"
+        onKeyDown={(e) => {
+          if (ui.capture || !e.key.startsWith("Arrow")) return;
+          e.preventDefault();
+          const columns = getComputedStyle(e.currentTarget).gridTemplateColumns.split(" ").length;
+          const step = { ArrowUp: -columns, ArrowDown: columns, ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (step) e.currentTarget.querySelector<HTMLButtonElement>(`[data-option="${index + step}"]`)?.focus();
+        }}
       >
         {results.map((a, i) => (
           <button
@@ -192,6 +209,8 @@ function Palette({ st, id }: { st: Studio; id: number }) {
             title={describe(a, mode)}
             aria-pressed={binding[ui.slot] === a}
             data-option={i}
+            tabIndex={i === index ? 0 : -1}
+            onFocus={() => setIndex(i)}
             className={clean && i === index ? "cursor" : ""}
             onClick={() => assign(a)}
           >
@@ -314,7 +333,9 @@ function Accessory({ st }: { st: Studio }) {
         <>
           {(["normal", "shift", "nav"] as const).map((slot, i) => (
             <div className="wheel-setting" key={slot}>
-              <h3>{["そのまま回す", "左手の中央の親指キーを押しながら", "右手の中央の親指キーを押しながら"][i]}</h3>
+              <h3>
+                {["そのまま回す", "左手の中央の親指キーを押しながら", "右手の中央の親指キーを押しながら"][i]}
+              </h3>
               {dialActions.map((v) => (
                 <button
                   key={v}

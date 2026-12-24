@@ -42,7 +42,14 @@ function Axis({ st }: { st: Studio }) {
   const horizontal = p.invert_x ? -1 : 1,
     vertical = p.invert_y ? -1 : 1;
   return (
-    <svg className="axis" viewBox="-100 -100 200 200" aria-hidden="true" fill="none" stroke="white" strokeWidth="1">
+    <svg
+      className="axis"
+      viewBox="-100 -100 200 200"
+      aria-hidden="true"
+      fill="none"
+      stroke="white"
+      strokeWidth="1"
+    >
       {dial ? (
         <g strokeWidth="3">
           <path d="M-55 -32Q0 -59 55 -32l-9 -16M55 -32l-18 3M55 32Q0 59 -55 32l9 16M-55 32l18 -3" />
@@ -87,40 +94,53 @@ function Axis({ st }: { st: Studio }) {
     </svg>
   );
 }
+function centre(target: Target) {
+  return typeof target === "number" ? project(keys[target]) : target === "ball" ? ballOnDrawing : dialAt;
+}
 function flatStyle(target: Target) {
   const key = typeof target === "number" ? keys[target] : null;
-  const { x, y } = key ? project(key) : target === "ball" ? ballOnDrawing : dialAt;
+  const { x, y } = centre(target);
   const size = target === "ball" ? 51 : 18;
   return {
+    transform: "translate(-50%, -50%)",
+    clipPath: "none",
     left: (x / 316) * 100 + "%",
     top: (y / 101) * 100 + "%",
     width: ((key ? key.width - 1 : size) / 316) * 100 + "%",
     height: ((key ? key.depth - 1 : size) / 101) * 100 + "%",
   };
 }
-function navigate(e: KeyboardEvent<HTMLButtonElement>, select: (id: Target) => void) {
+function navigate(
+  e: KeyboardEvent<HTMLButtonElement>,
+  from: Target,
+  inspect: boolean,
+  select: (id: Target) => void,
+) {
   const dir = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].indexOf(e.key);
   if (dir < 0) return;
   e.preventDefault();
   const offset = dir % 2 ? 1 : -1;
-  const pos = (n: HTMLElement) => {
-    const b = n.getBoundingClientRect();
-    return [b.x + b.width / 2, b.y + b.height / 2];
-  };
-  const nodes = Array.from(e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>("[data-part]"));
-  const a = pos(e.currentTarget);
-  const score = (n: HTMLElement) => {
-    const b = pos(n),
-      axis = dir < 2 ? 0 : 1,
-      dx = (b[axis] - a[axis]) * offset,
-      dy = Math.abs(b[1 - axis] - a[1 - axis]);
-    return dx > 4 ? Math.hypot(dx, dy) + dy * 1.5 : Infinity;
-  };
-  const nearest = nodes.sort((a, b) => score(a) - score(b))[0];
-  if (!Number.isFinite(score(nearest))) return;
-  const part = nearest.dataset.part!;
-  select(part === "ball" || part === "dial" ? part : Number(part));
-  nearest.focus({ preventScroll: true });
+  // Detail and profile hide the other controls. Use the unfolded layout
+  // for the whole move, never a mix of projected and hidden DOM bounds.
+  const root = e.currentTarget.parentElement!;
+  function point(id: Target) {
+    if (inspect) return centre(id);
+    const b = root.querySelector<HTMLElement>(`[data-part="${id}"]`)!.getBoundingClientRect();
+    return b.width && b.height ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
+  }
+  const a = point(from);
+  if (!a) return;
+  let best = Infinity,
+    nearest: Target | null = null;
+  for (const id of targets) {
+    const b = point(id);
+    if (!b || id === from) continue;
+    const along = (dir < 2 ? b.x - a.x : b.y - a.y) * offset;
+    const across = Math.abs(dir < 2 ? b.y - a.y : b.x - a.x);
+    const score = Math.hypot(along, across) + across * 1.5;
+    if (along > (inspect ? 1 : 4) && score < best) [best, nearest] = [score, id];
+  }
+  if (nearest !== null) select(nearest);
 }
 export function Stage({ st }: { st: Studio }) {
   const { ui, s, act, snap, reduce } = st;
@@ -143,7 +163,7 @@ export function Stage({ st }: { st: Studio }) {
   const current = useRef<Pose>(fw ? profile : overview),
     pressed = useRef(0);
   const drag = useRef<{ x: number; y: number; base: Pose; moved: boolean } | null>(null);
-  const flat = failed || (!fw && camera === "flat") || reduce;
+  const flat = !ready || failed || (!fw && camera === "flat") || reduce;
   const focused = sel === "dial" || sel === "ball";
   const requested = fw
     ? profile
@@ -202,7 +222,7 @@ export function Stage({ st }: { st: Studio }) {
   const lampOn = fw ? snap.update.stage === "done" : Date.now() - ui.lampAt < 2600;
   const dest = typeof sel === "number" ? 1.65 : 0;
   useLayoutEffect(() => {
-    if (flat || !ready) return;
+    if (flat) return;
     let raf = 0;
     const start = performance.now(),
       from = current.current,
@@ -253,6 +273,17 @@ export function Stage({ st }: { st: Studio }) {
     act.select(id);
   };
   const inspect = !flat && (!!angle || camera === "profile" || focused);
+  useLayoutEffect(() => {
+    const board = area.current!;
+    const viewport = board.parentElement!;
+    if (fw) return;
+    const part = board.querySelector<HTMLButtonElement>('[tabindex="0"]')!;
+    if (document.activeElement?.matches(".part")) part.focus({ preventScroll: true });
+    if (viewport.scrollWidth > viewport.clientWidth) {
+      const right = sel === "ball" || (typeof sel === "number" && keys[sel].side === "R");
+      viewport.scrollLeft = right ? viewport.scrollWidth : 0;
+    }
+  }, [sel, flat, inspect, fw]);
   const choose = (c: Camera) => {
     setCamera(c);
     setAngle(null);
@@ -260,132 +291,145 @@ export function Stage({ st }: { st: Studio }) {
   };
   return (
     <>
-      <div
-        ref={area}
-        className={`board-area ${flat ? "flat" : ""} ${inspect ? "inspect" : ""} ${fw ? "updating" : ""} ${ui.caseColor}`}
-        data-ready={ready && !flat ? "3d" : flat ? "2d" : "pending"}
-        onDoubleClick={() => {
-          if (angle) choose("top");
-        }}
-        onPointerDown={(e) => {
-          if (fw || flat || focused || e.button !== 0) return;
-          drag.current = { x: e.clientX, y: e.clientY, base: current.current, moved: false };
-        }}
-        onPointerMove={(e) => {
-          const g = drag.current;
-          if (!g || !e.buttons) return;
-          const dx = e.clientX - g.x,
-            dy = e.clientY - g.y;
-          if (!g.moved && Math.hypot(dx, dy) < 5) return;
-          g.moved = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          const bound = (a: number, min: number, max: number) => Math.max(min, Math.min(a, max));
-          setAngle({
-            ...g.base,
-            pitch: bound(g.base.pitch + dy * 0.21, 5, 72),
-            yaw: bound(g.base.yaw + dx * 0.15, -24, 24),
-          });
-        }}
-        onPointerUp={() => (drag.current = null)}
-        onPointerCancel={() => (drag.current = null)}
-      >
-        <canvas ref={canvas} aria-hidden="true" />
-        {!fw && ui.slot === "hold" && typeof sel === "number" && !inspect && (
-          <span className="hold-label">長押しの割り当て</span>
-        )}
-        <div className="legends" role="group" aria-label="キーとポインティングデバイス">
-          {targets.map((id) => {
-            const key = typeof id === "number" ? keys[id] : null;
-            const binding = key ? s.draft.layers[ui.layer][key.id] : null;
-            const title =
-              key && binding
-                ? where(key) +
-                  " · " +
-                  (legend(binding.tap, s.draft.mode) || "なし") +
-                  (binding.hold !== "None" ? " / " + legend(binding.hold, s.draft.mode) : "")
-                : id === "ball"
-                  ? "トラックボール"
-                  : "ホイール";
-            const hold = ui.slot === "hold" && typeof sel === "number";
-            const action =
-              binding &&
-              (hold
-                ? binding.hold
-                : binding.tap === "None" && binding.hold !== "None"
+      <div className="board-scroll" id="board-scroll">
+        <div
+          ref={area}
+          className={`board-area ${flat ? "flat" : ""} ${inspect ? "inspect" : ""} ${fw ? "updating" : ""} ${ui.caseColor}`}
+          data-ready={flat ? "2d" : "3d"}
+          data-loading={!ready && !failed && !reduce}
+          onDoubleClick={() => {
+            if (angle) choose("top");
+          }}
+          onPointerDown={(e) => {
+            if (
+              fw ||
+              flat ||
+              focused ||
+              e.button !== 0 ||
+              (e.pointerType === "touch" &&
+                e.currentTarget.parentElement!.scrollWidth > e.currentTarget.parentElement!.clientWidth)
+            )
+              return;
+            drag.current = { x: e.clientX, y: e.clientY, base: current.current, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const g = drag.current;
+            if (!g || !e.buttons) return;
+            const dx = e.clientX - g.x,
+              dy = e.clientY - g.y;
+            if (!g.moved && Math.hypot(dx, dy) < 5) return;
+            g.moved = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            const bound = (a: number, min: number, max: number) => Math.max(min, Math.min(a, max));
+            setAngle({
+              ...g.base,
+              pitch: bound(g.base.pitch + dy * 0.21, 5, 72),
+              yaw: bound(g.base.yaw + dx * 0.15, -24, 24),
+            });
+          }}
+          onPointerUp={() => (drag.current = null)}
+          onPointerCancel={() => (drag.current = null)}
+        >
+          <canvas ref={canvas} aria-hidden="true" />
+          <div className="legends" role="group" aria-label="キーとポインティングデバイス">
+            {targets.map((id) => {
+              const key = typeof id === "number" ? keys[id] : null;
+              const binding = key ? s.draft.layers[ui.layer][key.id] : null;
+              const title =
+                key && binding
+                  ? where(key) +
+                    " · " +
+                    (legend(binding.tap, s.draft.mode) || "なし") +
+                    (binding.hold !== "None" ? " / " + legend(binding.hold, s.draft.mode) : "")
+                  : id === "ball"
+                    ? "トラックボール"
+                    : "ホイール";
+              const hold = ui.slot === "hold" && typeof sel === "number";
+              const action =
+                binding &&
+                (hold
                   ? binding.hold
-                  : binding.tap);
-            const text = action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
-            const dirty = changes.some((u) =>
-              u.kind === "key"
-                ? u.layer === ui.layer && u.id === id
-                : u.kind === "pointer"
-                  ? id === "ball"
-                  : u.kind === id,
-            );
-            return (
-              <button
-                key={String(id) + (flat ? "f" : "g")}
-                className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 ? "long" : ""}`}
-                data-part={id}
-                data-key={key?.id}
-                style={flat ? flatStyle(id) : undefined}
-                aria-label={
-                  id === "ball" && id === sel
-                    ? title + (s.draft.pointer.swap ? " · YX" : " · XY")
-                    : text && !title.includes(text)
-                      ? text + " · " + title
-                      : title
-                }
-                title={title}
-                aria-pressed={id === sel}
-                tabIndex={!fw && (sel ?? 13) === id ? 0 : -1}
-                disabled={fw}
-                onPointerEnter={() => {
-                  if (!drag.current) setHover(id);
-                }}
-                onPointerLeave={() => setHover(null)}
-                onClick={() => select(id)}
-                onKeyDown={(e) => {
-                  if (!ui.capture) navigate(e, select);
-                }}
-              >
-                {key ? (
-                  <span className="legend">{text}</span>
-                ) : flat ? (
-                  <Icon name={id === "ball" ? "ball" : "dial"} />
-                ) : null}
-                {id === sel && focused && <Axis st={st} />}
-              </button>
-            );
-          })}
-        </div>
-        {fw && (
-          <div className="units">
-            {(["left", "right"] as const).map((side, i) => (
-              <div key={side} className={active === side ? "current" : ""}>
-                <span>{i ? "R" : "L"}</span>
-                {active === side ? (
-                  <>
-                    <i className="dot" />
-                    {i ? "同期中" : "書き込み中"}
-                  </>
-                ) : snap.update.stage === "done" || (!i && active === "right") ? (
-                  <>
-                    <Icon name="check" />
-                    完了
-                  </>
-                ) : i ? (
-                  "ワイヤレス"
-                ) : (
-                  "USB"
-                )}
-              </div>
-            ))}
+                  : binding.tap === "None" && binding.hold !== "None"
+                    ? binding.hold
+                    : binding.tap);
+              const text = action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
+              const dirty = changes.some((u) =>
+                u.kind === "key"
+                  ? u.layer === ui.layer && u.id === id
+                  : u.kind === "pointer"
+                    ? id === "ball"
+                    : u.kind === id,
+              );
+              return (
+                <button
+                  key={id}
+                  className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 ? "long" : ""}`}
+                  data-part={id}
+                  data-key={key?.id}
+                  style={flat ? flatStyle(id) : undefined}
+                  aria-label={
+                    id === "ball" && id === sel
+                      ? title + (s.draft.pointer.swap ? " · YX" : " · XY")
+                      : text && !title.includes(text)
+                        ? text + " · " + title
+                        : title
+                  }
+                  title={title}
+                  aria-pressed={id === sel}
+                  tabIndex={!fw && (sel ?? 13) === id ? 0 : -1}
+                  disabled={fw}
+                  onPointerEnter={() => {
+                    if (!drag.current) setHover(id);
+                  }}
+                  onPointerLeave={() => setHover(null)}
+                  onClick={() => select(id)}
+                  onKeyDown={(e) => {
+                    const moving =
+                      !flat && (current.current.pan !== 0 || current.current.pitch !== overview.pitch);
+                    if (!ui.capture) navigate(e, id, inspect || moving, select);
+                  }}
+                >
+                  {key ? (
+                    <span className="legend">{text}</span>
+                  ) : flat ? (
+                    <Icon name={id === "ball" ? "ball" : "dial"} />
+                  ) : null}
+                  {id === sel && focused && <Axis st={st} />}
+                </button>
+              );
+            })}
           </div>
-        )}
+          {fw && (
+            <div className="units">
+              {(["left", "right"] as const).map((side, i) => (
+                <div key={side} className={active === side ? "current" : ""}>
+                  <span>{i ? "R" : "L"}</span>
+                  {active === side ? (
+                    <>
+                      <i className="dot" />
+                      {i ? "同期中" : "書き込み中"}
+                    </>
+                  ) : snap.update.stage === "done" || (!i && active === "right") ? (
+                    <>
+                      <Icon name="check" />
+                      完了
+                    </>
+                  ) : i ? (
+                    "ワイヤレス"
+                  ) : (
+                    "USB"
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {!fw && (
         <div className="viewbar">
+          {ui.slot === "hold" && typeof sel === "number" && !inspect && (
+            <span className="hold-label">長押しの割り当て</span>
+          )}
           <div className="cases" role="group" aria-label="筐体の色">
             {(["charcoal", "offwhite"] as const).map((c) => (
               <button
@@ -400,7 +444,7 @@ export function Stage({ st }: { st: Studio }) {
             ))}
             <span>{ui.caseColor === "charcoal" ? "CHARCOAL" : "OFF-WHITE"}</span>
           </div>
-          {failed || reduce ? (
+          {!ready || failed || reduce ? (
             <span>2D</span>
           ) : (
             <div className="camera">

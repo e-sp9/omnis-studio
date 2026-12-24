@@ -21,7 +21,8 @@ export function Firmware({ st }: { st: Studio }) {
   const code = updateBlock(device, u);
   const manual = u.stage === "manual",
     rollback = u.stage === "rollback",
-    done = u.version === u.target;
+    latest = u.version === u.target,
+    done = linked && latest;
   const right = u.stage === "right" || u.stage === "leftVerified";
   const step = done
     ? 4
@@ -57,12 +58,14 @@ export function Firmware({ st }: { st: Studio }) {
             : "更新できます";
   return (
     <aside className="inspector firmware" aria-label="ファームウェアの更新">
-      <div className="eyebrow">FIRMWARE</div>
-      <h2 aria-live="polite">{message}</h2>
+      <div className="eyebrow">FIRMWARE　/　仮想キーボード（デモ）</div>
+      <h2 aria-live="polite" tabIndex={-1}>
+        {message}
+      </h2>
       {!st.supported && <p>{unsupported}</p>}
       <div className="versions">
         v{u.version}{" "}
-        {!done && (
+        {!latest && (
           <>
             <Icon name="arrow" /> v{u.target}
           </>
@@ -77,7 +80,11 @@ export function Firmware({ st }: { st: Studio }) {
       )}
       <ol>
         {["接続を確認", "更新を開始", "左手に書き込む", "右手とワイヤレスで同期", "完了"].map((text, i) => (
-          <li key={text} aria-current={step === i ? "step" : undefined} className={step === i ? "now" : i < step ? "past" : ""}>
+          <li
+            key={text}
+            aria-current={step === i ? "step" : undefined}
+            className={step === i ? "now" : i < step ? "past" : ""}
+          >
             {i < step || done ? <Icon name="check" /> : <span>0{i + 1}</span>}
             {text}
           </li>
@@ -93,7 +100,7 @@ export function Firmware({ st }: { st: Studio }) {
           下のボタンで、左手の USB ケーブルをつなぎ直す操作を再現できます。実際にケーブルを抜く必要はありません。
         </p>
       )}
-      {!linked && !done ? (
+      {!linked ? (
         <button className="primary" onClick={act.connect}>
           デモ機を接続
         </button>
@@ -131,7 +138,7 @@ export function Firmware({ st }: { st: Studio }) {
           </select>
         </label>
         {ui.fwGo && <button onClick={act.fwCancel}>更新を中止する</button>}
-        {done && <button onClick={() => backend.mock.restartDemo()}>更新前の状態に戻す</button>}
+        {latest && <button onClick={() => backend.mock.restartDemo()}>更新前の状態に戻す</button>}
       </details>
     </aside>
   );

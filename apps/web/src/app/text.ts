@@ -11,8 +11,11 @@ import { bindingText, layerNames } from "@omnis/ui/proof";
 
 export const unsupported = "このブラウザでは実機に接続できません。WebHID と WebUSB がなくてもデモは使えます。";
 
-export function writeNotice(s: SyncState, message: string) {
+export function writeNotice(s: SyncState, message: string, otherTab = false, ioError = "") {
   if (s.failure) return s.failure.reason;
+  if (ioError) return ioError;
+  if (otherTab)
+    return "別のタブで設定が変わりました。再読み込みすると別のタブの設定に切り替わり、このタブの未反映の変更は消えます。";
   if (message) return message;
   if (s.attached && s.mode === "live" && s.held)
     return "「変更を反映」を押すと、次の変更からすぐに反映します。";

@@ -7,11 +7,15 @@ export function layout() {
   );
   const name = (el) => el.getAttribute("aria-label") || el.textContent.trim() || el.tagName;
   const sticky = (el) => el.closest("footer") && getComputedStyle(el.closest("footer")).position === "sticky";
+  const board = document.querySelector(".board-scroll");
+  const scrollLeft = board.scrollLeft;
+  const bounds = (el) =>
+    el.closest(".board-scroll") ? { left: -scrollLeft, right: board.scrollWidth - scrollLeft } : { left: 0, right: innerWidth };
   const outside = (rect, bounds) => rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
   if (document.documentElement.scrollWidth > innerWidth) issues.push("horizontal page overflow");
   for (const [i, el] of controls.entries()) {
     const rect = el.getBoundingClientRect();
-    if (outside(rect, { left: 0, right: innerWidth })) issues.push("off screen: " + name(el));
+    if (outside(rect, bounds(el))) issues.push("off screen: " + name(el));
     if (
       el.matches("button,summary") &&
       getComputedStyle(el).overflow !== "visible" &&
@@ -46,7 +50,7 @@ export function layout() {
     const control = el.closest("button, summary");
     for (const line of range.getClientRects()) {
       if (!line.width) continue;
-      if (outside(line, { left: 0, right: innerWidth }) || (control && outside(line, control.getBoundingClientRect())))
+      if (outside(line, bounds(el)) || (control && outside(line, control.getBoundingClientRect())))
         issues.push("text overflow: " + n.textContent);
       for (let p = el; p; p = p.parentElement) {
         const style = getComputedStyle(p),
@@ -83,6 +87,7 @@ export function layout() {
       issues.push("clipped or covered legend: " + name(el));
   }
   scrollers.forEach((el, i) => (el.scrollTop = before[i]));
+  board.scrollLeft = scrollLeft;
   return { controls: controls.length, issues: [...new Set(issues)] };
 }
 
@@ -110,7 +115,7 @@ export async function contrast(page) {
       for (let p = el; p; p = p.parentElement) opacity *= +getComputedStyle(p).opacity;
       range.selectNodeContents(n);
       for (const b of range.getClientRects()) {
-        if (!b.width || !b.height || b.bottom > innerHeight || b.top < 0) continue;
+        if (!b.width || !b.height || b.bottom > innerHeight || b.top < 0 || b.left < 0 || b.right > innerWidth) continue;
         const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
         if (css.pointerEvents !== "none" && !(el.contains(hit) || hit?.contains(el))) continue;
         rows.push({

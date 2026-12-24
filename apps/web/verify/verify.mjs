@@ -20,7 +20,8 @@ import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout } from "./visual.mjs";
-import { edit, firmware, liveRules, tabConflict } from "./scenarios.mjs";
+import { checkIndicators, inspectionArrows, keyboard, targetSizes } from "./accessibility.mjs";
+import { edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -141,6 +142,11 @@ try {
       );
       await inspect(page, "keymap", 39);
       if (!quick) {
+        if (width === 390) {
+          await page.locator(".slots button").last().click();
+          await inspect(page, "hold", 39);
+          await page.locator(".slots button").first().click();
+        }
         await layers(page, "3d");
         await page.locator(".camera").getByText("立体").click();
         await page.locator(".board-area.inspect").waitFor();
@@ -175,6 +181,71 @@ try {
     });
   }
   if (!quick) {
+    for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
+      await check(`${viewport.width} keyboard navigation`, { viewport }, async (page) => {
+        await open(page, "3d");
+        await keyboard(page, gate);
+      });
+    }
+    await check("3D arrow navigation in profile and detail", {}, async (page) => {
+      await open(page, "3d");
+      await inspectionArrows(page);
+    });
+    await check("non-text contrast", {}, async (page) => {
+      await open(page, "3d");
+      await checkIndicators(page, gate);
+    });
+    await check("edit in 2D while the 3D model loads", {}, async (page) => {
+      const { promise, resolve } = Promise.withResolvers();
+      await page.route("**/rev0-*.bin", async (route) => {
+        await promise;
+        await route.continue();
+      });
+      try {
+        await page.goto(URL0);
+        await page.locator('.flat[data-loading="true"]').waitFor();
+        assert.equal(await page.locator(".legend:visible").count(), 39);
+        await page.locator('[data-key="12"]').press("Enter");
+        await page.locator('[data-option="0"]').press("Enter");
+        await page.locator('[data-key="12"]').focus();
+      } finally {
+        resolve();
+      }
+      await page.locator('[data-ready="3d"]').waitFor();
+      assert.equal(await page.locator('[data-key="12"]:focus').textContent(), "Esc");
+    });
+    await check("model timeout keeps the editor in 2D", {}, async (page) => {
+      // Simulate a stalled body after a successful HTTP response. Let the
+      // production AbortSignal expire, so an unrelated failure cannot pass.
+      await page.addInitScript(() => {
+        const fetch = window.fetch;
+        window.fetch = async (input, init) => {
+          const response = await fetch(input, init);
+          if (!response.url.endsWith(".bin")) return response;
+          await response.arrayBuffer();
+          return new Promise((_, reject) => {
+            init.signal.addEventListener("abort", () => {
+              window.modelError = init.signal.reason.name;
+              reject(init.signal.reason);
+            });
+          });
+        };
+      });
+      await page.goto(URL0);
+      await page.locator('.flat[data-loading="false"]').waitFor({ timeout: 15_000 });
+      assert.equal(await page.evaluate(() => window.modelError), "TimeoutError");
+      assert.equal(await page.locator(".legend:visible").count(), 39);
+      await page.locator('[data-option="0"]').press("Enter");
+      assert.equal(await page.locator('[data-key="13"]').textContent(), "Esc");
+    });
+    await check("shortcuts and unsupported keys during capture", {}, async (page) => {
+      await open(page, "3d");
+      await shortcuts(page);
+    });
+    await check("persistent JSON and saved draft errors", {}, async (page) => {
+      await open(page, "3d");
+      await fileErrors(page, core);
+    });
     await check("WebGL unavailable", { noWebGL: true }, async (page) => {
       await page.addInitScript(() => {
         const original = HTMLCanvasElement.prototype.getContext;
@@ -292,7 +363,7 @@ async function check(name, { noWebGL, ...options }, run) {
 
 async function open(page, mode, query = "?fast=1") {
   await page.goto(URL0 + "/" + query);
-  await page.locator(`[data-ready="${mode}"]`).waitFor();
+  await page.locator(`[data-ready="${mode}"][data-loading="false"]`).waitFor();
   await page.evaluate(() => document.fonts.ready);
 }
 
@@ -337,6 +408,9 @@ async function inspect(page, state, legends = 0) {
   const geometry = await page.evaluate(layout);
   const screen = (report.screens[id] = { geometry });
   gate(id + " layout", geometry.controls > 0 && !geometry.issues.length, geometry);
+  const sizes = await page.evaluate(targetSizes);
+  gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && sizes.keys === legends &&
+    (width !== 390 || !legends || sizes.legendMinimum >= 11), sizes);
   if (quick) return;
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
   screen.axe = await page.evaluate(async () => {
@@ -346,6 +420,21 @@ async function inspect(page, state, legends = 0) {
   gate(id + " axe", !screen.axe.some((v) => ["critical", "serious"].includes(v.impact)), { issues: screen.axe });
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
+  if (legends && width === 390) {
+    const label = page.locator(".hold-label");
+    const before = state === "hold" ? await label.boundingBox() : null;
+    await page.locator(".hands button:last-child").click();
+    assert.ok(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft > 0));
+    if (state === "hold") {
+      assert.ok(before && before.x >= 0 && before.x + before.width <= width);
+      assert.deepEqual(await label.boundingBox(), before);
+    }
+    await page.screenshot({ path: path.join(OUT, id + "-right.png") });
+    rows.push(...(await contrast(page)));
+    await page.locator(".hands button:first-child").click();
+    assert.equal(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft), 0);
+    await page.mouse.move(0, 0);
+  }
   if (await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     rows.push(...(await contrast(page)));
