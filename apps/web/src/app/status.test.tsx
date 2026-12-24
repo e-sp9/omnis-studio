@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { defaults, initial, initialSync, sync, writesLive, type Snapshot, type SyncState } from "@omnis/core";
+import { randomRun } from "../../../../packages/core/src/sync-random";
+import { Firmware } from "./Firmware";
+import { writeNotice } from "./text";
+import type { Studio } from "./useStudio";
+
+vi.mock("../sources", () => ({ backend: { kind: "mock" } }));
+
+describe("pending edits in the footer", () => {
+  it("keeps the failure visible until the failed key is restored", () => {
+    let s = sync(initialSync(defaults()), { type: "attach", device: defaults() });
+    const assign = (state: SyncState, id: number, tap: string) => {
+      const draft = structuredClone(state.draft);
+      draft.layers[0][id].tap = tap;
+      return sync(state, { type: "edit", draft });
+    };
+    s = assign(s, 1, "Tab");
+    s = sync(s, { type: "failed", id: s.writing!.id, reason: "timeout" });
+    expect(writeNotice(s, "saved")).toBe("timeout");
+    expect(writeNotice(s, "saved", true)).toBe("timeout");
+    s = assign(s, 2, "Del");
+    s = assign(s, 1, "W");
+    expect(writeNotice(s, "")).toContain("変更を反映");
+    expect(writeNotice(sync(s, { type: "discard" }), "")).toBe("");
+  });
+  it("matches live writing across 4,000 sequences", () => {
+    for (let seed = 1; seed <= 4000; seed++) {
+      const issue = randomRun(seed, (s, where) => {
+        const message = writeNotice(s, "");
+        if (s.failure) return message === s.failure.reason ? null : where;
+        const waits = s.attached && s.mode === "live" && !writesLive(s);
+        return Boolean(message) === waits ? null : where;
+      });
+      expect(issue).toBeNull();
+    }
+  }, 120_000);
+});
+
+describe("firmware inspector", () => {
+  function render(device: Partial<Snapshot["device"]>, update: Partial<Snapshot["update"]> = {}) {
+    const st = {
+      ui: { fwGo: update.stage === "right" },
+      s: initialSync(defaults()),
+      act: {},
+      linked: device.link !== "未接続",
+      supported: true,
+      snap: {
+        device: { ...initial, ...device },
+        update: { stage: "check", version: "0.9.0", target: "0.9.1", progress: 0, ...update },
+      },
+    } as unknown as Studio;
+    return renderToStaticMarkup(<Firmware st={st} />);
+  }
+  it.each([
+    [{ link: "未接続" }, "デモ機を接続"],
+    [{ fault: "充電専用ケーブル" }, "充電専用のケーブル"],
+    [{ right: 1120 }, "右手の電池"],
+    [{ fault: "光学部の停止待ち" }, "センサーが止まるのを待っています"],
+  ] as const)("blocks the update for %j", (device, reason) => {
+    const html = render(device);
+    expect(html).toContain(reason);
+    expect(html).not.toContain("更新を始める");
+  });
+  it("reports combined progress and offers recovery after interruption", () => {
+    const writing = render({}, { stage: "right", progress: 46 });
+    expect(writing).toContain('value="73"');
+    expect(writing).toContain("仮想キーボード（デモ）");
+    const failed = render({}, { stage: "rollback", cause: "transfer", interrupted: "right" });
+    expect(failed).toContain("仮想キーボード（デモ）");
+    expect(failed).toContain("右手への転送が途中で切れました");
+    expect(failed).toContain("もう一度更新する");
+    expect(render({}, { stage: "done", version: "0.9.1" })).toContain("左右とも最新です");
+  });
+  it("prioritizes reconnecting over the cached version and still offers a reset", () => {
+    const html = render({ link: "未接続" }, { stage: "check", version: "0.9.1" });
+    expect(html).toContain("デモ機を接続");
+    expect(html).toContain("更新前の状態に戻す");
+    expect(html).not.toContain("左右とも最新です");
+  });
+});

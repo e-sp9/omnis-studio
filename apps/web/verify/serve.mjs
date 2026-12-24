@@ -52,7 +52,7 @@ export async function serve({ dist = path.join(webDir, "dist"), log = () => {} }
     const c = readJsonc(config);
     delete c.$schema;
     c.assets.directory = path.resolve(dist);
-    const dir = mkdtempSync(path.join(tmpdir(), "omnis-wrangler-"));
+    const dir = mkdtempSync(path.join(process.env.OMNIS_SCRATCH ?? tmpdir(), "omnis-wrangler-"));
     config = path.join(dir, "wrangler.json");
     writeFileSync(config, JSON.stringify(c, null, 2));
   }

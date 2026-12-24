@@ -1,3 +1,3 @@
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({ test: { css: false } });
+export default defineConfig({ assetsInclude: ["**/*.bin"], test: { css: false } });

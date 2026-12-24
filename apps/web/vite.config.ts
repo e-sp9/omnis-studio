@@ -13,8 +13,8 @@ function deployFiles(): Plugin {
     generateBundle(_, bundle) {
       this.emitFile({ type: "asset", fileName: "_headers", source: headersFile(Object.keys(bundle)) });
       for (const [pkg, name] of [
-        ["@fontsource-variable/jost", "jost-OFL.txt"],
-        ["@fontsource/share-tech-mono", "share-tech-mono-OFL.txt"],
+        ["@fontsource-variable/geist", "geist-OFL.txt"],
+        ["@fontsource/ibm-plex-mono", "ibm-plex-mono-OFL.txt"],
       ])
         this.emitFile({
           type: "asset",
@@ -30,9 +30,7 @@ export default defineConfig({
   build: {
     // Never inline assets as data: URLs; the CSP allows files from this site only
     assetsInlineLimit: 0,
-    // The polyfill fetches preloads with fetch(), which the CSP does not
-    // allow (no connect-src). Every browser that can run the studio
-    // supports modulepreload natively.
+    // Studio targets browsers with native modulepreload support.
     modulePreload: { polyfill: false },
   },
 });

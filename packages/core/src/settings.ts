@@ -140,7 +140,7 @@ export function defaults(): Settings {
   };
 }
 export const decode = (json: string) => settingsSchema.parse(JSON.parse(json));
-// The file the Web Studio saves ("ファイルに保存", omnis.json) and the
+// The file the Web Studio saves ("書き出す", omnis.json) and the
 // desktop app imports: the settings as JSON, indented by two spaces
 export const settingsFile = (settings: Settings) => JSON.stringify(settings, null, 2);
 export const encode = (settings: Settings) =>

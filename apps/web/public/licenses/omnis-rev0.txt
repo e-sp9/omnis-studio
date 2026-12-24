@@ -1,0 +1,9 @@
+Omnis REV.0 • Copyright (c) 2026 e-sp9
+https://github.com/e-sp9/omnis-keyboard/tree/5683e62a17cd3dcb7e0ff4f87106f83f002fa33b/case
+
+Source set: 28 STL files, fingerprint 54e7eb8b6208.
+The model bundled with this editor is adapted from the above project.
+It retains the visible surfaces assembled in millimetres, with simplified
+triangles, quantized coordinates, reusable keycaps and a procedural sphere.
+Original and adapted model licensed under CC BY-NC-SA 4.0
+https://creativecommons.org/licenses/by-nc-sa/4.0/

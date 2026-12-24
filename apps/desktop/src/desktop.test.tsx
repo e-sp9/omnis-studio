@@ -108,8 +108,8 @@ describe("files the desktop app refuses, with the reason", () => {
   const cases: [string, string, number?][] = [
     ["", "ファイルが空です。"],
     ["   \n", "ファイルが空です。"],
-    ['{"version":1,', "JSON として読み取れません。Web Studio の「ファイルに保存」で書き出したファイルを選んでください。"],
-    ["<html></html>", "JSON として読み取れません。Web Studio の「ファイルに保存」で書き出したファイルを選んでください。"],
+    ['{"version":1,', "JSON として読み取れません。Web Studio の「書き出す」で保存したファイルを選んでください。"],
+    ["<html></html>", "JSON として読み取れません。Web Studio の「書き出す」で保存したファイルを選んでください。"],
     ["[]", "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。"],
     ["null", "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。"],
     [withValue((s) => (s.version = 2)), "形式のバージョン（version: 2）が違います。読み込めるのは version 1 のファイルです。"],

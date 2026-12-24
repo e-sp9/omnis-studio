@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { csp } from "../deploy/headers.mjs";
+import { csp, headersFile } from "../deploy/headers.mjs";
 
 const policy = Object.fromEntries(csp.map(([name, values]) => [name, values]));
 const allowed = (directive) => policy[directive] ?? policy["default-src"];
@@ -23,6 +23,7 @@ function walk(dir) {
 // and the directive allows 'self', or its scheme/origin is listed.
 function permits(directive, url) {
   const list = allowed(directive);
+  if (url.startsWith("//")) return false;
   if (/^data:/i.test(url)) return list.includes("data:");
   if (/^blob:/i.test(url)) return list.includes("blob:");
   if (/^https?:/i.test(url)) return list.some((v) => v !== "'self'" && v !== "'none'" && url.startsWith(v.replace(/\*$/, "")));
@@ -33,6 +34,15 @@ export function auditDist(dist) {
   const files = walk(dist);
   const rel = (f) => path.relative(dist, f);
   const findings = { inline: [], resources: [], external: [], problems: [], notes: [] };
+  const headers = path.join(dist, "_headers");
+  if (!existsSync(headers) || readFileSync(headers, "utf8") !== headersFile(files.map(rel)))
+    findings.problems.push("_headers does not match the production policy and asset list");
+  const models = files.filter((f) => /^assets\/rev0-[\w-]+\.bin$/.test(rel(f)));
+  if (models.length !== 1 || !readFileSync(models[0]).equals(readFileSync(new URL("../src/model/rev0.bin", import.meta.url))))
+    findings.problems.push("Expected one unmodified, hashed REV.0 model");
+  for (const license of ["geist-OFL.txt", "ibm-plex-mono-OFL.txt", "omnis-rev0.txt"]) {
+    if (!existsSync(path.join(dist, "licenses", license))) findings.problems.push(`Missing licence: ${license}`);
+  }
   const resource = (file, directive, url) => {
     const ok = permits(directive, url);
     findings.resources.push({ file: rel(file), directive, url: url.length > 80 ? url.slice(0, 80) + "…" : url, ok });
@@ -89,6 +99,8 @@ export function auditDist(dist) {
       if (/<script|\son[a-z]+=|href=["']https?:/i.test(text)) findings.problems.push(`${rel(f)}: script or outside reference in SVG`);
     }
     if (/\.(m?js)$/.test(f)) {
+      if (statSync(f).size > 500000) findings.problems.push(`${rel(f)} exceeds 500 kB`);
+      for (const m of text.matchAll(/["'`]([^"'`\s]+\.bin)["'`]/g)) resource(f, "connect-src", m[1]);
       for (const m of text.matchAll(/["'`](data:[a-z]+\/[a-z0-9.+-]+[;,][^"'`]{0,40})/gi)) {
         findings.inline.push({ file: rel(f), kind: "data: URL in script", text: m[1] });
         findings.problems.push(`${rel(f)}: data: URL string ${m[1].slice(0, 40)}`);
@@ -97,11 +109,14 @@ export function auditDist(dist) {
       for (const m of text.matchAll(/https?:\/\/[a-z0-9.-]+(?::\d+)?/gi)) origins.set(m[0], (origins.get(m[0]) ?? 0) + 1);
       for (const [url, n] of origins) findings.external.push({ file: rel(f), url, use: `string in script (${n})` });
       for (const m of text.matchAll(/\bfetch\(|\bXMLHttpRequest\b|\bWebSocket\(|\bEventSource\(|\bsendBeacon\(/g))
-        findings.notes.push(`${rel(f)}: network API ${m[0]}`);
+        if (m[0] !== "fetch(" || !rel(f).startsWith("assets/renderer-")) findings.problems.push(`${rel(f)}: unexpected network API ${m[0]}`);
       if (/\beval\(/.test(text)) findings.notes.push(`${rel(f)}: eval( appears`);
       if (/=Function\b|new Function\b/.test(text)) findings.notes.push(`${rel(f)}: Function constructor appears (zod's compiler; jitless keeps it unused, see the runtime check)`);
     }
   }
+  const requests = findings.resources.filter((r) => r.directive === "connect-src");
+  if (requests.length !== 1 || !models.some((f) => "/" + rel(f) === requests[0].url))
+    findings.problems.push("Expected one same-origin REV.0 model URL");
   return findings;
 }
 

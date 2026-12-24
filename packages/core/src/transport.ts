@@ -201,6 +201,11 @@ export class MockOmnisTransport implements OmnisTransport {
     }
     this.publish({ settings: decode(encode(s)) });
   }
+  restartDemo() {
+    const { version, target } = this.state.update;
+    if (version === target)
+      this.publish({ update: idle, device: { ...this.state.device, fault: "なし" } });
+  }
   async reset() {
     const u = this.state.update;
     this.publish({

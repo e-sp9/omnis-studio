@@ -6,6 +6,17 @@ async function until(t: MockOmnisTransport, stage: Stage) {
 }
 
 describe("rollback causes", () => {
+  it("can restart the demo after disconnecting a fully updated keyboard", async () => {
+    const t = new MockOmnisTransport();
+    const before = t.snapshot().update;
+    await until(t, "done");
+    await t.disconnect();
+    await t.reset();
+    expect(t.snapshot().update).toMatchObject({ stage: "check", version: before.target });
+    t.restartDemo();
+    expect(t.snapshot().update).toEqual(before);
+    expect(t.snapshot().device.link).toBe("未接続");
+  });
   it.each([
     [{ fault: faults[4] }, "transfer"],
     [{ fault: faults[6] }, "crc"],

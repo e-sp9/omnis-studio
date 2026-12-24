@@ -385,7 +385,7 @@ async function states() {
   await tray.waitForTimeout(60);
   const keptAfterDialog = await line();
   await click(tray, "theme", "light");
-  const idle = "Web Studio の「ファイルに保存」で書き出した JSON を読み込むと";
+  const idle = "Web Studio の「書き出す」で保存した JSON を読み込むと";
   gate(
     "tray message: a refusal goes once another change succeeds or the tray is opened again, and stays when said after the dialog",
     !afterTheme.text.includes("broken.json") &&

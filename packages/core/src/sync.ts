@@ -65,6 +65,7 @@ export type SyncState = {
   burstFrom: Settings | null;
   last: { at: number; units: Unit[]; from: Settings; to: Settings } | null;
   undo: { draft: Settings; group?: string }[];
+  redo: Settings[];
   seq: number;
   at: number;
 };
@@ -75,6 +76,7 @@ export type SyncEvent =
   // file, the defaults); it is never written live.
   | { type: "edit"; draft: Settings; group?: string; bulk?: boolean }
   | { type: "undo" }
+  | { type: "redo" }
   | { type: "discard" }
   | { type: "mode"; mode: SyncMode }
   | { type: "commit" }
@@ -108,6 +110,7 @@ export function initialSync(
     burstFrom: null,
     last: null,
     undo: [],
+    redo: [],
     seq: 0,
     at: 0,
   };
@@ -215,7 +218,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       const grouped =
         !e.bulk && e.group !== undefined && top?.group === e.group;
       return withDraft(
-        s,
+        { ...s, redo: [] },
         e.draft,
         grouped ? s.undo : pushUndo(s, e.group),
         e.bulk,
@@ -224,7 +227,12 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     case "undo": {
       const top = s.undo[s.undo.length - 1];
       if (!top) return s;
-      return withDraft(s, top.draft, s.undo.slice(0, -1));
+      return withDraft({ ...s, redo: [...s.redo, s.draft] }, top.draft, s.undo.slice(0, -1));
+    }
+    case "redo": {
+      const draft = s.redo.at(-1);
+      if (!draft) return s;
+      return withDraft({ ...s, redo: s.redo.slice(0, -1) }, draft, pushUndo(s));
     }
     case "discard": {
       if (diff(s.draft, s.device).length === 0) return s;
@@ -235,6 +243,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         ...s,
         draft: s.device,
         undo: pushUndo(s),
+        redo: [],
         queue: back.map(unitKey),
         commit: null,
         failure: null,
