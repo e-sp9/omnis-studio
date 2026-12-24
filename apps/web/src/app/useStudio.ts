@@ -21,8 +21,8 @@ import {
   settingsFile,
   sync,
   transferring,
+  updateBlock,
   type FocusKind,
-  type Release,
   type Settings,
   type SyncEvent,
   type SyncMode,
@@ -32,7 +32,7 @@ import { backend } from "../sources";
 
 export type Conn = "none" | "trial" | "device";
 export type View = "keymap" | "firmware";
-export type Overlay = null | "chooser" | "device";
+export type Overlay = null | "device";
 export type UI = {
   theme: "light" | "dark";
   caseColor: CaseColor;
@@ -41,21 +41,17 @@ export type UI = {
   layer: number;
   sel: Selection | null;
   slot: "tap" | "hold";
+  lastKey: number;
+  advance: boolean;
   capture: boolean;
   overlay: Overlay;
-  pick: boolean;
   physical: boolean;
   browser: "auto" | "ok" | "no";
   lampAt: number;
   note: string;
   hint: string;
-  flash: number | null;
   ioMsg: string;
-  copied: boolean;
   fwGo: boolean;
-  techOpen: boolean;
-  // "End trial" asked to confirm discarding unwritten changes
-  confirmEnd: boolean;
   // Another tab saved different unwritten changes
   otherTab: boolean;
 };
@@ -86,33 +82,30 @@ const speed = qs.get("fast") ? 8 : 1;
 function initialUI(): UI {
   return {
     theme: (qs.get("theme") ?? store.get("theme")) === "dark" ? "dark" : "light",
-    caseColor: (qs.get("case") ?? store.get("case")) === "charcoal" ? "charcoal" : "offwhite",
+    caseColor: (qs.get("case") ?? store.get("case")) === "offwhite" ? "offwhite" : "charcoal",
     view: qs.get("view") === "firmware" ? "firmware" : "keymap",
     conn: "none",
     layer: 0,
-    sel: null,
+    sel: 13,
+    advance: false,
+    lastKey: 13,
     slot: "tap",
     capture: false,
     overlay: null,
-    pick: false,
     physical: store.get("physical") !== "off",
     browser: qs.get("demo") === "unsupported" ? "no" : "auto",
     lampAt: 0,
     note: "",
     hint: "",
-    flash: null,
     ioMsg: "",
-    copied: false,
     fwGo: false,
-    techOpen: false,
-    confirmEnd: false,
     otherTab: false,
   };
 }
 
 // Restore unwritten edits saved by an earlier visit
 function initialSyncState() {
-  const mode: SyncMode = store.get("mode") === "batch" ? "batch" : "live";
+  const mode: SyncMode = store.get("mode") === "live" ? "live" : "batch";
   const text = store.get("draft");
   let s = initialSync(defaults(), mode);
   let restored = "";
@@ -120,10 +113,10 @@ function initialSyncState() {
     const r = restoreDraft(text);
     if (r.ok) {
       s = sync(s, { type: "restore", origin: r.saved.origin, draft: r.saved.draft });
-      restored = `前回の未書き込みの変更 ${r.count} 件を戻しました。`;
+      restored = `前回の未反映の変更 ${r.count} 件を復元しました。`;
     } else {
       store.set("draft", null);
-      restored = `保存されていた未書き込みの変更を読み取れなかったため、破棄しました。${r.reason}`;
+      restored = `保存した変更を読み取れなかったため、破棄しました。${r.reason}`;
     }
   }
   return { s, restored };
@@ -144,8 +137,6 @@ export function useStudio() {
   const boot = useMemo(initialSyncState, []);
   const [s, dispatch] = useReducer(sync, boot.s);
   const [ui, setUI] = useReducer((u: UI, p: Partial<UI>) => ({ ...u, ...p }), undefined, initialUI);
-  const [release, setRelease] = useState<Release | null>(null);
-  const [releaseError, setReleaseError] = useState("");
   const [reduce, setReduce] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const uiRef = useRef(ui);
@@ -159,7 +150,7 @@ export function useStudio() {
   const supported = ui.browser === "auto" ? backend.supported() : ui.browser === "ok";
   const kb = backend.kind === "mock" ? "仮想キーボード" : "キーボード";
 
-  // Restored edits open in trial mode, so the band shows them
+  // Restored edits are rebased when the demo keyboard attaches.
   useEffect(() => {
     if (boot.restored) setUI({ conn: boot.s.draft === boot.s.origin ? "none" : "trial", note: boot.restored });
   }, [boot]);
@@ -173,23 +164,12 @@ export function useStudio() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = ui.theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ui.theme === "dark" ? "#0a0a0a" : "#f4f4f4");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ui.theme === "dark" ? "#141414" : "#f7f7f5");
   }, [ui.theme]);
 
   useEffect(() => {
     document.title = `RYOTA KATADA / OMNIS STUDIO / ${ui.view === "keymap" ? "KEYMAP" : "FIRMWARE"}`;
   }, [ui.view]);
-
-  useEffect(() => {
-    let live = true;
-    backend
-      .release()
-      .then((r) => live && setRelease(r))
-      .catch((e) => live && setReleaseError(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
-  }, []);
 
   // Run the write the reducer asked for, then report the result
   useEffect(() => {
@@ -237,13 +217,13 @@ export function useStudio() {
       setUI({ fwGo: false });
       return;
     }
-    if (stage === "manual") return;
+    if (stage === "manual" || updateBlock(snap.device, snap.update)) return;
     const delay = transferring(stage) ? 100 / speed : 60;
     const timer = setTimeout(() => void t.advance(), delay);
     return () => clearTimeout(timer);
-  }, [ui.fwGo, snap.update, stage, t]);
+  }, [ui.fwGo, snap.update, snap.device, stage, t]);
 
-  // The light under Space and Enter pulses for 2.6 s after connecting
+  // Keep the lights under Space and Enter on for 2.6 s after connecting
   useEffect(() => {
     if (!ui.lampAt) return;
     const timer = setTimeout(tick, 2700);
@@ -267,14 +247,14 @@ export function useStudio() {
     await t.connect("USB + BLE");
     const device = await t.read();
     dispatch({ type: "attach", device });
-    setUI({ conn: "device", overlay: null, pick: false, note: "", lampAt: Date.now() });
+    setUI({ conn: "device", overlay: null, lampAt: Date.now() });
   }, [t]);
 
   // ?demo=trial / ?demo=connected open the page in that state
   useEffect(() => {
-    if (boot.restored) return;
-    if (qs.get("demo") === "trial") startTrial();
-    if (qs.get("demo") === "connected") void connect();
+    if (qs.get("demo") === "trial" || qs.get("demo") === "unsupported") {
+      if (!boot.restored) startTrial();
+    } else if (backend.kind === "mock") void connect();
   }, [boot, startTrial, connect]);
 
   const act = {
@@ -293,37 +273,26 @@ export function useStudio() {
     view(v: View) {
       setUI({ view: v, overlay: null, capture: false });
     },
-    requestConnect() {
-      if (!supported) return;
-      // Step 1 has no browser chooser to call: the demo shows its own
-      setUI({ overlay: "chooser", pick: false });
-    },
     connect: () => void connect(),
+    requestConnect: () => void connect(),
     trial: () => startTrial(),
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
       const left = pending(sRef.current).length;
       await t.disconnect();
       dispatch({ type: "detach", reason: "接続を切りました。" });
-      if (!left) dispatch({ type: "reset", settings: defaults() });
       setUI({
-        conn: left ? "trial" : "none",
+        conn: "trial",
         overlay: null,
         fwGo: false,
-        note: left ? `接続を切りました。未書き込みの変更 ${left} 件は、試用中の変更として残っています。` : "",
+        note: left ? `接続を切りました。未反映の変更 ${left} 件は画面に残っています。` : "",
       });
       void t.reset();
-    },
-    // Ending a trial with unwritten changes asks first
-    endTrial(confirmed = false) {
-      if (pending(sRef.current).length && !confirmed) return setUI({ confirmEnd: true });
-      dispatch({ type: "reset", settings: defaults() });
-      setUI({ conn: "none", overlay: null, sel: null, confirmEnd: false, note: "" });
     },
     select(id: Selection) {
       const u = uiRef.current;
       if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
-      setUI({ sel: u.sel === id ? null : id, slot: "tap", capture: false, hint: "", flash: null });
+      setUI({ lastKey: typeof u.sel === "number" ? u.sel : u.lastKey, sel: id, slot: "tap", capture: false, hint: "" });
     },
     layer(i: number) {
       setUI({ layer: i, hint: "" });
@@ -341,14 +310,9 @@ export function useStudio() {
       edit((d) => {
         d.layers[u.layer][id][u.slot] = v;
       });
-      setUI({ capture: false, note: "" });
-    },
-    revertKey() {
-      const u = uiRef.current;
-      if (typeof u.sel !== "number") return;
-      const id = u.sel;
-      edit((d) => {
-        d.layers[u.layer][id] = { ...sRef.current.device.layers[u.layer][id] };
+      setUI({
+        capture: u.advance && u.capture && id < 38,
+        sel: u.advance && id < 38 ? id + 1 : id, note: "", hint: "",
       });
     },
     revertDial() {
@@ -383,10 +347,6 @@ export function useStudio() {
     chem(type: (typeof chemistries)[number]) {
       backend.mock.simulate({ type });
     },
-    copy() {
-      void navigator.clipboard?.writeText(location.origin + "/").catch(() => {});
-      setUI({ copied: true });
-    },
     exportFile() {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([settingsFile(sRef.current.draft)], { type: "application/json" }));
@@ -394,13 +354,6 @@ export function useStudio() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       setUI({ ioMsg: "omnis.json を保存しました。" });
-    },
-    resetAll() {
-      setUI({ ...initialUI(), theme: ui.theme, caseColor: ui.caseColor });
-      dispatch({ type: "reset", settings: defaults() });
-      void t.disconnect().then(() => t.reset());
-      backend.mock.simulate({ fault: "なし", optical: 1, left: 1290, right: 1240, type: "NiMH" });
-      backend.mock.simulateWrite("ok");
     },
   };
 
@@ -449,27 +402,38 @@ export function useStudio() {
     function onKey(e: KeyboardEvent) {
       const u = uiRef.current,
         st = sRef.current;
-      if (capture(e)) return;
-      if (e.defaultPrevented || e.isComposing) return;
+      if (e.defaultPrevented || capture(e)) return;
+      if (e.isComposing) return;
       const mod = e.metaKey || e.ctrlKey;
       const typing = focusKind() === "text";
       if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
-        if (st.attached && pending(st).length && !st.writing) {
+        if (u.view === "keymap" && st.attached && pending(st).length && !st.writing) {
           e.preventDefault();
           dispatch({ type: "commit" });
         }
         return;
       }
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && !typing) {
-        if (st.undo.length && u.view === "keymap") {
+      if (mod && !e.altKey && e.key.toLowerCase() === "z" && !(e.target instanceof HTMLInputElement && e.target.type === "text" && e.target.value)) {
+        if (u.view === "keymap") {
           e.preventDefault();
-          dispatch({ type: "undo" });
+          dispatch({ type: e.shiftKey ? "redo" : "undo" });
+        }
+        return;
+      }
+      if (u.view === "keymap" && !u.overlay && ((mod && e.key.toLowerCase() === "k") || (!typing && e.key === "/"))) {
+        e.preventDefault();
+        const field = document.querySelector<HTMLInputElement>("#search");
+        if (field) field.select();
+        else {
+          setUI({ sel: u.lastKey, slot: "tap" });
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#search")?.select());
         }
         return;
       }
       if (e.key === "Escape") {
+        if (u.view === "firmware" && !u.overlay) return;
         if (u.overlay) setUI({ overlay: null });
-        else if (u.sel !== null) setUI({ sel: null, hint: "" });
+        else setUI({ sel: null, hint: "", note: "", ioMsg: "" });
         return;
       }
       const pick = pickKey(st.draft, e, {
@@ -483,14 +447,13 @@ export function useStudio() {
         e.preventDefault();
         // Focus follows the choice when it was on the drawing
         if (focusKind() === "board")
-          requestAnimationFrame(() => document.querySelector<SVGGElement>(`.board-area [data-key="${pick.id}"]`)?.focus());
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`.board-area [data-key="${pick.id}"]`)?.focus());
         if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
         const n = pick.matches.length;
         setUI({
           sel: pick.id,
           slot: pick.side,
           capture: false,
-          flash: pick.id,
           hint: n > 1 ? `同じ割り当てが ${n} か所にあります（${pick.index + 1}/${n}）。もう一度押すと次へ移ります。` : "",
         });
       } else if (pick.kind === "missing") {
@@ -511,7 +474,7 @@ export function useStudio() {
     };
   });
 
-  return { ui, s, snap, linked, supported, kb, release, releaseError, reduce, act, speed };
+  return { ui, s, snap, linked, supported, kb, reduce, act };
 }
 
 export type Studio = ReturnType<typeof useStudio>;

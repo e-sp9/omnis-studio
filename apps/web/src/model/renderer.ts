@@ -1,0 +1,251 @@
+import type { Pose } from "./camera";
+import packed from "./rev0.mesh?raw";
+import { keys } from "@omnis/core";
+
+// REV.0 in mm, +Y away from the typist, +Z up. See /licenses/omnis-rev0.txt.
+// Meshes: gzip JSON, little-endian Q8 positions, snorm8 normals, uint16 triangles.
+// Assembly transforms are column-major, including the reflected right deck.
+type Side = "left" | "right";
+type Part = {
+  name: string;
+  side: Side;
+  id: number;
+  kind: "switch" | "body" | "plate" | "trim" | "key" | "lamp" | "ball" | "dial";
+  pos: number[];
+  rot: number[];
+};
+type Model = { meshes: Record<string, [string, string, string]>; parts: Part[] };
+const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export async function unpack(): Promise<Model> {
+  const stream = new Blob([decode(packed)]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+export type Target = number | "dial" | "ball";
+export type Params = {
+  pose: Pose;
+  selected: Target | null;
+  white: boolean;
+  lit: boolean;
+  press: number;
+  active: Side | null;
+  hover: Target | null;
+};
+const vertex = `
+attribute vec3 position, normal;
+uniform mat3 rotation;
+uniform vec3 origin;
+uniform vec3 scale;
+varying vec3 n,local;
+void main(){
+  local=position/256.;
+  n=rotation*normal;
+  gl_Position=vec4((rotation*local+origin)*scale,1.);
+}`;
+const fragment = `
+precision highp float;
+varying vec3 n,local;
+uniform vec3 pigment;
+uniform float material;
+
+void main(){
+  vec3 N=normalize(n);
+  vec3 L=normalize(vec3(-.18,.62,.92));
+  float sky=.5+.5*N.y;
+  float key=max(0.,dot(N,L));
+  float rim=pow(max(0.,1.-N.z),3.);
+  float highlight=pow(max(0.,dot(normalize(L+vec3(0,0,1)),N)),26.);
+  float diffuse=.48+sky*.19+.41*key;
+  vec3 color=pigment*diffuse+vec3(.055*highlight+.048*rim);
+  if(material==1.){
+    float edge=smoothstep(5.,8.4,local.z);
+    color*=.49+.51*edge;
+  }else if(material==2.){
+    vec3 r=reflect(vec3(0.,0.,-1.),N);
+    vec2 panel=mat2(.92,.39,-.39,.92)*(N.xy-vec2(-.35,.23));
+    float box=1.-smoothstep(.095,.19,max(abs(panel.x)*.74,abs(panel.y)));
+    float soft=pow(max(0.,dot(N,normalize(vec3(-.45,.38,.9)))),10.);
+    color=vec3(.082,.088,.102)+vec3(.098*sky+.134*soft+.24*box+.2*rim+.035*N.z);
+    color+=.1*smoothstep(.97,1.,dot(r,normalize(vec3(.9,.42,.1))));
+    color*=.55+.45*smoothstep(.1,.68,N.z);
+  }else if(material==3.) color=pigment;
+  else if(material==4.) color*=(.91+.09*sky)*(.80+.20*smoothstep(0.,23.,local.z));
+  else if(material==5.) color*=.44+.56*smoothstep(3.4,6.5,local.z);
+  else if(material==6.) color*=.48+.52*(1.-smoothstep(.4,4.,local.z));
+  float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005838))))-.5;
+  gl_FragColor=vec4(color+grain*.018,1.);
+}`;
+const rad = (deg: number) => (deg * Math.PI) / 180;
+function program(gl: WebGLRenderingContext) {
+  const p = gl.createProgram()!;
+  function attach(kind: number, code: string) {
+    const shader = gl.createShader(kind)!;
+    gl.shaderSource(shader, code);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader) ?? "GLSL");
+    gl.attachShader(p, shader);
+    gl.deleteShader(shader);
+  }
+  attach(gl.VERTEX_SHADER, vertex);
+  attach(gl.FRAGMENT_SHADER, fragment);
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error("WebGL");
+  gl.useProgram(p);
+  return p;
+}
+export async function renderer(canvas: HTMLCanvasElement) {
+  const { meshes, parts } = await unpack();
+  const gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: false });
+  if (!gl) throw Error("WebGL");
+  const bezel = parts.find((part) => part.name === "right_ball_bezel")!;
+  const ball = parts.find((part) => part.kind === "ball")!;
+  const aperture = bezel.pos.map((v, i) => v - ball.pos[i]) as [number, number, number];
+  const p = program(gl);
+  const uniform = (name: string) => gl.getUniformLocation(p, name);
+  const origin = uniform("origin"),
+    rotation = uniform("rotation"),
+    scale = uniform("scale"),
+    pigment = uniform("pigment"),
+    material = uniform("material");
+  const position = gl.getAttribLocation(p, "position"),
+    normal = gl.getAttribLocation(p, "normal");
+  gl.enableVertexAttribArray(position);
+  gl.enableVertexAttribArray(normal);
+  gl.enable(gl.DEPTH_TEST);
+  const buffers: WebGLBuffer[] = [];
+  function upload(a: string, mode: number) {
+    const buf = gl!.createBuffer()!;
+    buffers.push(buf);
+    gl!.bindBuffer(mode, buf);
+    const bytes = decode(a);
+    gl!.bufferData(mode, bytes, gl!.STATIC_DRAW);
+    return { buf, length: bytes.length };
+  }
+  const models = Object.fromEntries(
+    Object.entries(meshes).map(([name, [v, n, f]]) => [
+      name,
+      {
+        points: upload(v, gl.ARRAY_BUFFER),
+        normals: upload(n, gl.ARRAY_BUFFER),
+        indices: upload(f, gl.ELEMENT_ARRAY_BUFFER),
+      },
+    ]),
+  );
+  function draw({ pose, selected, white, lit, press, active, hover }: Params, area: HTMLElement) {
+    if (!gl) return;
+    const width = area.clientWidth,
+      height = area.clientHeight;
+    if (!width || !height) return;
+    const ratio = Math.min(devicePixelRatio, 2);
+    const w = Math.round(width * ratio),
+      h = Math.round(height * ratio);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const mm = Math.min(width / 274, height / 147) * pose.zoom;
+    const cp = Math.cos(rad(pose.pitch)),
+      sp = Math.sin(rad(pose.pitch));
+    gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
+    for (const part of parts) {
+      const { kind, id, side, name, rot, pos } = part;
+      const sign = side === "left" ? 1 : -1;
+      if (pose.pan * sign < -0.97) continue;
+      const yaw = rad(pose.yaw - sign * pose.spread);
+      const c = Math.cos(yaw),
+        s = Math.sin(yaw);
+      function rotate(x: number, y: number, z: number) {
+        const v = s * x + c * y;
+        return [c * x - s * y, cp * v + sp * z, -sp * v + cp * z];
+      }
+      const r = [
+        ...rotate(rot[0], rot[1], rot[2]),
+        ...rotate(rot[3], rot[4], rot[5]),
+        ...rotate(rot[6], rot[7], rot[8]),
+      ];
+      const o = rotate(pos[0] - sign * 54, pos[1] + 4, pos[2] - 43);
+      o[0] += pose.pan * 65 - sign * (65 + Math.max(0, -pose.pan * sign) * 73);
+      o[1] += Math.abs(pose.pan) * 3;
+      const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
+      const focus = target !== null && selected === target;
+      if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
+      if (target !== null) {
+        const node = area.querySelector<HTMLElement>(`[data-part="${target}"]`);
+        if (node) {
+          const key = keys[id],
+            z = key ? 8.5 : 0;
+          // Aim the overlay at the bezel aperture, not the buried sphere centre.
+          const offset = target === "ball" ? rotate(...aperture) : [0, 0, 0];
+          const x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
+            y = height / 2 - (o[1] + r[7] * z + offset[1]) * mm;
+          const a = key ? key.width : target === "ball" ? 45 : 19,
+            b = key ? key.depth : target === "ball" ? 45 : 12;
+          const halfW = key ? (Math.abs(r[0]) * a + Math.abs(r[3]) * b) / 2 : a / 2;
+          const halfH = key ? (Math.abs(r[1]) * a + Math.abs(r[4]) * b) / 2 : b / 2;
+          node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
+          node.style.width = 2 * halfW * mm + "px";
+          node.style.height = 2 * halfH * mm + "px";
+          if (key) {
+            const poly = [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ].map(
+              ([u, v]) =>
+                `${50 + (25 * (u * a * r[0] + v * b * r[3])) / halfW}% ${50 - (25 * (u * a * r[1] + v * b * r[4])) / halfH}%`,
+            );
+            node.style.clipPath = "polygon(" + poly.join(",") + ")";
+          }
+        }
+      }
+      const cap = kind === "key";
+      const red = (focus && cap) || (kind === "lamp" && (lit || active === side)) || (kind === "dial" && focus);
+      const dark = kind === "dial" || kind === "lamp" || kind === "switch";
+      let tone = dark
+        ? kind === "dial"
+          ? 0.37
+          : 0.12
+        : white
+          ? cap
+            ? 0.932
+            : kind === "trim"
+              ? 0.89
+              : 0.85
+          : cap
+            ? 0.335
+            : kind === "trim"
+              ? 0.28
+              : 0.263;
+      if (white && cap && id >= 30 && id <= 32) tone += 0.08;
+      if (target !== null && target === hover) tone += white ? 0.04 : 0.041;
+      const color = red
+        ? [0.81, 0.065, 0.098]
+        : white && !dark
+          ? [tone, tone * 0.997, tone * 0.964]
+          : [tone * 0.97, tone, tone * 1.054];
+      gl.uniform3fv(pigment, color);
+      gl.uniform1f(
+        material,
+        cap ? 1 : kind === "ball" ? 2 : kind === "lamp" ? 3 : kind === "plate" ? 5 : kind === "trim" ? 6 : 4,
+      );
+      gl.uniform3fv(origin, o);
+      gl.uniformMatrix3fv(rotation, false, r);
+      const mesh = models[name];
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.points.buf);
+      gl.vertexAttribPointer(position, 3, gl.SHORT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.normals.buf);
+      gl.vertexAttribPointer(normal, 3, gl.BYTE, true, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices.buf);
+      gl.drawElements(gl.TRIANGLES, mesh.indices.length / 2, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+  return {
+    draw,
+    dispose() {
+      buffers.forEach((b) => gl.deleteBuffer(b));
+      gl.deleteProgram(p);
+    },
+  };
+}

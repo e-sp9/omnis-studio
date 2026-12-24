@@ -1,0 +1,8 @@
+Omnis REV.0 • Copyright (c) 2026 e-sp9
+https://github.com/e-sp9/omnis-keyboard/tree/4a501a414bd794181d41a711c1bb5b4a9b09480d/case
+
+The model bundled with this preview is adapted from the above project.
+It retains the visible surfaces assembled in millimetres, with simplified
+triangles, quantized coordinates, reusable keycaps and a procedural sphere.
+Original and adapted model licensed under CC BY-NC-SA 4.0
+https://creativecommons.org/licenses/by-nc-sa/4.0/

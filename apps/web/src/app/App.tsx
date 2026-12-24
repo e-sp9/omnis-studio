@@ -1,320 +1,294 @@
 import { useEffect, useRef } from "react";
-import { battery, modes, pending, type Stage } from "@omnis/core";
-import { activators, Board, Dot, layerKind, layerNames, type BoardFirmware } from "@omnis/ui/proof";
-import { backend } from "../sources";
-import { Band } from "./Band";
-import { DemoPanel } from "./Demo";
-import { DemoChooser, DeviceDrawer } from "./Overlays";
-import { SheetBall, SheetDial, SheetFirmware, SheetGuide, SheetKey, SheetZero } from "./sheets";
+import { battery, decode, modes, pending, unitKey } from "@omnis/core";
+import { layerNames } from "@omnis/ui/proof";
 import { useStudio, type Studio } from "./useStudio";
-
-function boardFirmware(st: Studio): BoardFirmware {
-  const u = st.snap.update,
-    d = st.snap.device;
-  const map: Record<Stage, BoardFirmware["stage"]> = {
-    check: "idle",
-    usb: "idle",
-    manual: "idle",
-    left: "left",
-    leftVerified: "right",
-    right: "right",
-    done: "done",
-    rollback: "idle",
-  };
-  const stage = u.version === u.target && u.stage !== "done" ? "done" : map[u.stage];
-  return {
-    stage,
-    progress: u.stage === "left" || u.stage === "right" ? u.progress : 0,
-    version: u.stage === "done" ? u.target : u.version,
-    target: u.target,
-    usb: st.linked && d.link === "USB + BLE" && d.fault !== "充電専用ケーブル",
-  };
-}
-
-function Header({ st }: { st: Studio }) {
-  const { ui, snap, linked, act } = st,
-    u = snap.update,
+import { changeText } from "./text";
+import { Stage } from "./Stage";
+import { Dots, Icon } from "./Marks";
+import { Inspector, Toggle } from "./Inspector";
+import { Firmware } from "./Firmware";
+function Device({ st }: { st: Studio }) {
+  const { ui, s, snap, act, linked } = st,
     d = snap.device;
-  const update = linked && u.version !== u.target;
-  let chip;
-  if (ui.conn === "none")
-    chip = (
-      <button type="button" className="chip" data-act="chip" onClick={st.supported ? act.requestConnect : act.trial}>
-        <Dot state="off" />
-        未接続
-      </button>
-    );
-  else if (ui.conn === "trial")
-    chip = (
-      <button type="button" className="chip" data-act="device" aria-haspopup="dialog" onClick={() => act.set({ overlay: "device", ioMsg: "" })}>
-        <Dot state="half" />
-        試用
-      </button>
-    );
-  else {
-    const usb = d.link === "USB + BLE";
-    const l = battery(d.left, d.type, usb),
-      r = battery(d.right, d.type);
-    const low = (b: ReturnType<typeof battery>) => b.state === "低残量" || b.state === "停止";
-    chip = (
-      <button type="button" className="chip" data-act="device" aria-haspopup="dialog" onClick={() => act.set({ overlay: "device", ioMsg: "" })}>
-        <Dot state={linked ? "on" : "off"} />
-        {linked ? (backend.kind === "mock" ? "仮想" : "接続中") : "切断"}
-        {linked && (
-          <>
-            <span className={low(l) ? "low" : "wide"}>L {l.percent === null ? "—" : `${l.percent}%`}{low(l) ? " 電池交換" : ""}</span>
-            <span className={low(r) ? "low" : "wide"}>R {r.percent}%{low(r) ? " 電池交換" : ""}</span>
-          </>
-        )}
-        <span className="sr">。本体の状態を開く</span>
-      </button>
-    );
-  }
+  const levels = [battery(d.left, d.type, true), battery(d.right, d.type)];
+  const open = ui.overlay === "device";
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function close(e: Event) {
+      if (!wrap.current?.contains(e.target as Node)) act.set({ overlay: null });
+    }
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("focusin", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("focusin", close);
+    };
+  }, [open, act]);
   return (
-    <header className="hdr">
-      <div className="brand">
-        <a className="name" href="https://e-sp9.dev/">
-          RYOTA KATADA
-        </a>
-        <span className="type">
-          <a href="https://e-sp9.dev/omnis">OMNIS</a> STUDIO
-        </span>
-        {backend.kind === "mock" && (
-          <>
-            <a className="demo-tag" href="#demo-note" aria-describedby="demo-note">
-              DEMO
-            </a>
-            <span className="demo-head" aria-hidden="true">
-              {demoNote}
+    <div className="device" ref={wrap}>
+      <button aria-expanded={open} onClick={() => act.set({ overlay: open ? null : "device", capture: false })}>
+        <i className={linked ? "connected" : "disconnected"} />
+        {linked ? "デモ接続中" : "未接続"}
+        {linked &&
+          levels.map(({ percent, state }, i) => (
+            <span key={i} className={state === "正常" ? "level" : "level low"}>
+              {i ? "R" : "L"}{" "}
+              <i>
+                <b style={{ width: (percent ?? 0) + "%" }} />
+              </i>{" "}
+              {percent === null ? "—" : percent + "%"}
             </span>
-          </>
-        )}
-      </div>
-      <nav className="nav" aria-label="Main">
-        <button type="button" className="nv" data-act="view" data-v="keymap" aria-current={ui.view === "keymap" ? "page" : undefined} onClick={() => act.view("keymap")}>
-          KEYMAP
-        </button>
-        <button type="button" className="nv" data-act="view" data-v="firmware" aria-current={ui.view === "firmware" ? "page" : undefined} onClick={() => act.view("firmware")}>
-          FIRMWARE
-          {update && (
+          ))}
+        <Icon name="down" size={14} />
+      </button>
+      {open && (
+        <section className="popover">
+          <h3>Omnis REV.0</h3>
+          <p>仮想キーボードで操作を試せます。実機には反映されません。</p>
+          {linked && (
             <>
-              <span className="new" />
-              <span className="sr">更新あり</span>
+              <label>
+                電池の種類
+                <select value={d.type} onChange={(e) => act.chem(e.target.value as typeof d.type)}>
+                  <option>NiMH</option>
+                  <option>アルカリ</option>
+                </select>
+              </label>
+              <p>
+                電池残量の目安　左 {levels[0].percent}%　右 {levels[1].percent}%
+              </p>
             </>
           )}
-        </button>
-        {chip}
-        <button type="button" className="tsw" role="switch" aria-checked={ui.theme === "dark"} aria-label="ダークモード" data-act="theme" onClick={act.theme}>
-          <span />
-        </button>
-      </nav>
-    </header>
-  );
-}
-
-function Edge({ st }: { st: Studio }) {
-  const { ui, s, act } = st;
-  const caseSeg = (
-    <div className="seg" role="group" aria-label="筐体の色">
-      {(["offwhite", "charcoal"] as const).map((c) => (
-        <button key={c} type="button" aria-pressed={ui.caseColor === c} data-act="case" data-v={c} onClick={() => act.caseColor(c)}>
-          {c === "offwhite" ? "OFF-WHITE" : "CHARCOAL"}
-        </button>
-      ))}
+          <Toggle text="打鍵でキーを選択" on={ui.physical} set={act.physical} />
+          <Toggle
+            text="変更をすぐに反映"
+            on={s.mode === "live"}
+            set={(on) => act.syncMode(on ? "live" : "batch")}
+          />
+          <button
+            className="capture"
+            disabled={ui.fwGo || !!s.writing}
+            onClick={linked ? () => void act.disconnect() : act.connect}
+          >
+            {linked ? "デモ機の接続を解除" : "デモ機を接続"}
+          </button>
+          <a href="/licenses/omnis-rev0.txt" target="_blank" rel="noreferrer">
+            3D model © e-sp9 · CC BY-NC-SA 4.0
+          </a>
+        </section>
+      )}
     </div>
   );
-  if (ui.view === "firmware")
-    return (
-      <div className="edge">
-        <span className="edge-title">OMNIS &nbsp;/&nbsp; LEFT → RIGHT</span>
-        {caseSeg}
-        <span className="frame-code">FW</span>
-      </div>
-    );
-  const changed = new Set(pending(s).flatMap((u) => (u.kind === "key" ? [u.layer] : [])));
+}
+function Header({ st }: { st: Studio }) {
+  const { ui, act, snap } = st;
   return (
-    <div className="edge">
-      <div className="tabs" role="tablist" aria-label="レイヤー">
-        {layerNames.map((n, i) => (
-          <button key={n} type="button" className="tab" role="tab" aria-selected={i === ui.layer} data-act="layer" data-v={i} onClick={() => act.layer(i)}>
-            <span className="n">0{i + 1}</span>
-            {n.toUpperCase()}
-            {changed.has(i) && (
-              <>
-                <span className="pmk" />
-                <span className="sr">未書き込みの変更あり</span>
-              </>
+    <header>
+      <h1>
+        <Dots value="OMNIS" />
+        <span>Studio</span>
+      </h1>
+      <nav aria-label="メイン">
+        {(["keymap", "firmware"] as const).map((v, i) => (
+          <button
+            key={v}
+            aria-current={ui.view === v ? "page" : undefined}
+            disabled={i === 0 && ui.fwGo}
+            onClick={() => act.view(v)}
+          >
+            {i ? "ファームウェア" : "キーマップ"}
+            {i === 1 && snap.update.version !== snap.update.target && (
+              <i className="dot" aria-label="更新あり" title="更新あり" />
             )}
           </button>
         ))}
+      </nav>
+      <div className="end">
+        <Device st={st} />
+        <button className="theme" aria-label="ダークモード" aria-pressed={ui.theme === "dark"} onClick={act.theme}>
+          <i />
+        </button>
       </div>
-      <div className="seg" role="group" aria-label="パソコンの種類">
-        {modes.map((m) => (
-          <button key={m} type="button" aria-pressed={s.draft.mode === m} data-act="mode" data-v={m} onClick={() => act.mode(m)}>
-            {m === "Mac" ? "MAC" : "WIN"}
+    </header>
+  );
+}
+function Layers({ st }: { st: Studio }) {
+  const { ui, s, act } = st;
+  const changes = pending(s);
+  return (
+    <section className="layers" aria-label="レイヤーと OS">
+      <div role="group" aria-label="レイヤー">
+        {layerNames.map((n, i) => (
+          <button
+            key={n}
+            aria-pressed={ui.layer === i}
+            onClick={() => {
+              act.layer(i);
+              act.set({ capture: false });
+            }}
+          >
+            <span>0{i + 1}</span>
+            {n}
+            {changes.some((u) => u.kind === "key" && u.layer === i) && <i className="dot" />}
           </button>
         ))}
       </div>
-      {caseSeg}
-      <span className="frame-code">0{ui.layer + 1}A</span>
-    </div>
-  );
-}
-
-function Caption({ st }: { st: Studio }) {
-  const { ui, s, snap } = st,
-    u = snap.update;
-  let label: string, kind: string;
-  let hint = "";
-  if (ui.view === "firmware") {
-    label = u.stage === "left" || u.stage === "manual" ? "LEFT" : u.stage === "right" || u.stage === "leftVerified" ? "RIGHT" : u.stage === "done" || u.version === u.target ? u.target : u.version;
-    kind = u.stage === "left" ? "USB で左手に書き込み中" : u.stage === "right" ? "左手から右手へ無線で転送中" : u.version === u.target ? "左右とも最新" : "いまのバージョン";
-  } else {
-    label = layerNames[ui.layer].toUpperCase();
-    kind = layerKind(s.draft, ui.layer);
-    hint = ui.sel === null ? "キー、ダイヤル、ボールを選ぶと下で変更できます" : "";
-  }
-  return (
-    <div className="caption">
-      <div className="cap-name">
-        <span className="cap-label">{label}</span>
-        <span className="cap-kind">{kind}</span>
-      </div>
-      <span className="cap-hint">{hint}</span>
-      <span className="cap-note" role="status">
-        {ui.view === "keymap" ? ui.hint : ""}
-      </span>
-    </div>
-  );
-}
-
-function Sheet({ st }: { st: Studio }) {
-  const { ui } = st;
-  if (ui.view === "firmware") return <SheetFirmware st={st} />;
-  if (ui.conn === "none") return <SheetZero st={st} />;
-  if (ui.sel === null) return <SheetGuide st={st} />;
-  if (ui.sel === "dial") return <SheetDial st={st} />;
-  if (ui.sel === "ball") return <SheetBall st={st} />;
-  return <SheetKey st={st} />;
-}
-
-// What DEMO means, in words on the page
-const demoNote = "いまは実機と通信しません。接続、書き込み、更新はすべて仮想キーボードでの再現です。";
-
-// When the focused control disappears (a dialog closed, the zero-state sheet
-// replaced after connecting, the start button gone after an update), focus
-// would fall to <body>. Move it to the next useful place instead: the band's
-// main button, else the band's message, else the diagram.
-function useFocusRecovery(deps: unknown[]) {
-  const last = useRef<Element | null>(null);
-  useEffect(() => {
-    const on = (e: FocusEvent) => (last.current = e.target as Element);
-    document.addEventListener("focusin", on);
-    return () => document.removeEventListener("focusin", on);
-  }, []);
-  useEffect(() => {
-    const lost = last.current && !last.current.isConnected;
-    if (!lost || (document.activeElement && document.activeElement !== document.body)) return;
-    if (document.querySelector("dialog[open]")) return;
-    // A primary button invites the next step; otherwise the band's message
-    // (it says what happened) rather than a button that could cancel
-    const target =
-      document.querySelector<HTMLElement>(".band .bbtn.primary") ??
-      document.querySelector<HTMLElement>(".band .bmsg") ??
-      document.querySelector<SVGGElement>('.board-area [data-part][tabindex="0"]');
-    target?.focus();
-  }, deps);
-}
-
-export function App() {
-  const st = useStudio();
-  const { ui, s, snap, linked, act, reduce, release } = st;
-  useFocusRecovery([ui.overlay, ui.conn, ui.view, ui.sel, snap.update.stage, s.writing, s.failure, linked]);
-  const fw = ui.view === "firmware";
-  const d = snap.device;
-  const pulse = Date.now() - ui.lampAt < 2600;
-  const p = s.draft.pointer;
-  const head = fw ? (
-    <>
-      <h1>FIRMWARE</h1>
-      <div className="sub">
-        <span>{snap.update.version === snap.update.target ? `${snap.update.version} · UP TO DATE` : `${snap.update.version} → ${snap.update.target}`}</span>
-      </div>
-    </>
-  ) : (
-    <>
-      <h1>KEYMAP</h1>
-      <div className="sub">
-        <span>39 KEYS · 4 LAYERS</span>
-        {linked && snap.update.version !== snap.update.target && (
-          <button type="button" className="jump" data-act="jump" onClick={() => act.view("firmware")}>
-            ファームウェア {snap.update.target}
-            {release?.sample ? "（見本）" : ""}に更新できます
+      <div className="os" role="group" aria-label="OS">
+        {modes.map((m) => (
+          <button key={m} aria-pressed={s.draft.mode === m} onClick={() => act.mode(m)}>
+            {m}
           </button>
-        )}
+        ))}
       </div>
-    </>
+    </section>
   );
+}
+function Footer({ st }: { st: Studio }) {
+  const { s, ui, act, linked } = st,
+    changes = pending(s);
+  const input = useRef<HTMLInputElement>(null);
+  const menu = useRef<HTMLDetailsElement>(null);
+  async function load(file: File) {
+    try {
+      if (file.size > 1000000) throw Error();
+      const draft = decode(await file.text());
+      act.dispatch({ type: "edit", draft, bulk: true });
+      act.set({ ioMsg: "設定を読み込みました。" });
+    } catch {
+      act.set({ ioMsg: "設定を読み込めません。JSON の内容を確認してください。" });
+    }
+  }
+  useEffect(() => {
+    if (!ui.ioMsg && !ui.note && !ui.hint) return;
+    const timer = setTimeout(() => act.set({ ioMsg: "", note: "", hint: "" }), 4000);
+    return () => clearTimeout(timer);
+  }, [ui.ioMsg, ui.note, ui.hint]);
+  const status =
+    s.failure?.reason || (ui.otherTab ? "別のタブで設定が変わりました。" : ui.ioMsg || ui.note || ui.hint);
   return (
-    <>
-      <div className="grain" aria-hidden="true" />
-      <Header st={st} />
-      <main className="page">
-        <div className="head">{head}</div>
-        <section className="plate" aria-label="キーボード">
-          <Edge st={st} />
-          <div className="photo">
-            <div className="ground" aria-hidden="true" />
-            <div className="board-area">
-              <Board
-                settings={s.draft}
-                device={s.device}
-                layer={ui.layer}
-                caseColor={ui.caseColor}
-                selected={fw ? null : ui.sel}
-                onSelect={fw ? undefined : act.select}
-                firmware={fw ? boardFirmware(st) : null}
-                lamp={{
-                  pulse,
-                  still: reduce,
-                  lowLeft: linked && battery(d.left, d.type, d.link === "USB + BLE").state === "低残量",
-                  lowRight: linked && d.right < 1150,
-                }}
-                held={fw ? [] : activators(s.draft, ui.layer)}
-                auto={!fw && ui.sel === "ball" && p.autoClickMs > 0 && ui.layer === 0 ? [16, 17, 18] : []}
-                flash={ui.flash}
-              />
+    <footer>
+      <div className="history">
+        {(["undo", "redo"] as const).map((a, i) => (
+          <button
+            key={a}
+            disabled={!s[a].length}
+            aria-label={i ? "やり直す" : "取り消す"}
+            title={i ? "やり直す ⌘⇧Z" : "取り消す ⌘Z"}
+            onClick={() => act.dispatch({ type: a })}
+          >
+            <Icon name={a} size={21} />
+          </button>
+        ))}
+      </div>
+      <div className="files">
+        <button aria-label="JSON を読み込む" onClick={() => input.current?.click()}>
+          <Icon name="in" />
+          読み込む
+        </button>
+        <button aria-label="JSON を書き出す" onClick={act.exportFile}>
+          <Icon name="out" />
+          書き出す
+        </button>
+        <span>JSON</span>
+        <input
+          hidden
+          type="file"
+          ref={input}
+          accept=".json,application/json"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void load(f);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      <div className="notice" role="status">
+        {status}
+      </div>
+      <div className="commit">
+        {changes.length ? (
+          <details
+            ref={menu}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.currentTarget.open = false;
+              }
+            }}
+          >
+            <summary>
+              <i className="dot" />
+              未反映 {changes.length} 件<Icon name="down" size={14} />
+            </summary>
+            <div className="popover">
+              {changes.map((u) => (
+                <button
+                  key={unitKey(u)}
+                  onClick={() => {
+                    if (u.kind === "key") {
+                      act.layer(u.layer);
+                      act.select(u.id);
+                    } else if (u.kind !== "mode") act.select(u.kind === "pointer" ? "ball" : "dial");
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {changeText(u, s.device, s.draft)}
+                </button>
+              ))}
+              <button className="revert" onClick={() => act.dispatch({ type: "discard" })}>
+                すべて元に戻す
+              </button>
             </div>
-            <div className="crop" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-            <Caption st={st} />
-          </div>
-          <Band st={st} />
-        </section>
-        <section className="sheet" aria-live="off">
-          <Sheet st={st} />
-        </section>
-      </main>
-      <footer className="foot">
-        {backend.kind === "mock" && <DemoPanel st={st} />}
-        <span className="meta">
-          {backend.kind === "mock" && (
-            <span id="demo-note" className="demo-note">
-              DEMO：{demoNote}
-            </span>
-          )}
+          </details>
+        ) : (
           <span>
-            FONTS: <a href="/licenses/jost-OFL.txt">JOST</a> / <a href="/licenses/share-tech-mono-OFL.txt">SHARE TECH MONO</a> (SIL OFL 1.1)
+            {linked ? (
+              <>
+                <Icon name="check" />
+                反映済み
+              </>
+            ) : (
+              "未接続"
+            )}
           </span>
-          <span>&copy; 2026 RYOTA KATADA</span>
-        </span>
-      </footer>
-      {ui.overlay === "chooser" && <DemoChooser st={st} />}
-      {ui.overlay === "device" && <DeviceDrawer st={st} />}
-    </>
+        )}
+        <button
+          className="primary"
+          disabled={linked && (!changes.length || !!s.writing)}
+          onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}
+        >
+          {!linked ? "デモ機を接続" : s.writing ? "反映中" : "変更を反映"}
+          <Icon name="arrow" size={19} />
+        </button>
+      </div>
+    </footer>
+  );
+}
+export function App() {
+  const st = useStudio(),
+    fw = st.ui.view === "firmware";
+  return (
+    <div className="studio">
+      <Header st={st} />
+      <main>
+        <section className="workspace" aria-label="Omnis REV.0">
+          {fw ? (
+            <div className="fw-title">
+              <h2>ファームウェア更新</h2>
+              <span>Omnis &nbsp; REV.0</span>
+            </div>
+          ) : (
+            <Layers st={st} />
+          )}
+          <Stage st={st} />
+        </section>
+        {fw ? <Firmware st={st} /> : <Inspector st={st} />}
+      </main>
+      {!fw && <Footer st={st} />}
+    </div>
   );
 }

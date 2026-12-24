@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
-import { pending, updateBlock, writing as busy } from "@omnis/core";
-import { Wedge } from "@omnis/ui/proof";
+import { pending, updateBlock } from "@omnis/core";
 import { backend } from "../sources";
 import type { Studio } from "./useStudio";
 import { blockText, changeText, hhmm, rollbackText } from "./text";
@@ -227,55 +226,3 @@ export function firmwareModel(st: Studio): Model {
     wedge: 2,
   };
 }
-
-// Shown instead of the usual note when another tab saved different changes
-export const otherTabNote = "別のタブで未書き込みの変更が更新されました。再読み込みすると、別のタブの内容に置き換わります";
-
-export function Band({ st }: { st: Studio }) {
-  const m = st.ui.view === "firmware" ? firmwareModel(st) : keymapModel(st);
-  const small = st.ui.otherTab && st.ui.view === "keymap" ? otherTabNote : m.small;
-  // The virtual keyboard is updated, never a real one: said on every state
-  const demo = st.ui.view === "firmware" && backend.kind === "mock";
-  const showLive = st.ui.view === "keymap" && m.live && !busy(st.snap.update.stage);
-  const liveOn = st.s.mode === "live";
-  return (
-    <div className={`band${m.dirty ? " is-dirty" : ""}`} data-band={st.ui.view}>
-      {demo && <span className="btag ghost">DEMO</span>}
-      {m.trial && <span className="btag ghost">試用</span>}
-      <span className={`btag${m.ghost ? " ghost" : ""}`} id={m.tagId}>
-        {m.tag}
-      </span>
-      <span className="bmsg" role="status" tabIndex={-1}>
-        {m.msg}
-        {small && <small>{small}</small>}
-      </span>
-      {m.actions?.map((a) => (
-        <button
-          key={a.id}
-          type="button"
-          className={`bbtn${a.primary ? " primary" : ""}${a.quiet ? " quiet" : ""}`}
-          data-act={a.id}
-          onClick={a.run}
-        >
-          {a.label}
-        </button>
-      ))}
-      {showLive && (
-        <button
-          type="button"
-          className="bsw"
-          role="switch"
-          aria-checked={liveOn}
-          data-act="live"
-          title="オンにすると、変えたキーをすぐ書き込みます。オフにすると、画面で確かめてからまとめて書き込みます。"
-          onClick={() => st.act.syncMode(liveOn ? "batch" : "live")}
-        >
-          即時反映 <i aria-hidden="true" />
-          <span className="sr">（オフにすると、まとめて書き込みます）</span>
-        </button>
-      )}
-      <Wedge steps={m.wedge} />
-    </div>
-  );
-}
-

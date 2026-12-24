@@ -45,33 +45,36 @@ export function unitKey(u: Unit) {
   }
 }
 
-function read(s: Settings, u: Unit): unknown {
+export function differs(a: Settings, b: Settings, u: Unit) {
   switch (u.kind) {
     case "mode":
-      return s.mode;
+      return a.mode !== b.mode;
     case "key": {
-      const b = s.layers[u.layer][u.id];
-      return `${b.tap}\u0000${b.hold}`;
+      const left = a.layers[u.layer][u.id];
+      const right = b.layers[u.layer][u.id];
+      return left.tap !== right.tap || left.hold !== right.hold;
     }
     case "dial":
-      return s.dial[u.slot];
+      return a.dial[u.slot] !== b.dial[u.slot];
     case "pointer":
       return u.field === "angle"
-        ? `${s.pointer.cos},${s.pointer.sin}`
-        : s.pointer[u.field];
+        ? a.pointer.cos !== b.pointer.cos || a.pointer.sin !== b.pointer.sin
+        : a.pointer[u.field] !== b.pointer[u.field];
   }
 }
 
-export const differs = (a: Settings, b: Settings, u: Unit) =>
-  read(a, u) !== read(b, u);
-
 // Units whose values differ between a and b, in the stable order.
 export const diff = (a: Settings, b: Settings) =>
-  allUnits.filter((u) => differs(a, b, u));
+  a === b ? [] : allUnits.filter((u) => differs(a, b, u));
 
 // Copy one unit from `from` into a copy of `to`.
 export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
-  const next = structuredClone(to);
+  const next: Settings = {
+    ...to,
+    dial: { ...to.dial },
+    pointer: { ...to.pointer },
+    layers: to.layers.map((layer) => layer.map((key) => ({ ...key }))),
+  };
   switch (u.kind) {
     case "mode":
       next.mode = from.mode;

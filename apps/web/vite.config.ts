@@ -13,8 +13,8 @@ function deployFiles(): Plugin {
     generateBundle(_, bundle) {
       this.emitFile({ type: "asset", fileName: "_headers", source: headersFile(Object.keys(bundle)) });
       for (const [pkg, name] of [
-        ["@fontsource-variable/jost", "jost-OFL.txt"],
-        ["@fontsource/share-tech-mono", "share-tech-mono-OFL.txt"],
+        ["@fontsource-variable/geist", "geist-OFL.txt"],
+        ["@fontsource/ibm-plex-mono", "ibm-plex-mono-OFL.txt"],
       ])
         this.emitFile({
           type: "asset",
