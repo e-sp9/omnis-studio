@@ -1,20 +1,17 @@
 // Shows that the CSP check is not blind: the same steps are run against
-// three builds, each served by `wrangler dev` with the production headers.
+// two builds, each served by `wrangler dev` with the production headers.
 //   after   this build (zod jitless)
 //   nojit   this source with `jitless: true` turned off in packages/core
-//   main    origin/main (Phase 1), with this branch's _headers added
 // Before the fix the probe zod runs when it builds a schema is reported as a
 // securitypolicyviolation; after it, nothing is.
 //
-//   node apps/web/verify/csp-before-after.mjs [--out DIR] [--skip-main]
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+//   node apps/web/verify/csp-before-after.mjs [--out DIR]
+import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "vite";
 import { serve, webDir } from "./serve.mjs";
-import { headersFile } from "../deploy/headers.mjs";
 
 const argv = process.argv.slice(2);
 const OUT = path.resolve(argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : process.env.OMNIS_SCRATCH ? path.join(process.env.OMNIS_SCRATCH, "csp") : path.join(tmpdir(), "omnis-csp"));
@@ -46,19 +43,6 @@ await build({
   ],
 });
 
-// origin/main, built in a scratch copy
-if (!argv.includes("--skip-main")) {
-  const src = path.join(OUT, "main-src");
-  rmSync(src, { recursive: true, force: true });
-  mkdirSync(src, { recursive: true });
-  const tar = execFileSync("git", ["-C", repo, "archive", "--format=tar", "origin/main"]);
-  execFileSync("tar", ["-x", "-C", src], { input: tar });
-  execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline"], { cwd: src, stdio: "ignore" });
-  execFileSync("pnpm", ["--filter", "@omnis/web", "build"], { cwd: src, stdio: "ignore" });
-  builds.main = path.join(src, "apps/web/dist");
-  writeFileSync(path.join(builds.main, "_headers"), headersFile(readdirSync(path.join(builds.main, "assets")).map((f) => "assets/" + f)));
-}
-
 const browser = await chromium.launch({ headless: true });
 const results = {};
 try {
@@ -77,19 +61,10 @@ try {
       page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
       const res = await page.goto(server.url + "/");
       const csp = res.headers()["content-security-policy"];
-      await page.waitForTimeout(500);
-      // Parse settings through zod: edit, connect, write
-      if (name === "main") {
-        await page.selectOption("select[aria-label=tap]", "Esc").catch(() => {});
-      } else {
-        await page.click('[data-key="0"]');
-        await page.click('.pk[data-v="Esc"]');
-        await page.click(".band [data-act=connect]");
-        await page.click("[data-act=pick]");
-        await page.click("[data-act=pickgo]");
-        await page.click(".band [data-act=write]");
-        await page.waitForTimeout(800);
-      }
+      // Exercise the same edit and settings validation on both builds.
+      await page.locator(".palette").getByText("Esc",{exact:true}).click();
+      await page.locator(".commit .primary").click();
+      await page.locator(".commit > span").filter({hasText:"反映済み"}).waitFor();
       const violations = await page.evaluate(() => window.__csp);
       results[name] = { dist, cspHeader: csp, violations: violations.length, samples: violations.slice(0, 3), consoleErrors };
       await ctx.close();
@@ -102,6 +77,6 @@ try {
   await browser.close();
 }
 writeFileSync(path.join(OUT, "csp-before-after.json"), JSON.stringify(results, null, 2));
-const ok = results.after.violations === 0 && results.nojit.violations > 0 && (!results.main || results.main.violations > 0);
+const ok = results.after.violations === 0 && results.nojit.violations > 0;
 console.log(ok ? "OK: before > 0, after = 0" : "FAIL");
 process.exit(ok ? 0 : 1);

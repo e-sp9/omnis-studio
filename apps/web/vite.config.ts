@@ -30,9 +30,7 @@ export default defineConfig({
   build: {
     // Never inline assets as data: URLs; the CSP allows files from this site only
     assetsInlineLimit: 0,
-    // The polyfill fetches preloads with fetch(), which the CSP does not
-    // allow (no connect-src). Every browser that can run the studio
-    // supports modulepreload natively.
+    // Studio targets browsers with native modulepreload support.
     modulePreload: { polyfill: false },
   },
 });

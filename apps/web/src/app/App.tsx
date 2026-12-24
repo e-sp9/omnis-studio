@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { battery, decode, modes, pending, unitKey } from "@omnis/core";
 import { layerNames } from "@omnis/ui/proof";
 import { useStudio, type Studio } from "./useStudio";
-import { changeText } from "./text";
+import { changeText, unsupported, writeNotice } from "./text";
 import { Stage } from "./Stage";
 import { Dots, Icon } from "./Marks";
 import { Inspector, Toggle } from "./Inspector";
@@ -46,6 +46,7 @@ function Device({ st }: { st: Studio }) {
         <section className="popover">
           <h3>Omnis REV.0</h3>
           <p>仮想キーボードで操作を試せます。実機には反映されません。</p>
+          {!st.supported && <p>{unsupported}</p>}
           {linked && (
             <>
               <label>
@@ -164,8 +165,9 @@ function Footer({ st }: { st: Studio }) {
     const timer = setTimeout(() => act.set({ ioMsg: "", note: "", hint: "" }), 4000);
     return () => clearTimeout(timer);
   }, [ui.ioMsg, ui.note, ui.hint]);
-  const status =
-    s.failure?.reason || (ui.otherTab ? "別のタブで設定が変わりました。" : ui.ioMsg || ui.note || ui.hint);
+  const status = ui.otherTab
+    ? "別のタブで設定が変わりました。"
+    : writeNotice(s, ui.ioMsg || ui.note || ui.hint) || (!st.supported && unsupported);
   return (
     <footer>
       <div className="history">

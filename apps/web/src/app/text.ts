@@ -5,10 +5,21 @@ import {
   type Device,
   type Settings,
   type Unit,
+  type SyncState,
 } from "@omnis/core";
 import { bindingText, layerNames } from "@omnis/ui/proof";
 
-// What a change reads as in the band, e.g. "Q → Esc"
+export const unsupported = "このブラウザでは実機に接続できません。WebHID と WebUSB がなくてもデモは使えます。";
+
+export function writeNotice(s: SyncState, message: string) {
+  if (s.failure) return s.failure.reason;
+  if (message) return message;
+  if (s.attached && s.mode === "live" && s.held)
+    return "「変更を反映」を押すと、次の変更からすぐに反映します。";
+  return "";
+}
+
+// A row in the list of pending changes, e.g. "Q → Esc"
 export function changeText(u: Unit, before: Settings, after: Settings) {
   switch (u.kind) {
     case "mode":
@@ -79,8 +90,3 @@ export function rollbackText(cause: Cause | undefined): { reason: string; advice
       return { reason: "更新が止まりました。", advice: "" };
   }
 }
-
-export const hhmm = (t: number) => {
-  const d = new Date(t);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};

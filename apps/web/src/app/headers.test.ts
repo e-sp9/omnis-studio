@@ -8,6 +8,7 @@ describe("response headers", () => {
     expect(cspValue).not.toMatch(/unsafe-|data:|https?:|\*/);
     for (const [name, , why] of csp) expect([name, why.length > 10]).toEqual([name, true]);
     expect(cspValue).toContain("frame-ancestors 'none'");
+    expect(cspValue.split("; ")).toContain("connect-src 'self'");
   });
   it("keeps WebHID and WebUSB open for this origin", () => {
     expect(permissions).toContainEqual(["hid", "(self)"]);

@@ -329,7 +329,13 @@ export function Stage({ st }: { st: Studio }) {
                 data-part={id}
                 data-key={key?.id}
                 style={flat ? flatStyle(id) : undefined}
-                aria-label={title}
+                aria-label={
+                  id === "ball" && id === sel
+                    ? title + (s.draft.pointer.swap ? " · YX" : " · XY")
+                    : text && !title.includes(text)
+                      ? text + " · " + title
+                      : title
+                }
                 title={title}
                 aria-pressed={id === sel}
                 tabIndex={!fw && (sel ?? 13) === id ? 0 : -1}

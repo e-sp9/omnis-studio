@@ -82,7 +82,7 @@ export function readSettingsFile(text: string, bytes = new TextEncoder().encode(
   try {
     data = JSON.parse(body);
   } catch {
-    return { ok: false, reason: "JSON として読み取れません。Web Studio の「ファイルに保存」で書き出したファイルを選んでください。" };
+    return { ok: false, reason: "JSON として読み取れません。Web Studio の「書き出す」で保存したファイルを選んでください。" };
   }
   const r = settingsSchema.safeParse(data);
   if (!r.success) return { ok: false, reason: reason(r.error.issues[0] as Issue, data) };

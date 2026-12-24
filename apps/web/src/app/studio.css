@@ -535,7 +535,7 @@ main {
     inset 0 0 0 1px #ccc;
 }
 .flat .part:not(:disabled):hover {
-  background: var(--muted);
+  background: #646462;
   color: white;
 }
 .flat .part[aria-pressed="true"] {
@@ -1359,20 +1359,27 @@ progress::-moz-progress-bar {
     gap: 14px;
   }
   .units {
-    bottom: -1%;
+    bottom: 1px;
   }
   .units > div {
     font-size: 10px;
     gap: 4px;
+  }
+  .units > div:not(.current) {
+    color: var(--ink);
   }
   .firmware {
     margin-top: 15px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  progress::-webkit-progress-value {
+    transition: none;
+  }
   *,
   *::before,
   *::after {
+    animation: none !important;
     transition: none !important;
   }
 }

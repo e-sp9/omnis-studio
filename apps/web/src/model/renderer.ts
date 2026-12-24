@@ -1,5 +1,5 @@
 import type { Pose } from "./camera";
-import packed from "./rev0.mesh?raw";
+import modelUrl from "./rev0.bin?url";
 import { keys } from "@omnis/core";
 
 // REV.0 in mm, +Y away from the typist, +Z up. See /licenses/omnis-rev0.txt.
@@ -14,10 +14,11 @@ type Part = {
   pos: number[];
   rot: number[];
 };
-type Model = { meshes: Record<string, [string, string, string]>; parts: Part[] };
+type Model = { stl: Record<string, string>; meshes: Record<string, [string, string, string]>; parts: Part[] };
 const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-export async function unpack(): Promise<Model> {
-  const stream = new Blob([decode(packed)]).stream().pipeThrough(new DecompressionStream("gzip"));
+export async function unpack(response: Response): Promise<Model> {
+  if (!response.ok || !response.body) throw Error("REV.0 model unavailable");
+  const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
   return new Response(stream).json();
 }
 export type Target = number | "dial" | "ball";
@@ -93,9 +94,9 @@ function program(gl: WebGLRenderingContext) {
   return p;
 }
 export async function renderer(canvas: HTMLCanvasElement) {
-  const { meshes, parts } = await unpack();
   const gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: false });
   if (!gl) throw Error("WebGL");
+  const { meshes, parts } = await unpack(await fetch(modelUrl));
   const bezel = parts.find((part) => part.name === "right_ball_bezel")!;
   const ball = parts.find((part) => part.kind === "ball")!;
   const aperture = bezel.pos.map((v, i) => v - ball.pos[i]) as [number, number, number];

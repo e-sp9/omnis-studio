@@ -148,7 +148,6 @@ export function useStudio() {
 
   const linked = ui.conn === "device" && snap.device.link !== "未接続";
   const supported = ui.browser === "auto" ? backend.supported() : ui.browser === "ok";
-  const kb = backend.kind === "mock" ? "仮想キーボード" : "キーボード";
 
   // Restored edits are rebased when the demo keyboard attaches.
   useEffect(() => {
@@ -274,8 +273,6 @@ export function useStudio() {
       setUI({ view: v, overlay: null, capture: false });
     },
     connect: () => void connect(),
-    requestConnect: () => void connect(),
-    trial: () => startTrial(),
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
       const left = pending(sRef.current).length;
@@ -474,7 +471,7 @@ export function useStudio() {
     };
   });
 
-  return { ui, s, snap, linked, supported, kb, reduce, act };
+  return { ui, s, snap, linked, supported, reduce, act };
 }
 
 export type Studio = ReturnType<typeof useStudio>;

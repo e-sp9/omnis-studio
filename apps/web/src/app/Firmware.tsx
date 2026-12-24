@@ -1,7 +1,7 @@
 import { faults, updateBlock, type Device } from "@omnis/core";
 import { backend } from "../sources";
 import type { Studio } from "./useStudio";
-import { blockText, rollbackText } from "./text";
+import { blockText, rollbackText, unsupported } from "./text";
 import { Dots, Icon } from "./Marks";
 const scenarios = [
   "正常",
@@ -58,7 +58,8 @@ export function Firmware({ st }: { st: Studio }) {
   return (
     <aside className="inspector firmware" aria-label="ファームウェアの更新">
       <div className="eyebrow">FIRMWARE</div>
-      <h2 role="status">{message}</h2>
+      <h2 aria-live="polite">{message}</h2>
+      {!st.supported && <p>{unsupported}</p>}
       <div className="versions">
         v{u.version}{" "}
         {!done && (
@@ -76,7 +77,7 @@ export function Firmware({ st }: { st: Studio }) {
       )}
       <ol>
         {["接続を確認", "更新を開始", "左手に書き込む", "右手とワイヤレスで同期", "完了"].map((text, i) => (
-          <li key={text} className={step === i ? "now" : i < step ? "past" : ""}>
+          <li key={text} aria-current={step === i ? "step" : undefined} className={step === i ? "now" : i < step ? "past" : ""}>
             {i < step || done ? <Icon name="check" /> : <span>0{i + 1}</span>}
             {text}
           </li>

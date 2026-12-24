@@ -33,6 +33,6 @@ export const backend: Backend = {
   kind: "mock",
   transport: mock,
   mock,
-  supported: () => "hid" in navigator && "usb" in navigator,
+  supported: () => "hid" in navigator && navigator.hid != null && "usb" in navigator && navigator.usb != null,
   release: async () => parseRelease(sampleRelease),
 };

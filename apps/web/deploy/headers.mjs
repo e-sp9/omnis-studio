@@ -10,6 +10,7 @@ export const csp = [
   ["script-src", ["'self'"], "The bundle and theme-init.js, both files on this site. No inline script and no eval: zod runs with jitless."],
   ["style-src", ["'self'"], "One stylesheet on this site. React sets the few dynamic styles through the CSSOM, which this directive does not restrict."],
   ["img-src", ["'self'"], "The SVG favicon is served from this site."],
+  ["connect-src", ["'self'"], "The WebGL renderer fetches the REV.0 model from this site."],
   ["font-src", ["'self'"], "Geist and IBM Plex Mono, served from this site."],
   ["base-uri", ["'none'"], "The page has no <base>; an injected one could redirect relative URLs."],
   ["form-action", ["'none'"], "Nothing is submitted anywhere."],
