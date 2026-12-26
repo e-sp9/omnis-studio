@@ -32,7 +32,7 @@ export function changeText(u: Unit, before: Settings, after: Settings) {
       return u.layer === 0 ? t : `${layerNames[u.layer]}: ${t}`;
     }
     case "dial":
-      return `ダイヤル（${{ normal: "そのまま回す", shift: "左手の親指キーを押しながら", nav: "右手の親指キーを押しながら" }[u.slot]}）: ${before.dial[u.slot]} → ${after.dial[u.slot]}`;
+      return `ドラム（${{ normal: "そのまま回す", shift: "左手の親指キーを押しながら", nav: "右手の親指キーを押しながら" }[u.slot]}）: ${before.dial[u.slot]} → ${after.dial[u.slot]}`;
     case "pointer":
       return {
         angle: "トラックボールの向き",
@@ -51,7 +51,7 @@ export function blockText(code: Block, d: Device) {
     case "same-version":
       return "左右とも最新のバージョンです。";
     case "no-usb":
-      return "左手（ダイヤルのある側）に USB-C ケーブルをつないでください。つなぐと自動で次に進みます。";
+      return "左手（ドラムのある側）に USB-C ケーブルをつないでください。つなぐと自動で次に進みます。";
     case "charge-only":
       return "このケーブルではデータを送れません。充電専用のケーブルのようです。データ通信できる USB-C ケーブルに替えてください。";
     case "battery": {

@@ -233,7 +233,7 @@ export function Tray() {
           </button>
         </div>
         <p className={`t-msg${shown?.kind === "error" ? " is-error" : ""}`} role={shown?.kind === "error" ? "alert" : "status"}>
-          {shown ? shown.text : "Web Studio の「書き出す」で保存した JSON を読み込むと、配列、ダイヤル、トラックボールの設定が HUD の図に反映されます。"}
+          {shown ? shown.text : "Web Studio の「書き出す」で保存した JSON を読み込むと、配列、ドラム、トラックボールの設定が HUD の図に反映されます。"}
         </p>
       </section>
 

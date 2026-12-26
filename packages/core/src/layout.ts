@@ -15,13 +15,23 @@ export interface Key {
   rotation: number;
   turn: number;
 }
-export const dial = { u: 2.5, v: 22.5, diameter: 20.4 };
+export const dial = {
+  u: 0,
+  v: -11,
+  diameter: 30.4,
+  width: 8.4,
+  axisDepth: 6.8,
+};
 export const ball = { x: 76.5, y: -18, z: 43.5, diameter: 55 };
-const stagger = [-14, -8, 0, -1.5, -0.5];
+// params.py: stagger offsets the home row. The pitch deltas apply
+// symmetrically to the front and rear rows, never to the home position.
+const stagger = [-12.6, -8, 0, -3.1, -3.75];
+const rowPitch = [16.8, 17, 17, 16.85, 16.85];
+const columnOffset = [0, 0, 0, 0, -0.15];
 const extras = [
-  ["click1", 7, 1.5, 180, 1.75],
-  ["click2", 7, -16.4, 180, 1.75],
-  ["voice", -16, 1.5, 180, 1],
+  ["click1", 16.1, -5.65, 90, 1.75, 180],
+  ["click2", -16.1, -5.65, 90, 1.75],
+  ["voice", 0, 18, 0, 1],
   ["thumb2", 43.3, -24.5, -5.5, 1],
   ["space", 64, -25.5, -11, 1.25],
   ["thumb3", 24.3, -26.5, 0, 1],
@@ -38,8 +48,14 @@ export const keys = Array.from({ length: 39 }, (_, id): Key => {
       ? 9 - (id % 10)
       : id % 10
     : id - (right ? 34 : 30);
-  const [name, u, v, rotation, units] = alpha
-    ? ([`c${col}r${row}`, 17 * col, stagger[col] + 17 * row, 0, 1] as const)
+  const [name, u, v, rotation, units, turn = 0] = alpha
+    ? ([
+        `c${col}r${row}`,
+        17 * col + columnOffset[col],
+        17 + stagger[col] + rowPitch[col] * (row - 1),
+        0,
+        1,
+      ] as const)
     : extras[id - 30];
   return {
     id,
@@ -52,9 +68,9 @@ export const keys = Array.from({ length: 39 }, (_, id): Key => {
     v,
     rotation,
     units,
-    width: name === "voice" ? 14 : 17 * units - 0.5,
-    depth: name === "voice" ? 14 : 16.5,
-    turn: name.startsWith("click") ? -90 : 0,
+    width: 17 * units - 0.5,
+    depth: 16.5,
+    turn,
   };
 });
 // The cup's positive u axis points left when viewed from outside.
@@ -71,7 +87,7 @@ export const ballOnDrawing = { x: 190, y: 52, r: ball.diameter / 2 } as const;
 export function project(k: Key) {
   const right = k.side === "R";
   return k.plane === "corner"
-    ? { ...projectCorner(k), angle: 180 - k.rotation }
+    ? { ...projectCorner(k), angle: k.rotation }
     : {
         x: right ? 304 - k.u : 12 + k.u,
         y: 47 - k.v,

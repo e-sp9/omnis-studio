@@ -508,6 +508,14 @@ main {
 .board-area .ball:focus-visible {
   border-radius: 50%;
 }
+.board-area:not(.flat, .inspect) .part:not(.cap):focus-visible::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: #c8141b;
+}
 .board-area .cap:focus-visible .legend::before,
 .board-area.inspect .cap:focus-visible::before,
 .board-area .part:not(.cap):focus-visible {
@@ -523,9 +531,9 @@ main {
 .board-area .cap[aria-pressed="true"] .legend::after {
   content: "";
   position: absolute;
-  left: calc(50% - 5px);
-  top: calc(50% + 0.65em);
-  width: 10px;
+  left: calc(50% - 4px);
+  top: calc(50% + 0.55em);
+  width: 8px;
   height: 2px;
   background: #fff;
   box-shadow: 0 0 0 1px #111;
@@ -560,8 +568,9 @@ main {
   filter: drop-shadow(0 1px 2px #0006);
 }
 .dial .axis {
-  width: 155%;
-  height: 200%;
+  width: 92%;
+  height: 100%;
+  scale: 1 1.8;
 }
 .flat canvas {
   display: none;
@@ -594,6 +603,15 @@ main {
 .flat .part.ball {
   border-radius: 50%;
 }
+.flat .part.dial {
+  background-image: repeating-linear-gradient(transparent 0 3px, currentColor 3px 4px);
+  background-size: 70% 87%;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.flat .part.dial[aria-pressed="true"] {
+  background-image: none;
+}
 .inspector {
   border-left: 1px solid var(--line);
   background: var(--surface);
@@ -622,7 +640,7 @@ main {
 }
 .letter:has(+ div) {
   max-width: 48%;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .eyebrow,
 .fw-title span,
@@ -638,6 +656,7 @@ h2 {
 }
 .identity h2 {
   font-size: 15px;
+  text-wrap: balance;
   margin-top: 4px;
   font-weight: 500;
   letter-spacing: 0;
@@ -904,7 +923,11 @@ kbd {
   margin-block: 1.15vh;
 }
 .wheel-setting {
-  margin: 2.8vh 0;
+  margin: 2.1vh 0;
+}
+.wheel-setting p {
+  margin-top: 6px;
+  font-size: 12px;
 }
 h3 {
   font-size: 14px;

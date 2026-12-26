@@ -20,7 +20,7 @@ import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout } from "./visual.mjs";
-import { checkIndicators, inspectionArrows, keyboard, targetSizes } from "./accessibility.mjs";
+import { checkIndicators, inspectionArrows, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
@@ -149,7 +149,8 @@ try {
         }
         await layers(page, "3d");
         await page.locator(".camera").getByText("立体").click();
-        await page.locator(".board-area.inspect").waitFor();
+        await inspect(page, "profile", 39);
+        await layers(page, "profile");
         await page.locator(".camera").getByText("俯瞰").click();
         await page.locator(".cap").first().waitFor();
         await page.locator(".theme").click();
@@ -190,6 +191,13 @@ try {
     await check("3D arrow navigation in profile and detail", {}, async (page) => {
       await open(page, "3d");
       await inspectionArrows(page);
+    });
+    await check("390×844 arrows reach all 41 targets without losing focus", { viewport: { width: 390, height: 844 } }, async (page) => {
+      await open(page, "3d");
+      for (const mode of ["俯瞰", "立体", "2D"]) {
+        await page.locator(".camera").getByText(mode).click();
+        await traverseBoard(page);
+      }
     });
     await check("non-text contrast", {}, async (page) => {
       await open(page, "3d");
@@ -399,6 +407,7 @@ async function inspect(page, state, legends = 0) {
   const { width, height } = page.viewportSize();
   const id = `${width}x${height}-${state}`;
   await page.mouse.move(0, 0);
+  await page.locator('.board-area.flat, .board-area[data-settled="true"]').waitFor();
   await page.evaluate(async () => {
     window.scrollTo(0, 0);
     document.querySelector(".inspector").scrollTop = 0;

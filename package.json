@@ -6,6 +6,7 @@
     "web": "pnpm --filter @omnis/web dev",
     "desktop": "pnpm --filter @omnis/desktop dev",
     "desktop:app": "pnpm --filter @omnis/desktop tauri dev",
+    "build": "pnpm -r build",
     "check": "pnpm -r typecheck && pnpm -r test",
     "web:verify": "pnpm --filter @omnis/web build && pnpm --filter @omnis/web run verify",
     "desktop:verify": "pnpm --filter @omnis/desktop build && pnpm --filter @omnis/desktop run verify",

@@ -117,7 +117,7 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
       </div>
       <div className="band h-band">
         <span className="h-item" data-info="dial">
-          <span className="btag">DIAL</span>
+          <span className="btag">DRUM</span>
           {st.dial.normal}
           <small>Shift</small>
           {st.dial.shift}

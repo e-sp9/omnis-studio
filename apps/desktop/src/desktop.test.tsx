@@ -75,7 +75,7 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
     expect(base).toContain("case-charcoal");
     expect(base).toContain("<b>omnis.json</b> · " + a.changes + " か所");
     expect(base).toContain("WIN");
-    expect(base).toMatch(/DIAL<\/span>音量<small>Shift<\/small>縦スクロール<small>Nav<\/small>横スクロール/);
+    expect(base).toMatch(/DRUM<\/span>音量<small>Shift<\/small>縦スクロール<small>Nav<\/small>横スクロール/);
     expect(base).toContain("-20° · ×1.60 · 自動クリック なし · 左右逆");
     expect(base).toContain("Win+Space");
     // Layer 03 is now held on Space; the drawing marks that key
@@ -121,8 +121,8 @@ describe("files the desktop app refuses, with the reason", () => {
     [withValue((s) => (s.layers[3][37].tap = 42)), "Nav レイヤーの右手 · 親指 · 中央 1u のキーで、短く押したときの割り当て「42」は使えません。"],
     [withValue((s) => (s.layers[0][0].macro = "x")), "Base レイヤーの既定で Q があるキーに Omnis の設定にない項目「macro」があります。"],
     [withValue((s) => (s.extra = true)), "Omnis の設定にない項目「extra」があります。"],
-    [withValue((s) => (s.dial.shift = "zoom")), "Shift を押しながらダイヤルを回したときの動き「zoom」は使えません。"],
-    [withValue((s) => delete s.dial), "ダイヤルの設定（dial）がありません。"],
+    [withValue((s) => (s.dial.shift = "zoom")), "Shift を押しながらドラムを回したときの動き「zoom」は使えません。"],
+    [withValue((s) => delete s.dial), "ドラムの設定（dial）がありません。"],
     [withValue((s) => (s.pointer.gain = 5000)), "トラックボールの速さ（gain）が範囲外か、形式が違います（5000）。"],
     [withValue((s) => (s.pointer.autoClickMs = 1.5)), "トラックボールの自動クリックの時間（autoClickMs）が範囲外か、形式が違います（1.5）。"],
     [withValue((s) => (s.pointer.swap = "yes")), "トラックボールの縦と横の入れ替え（swap）が範囲外か、形式が違います（yes）。"],
@@ -132,8 +132,8 @@ describe("files the desktop app refuses, with the reason", () => {
     [withValue((s) => delete s.version), "形式のバージョン（version）が書かれていません。読み込めるのは version 1 のファイルです。"],
     [withValue((s) => delete s.layers), "レイヤー（layers）が書かれていません。"],
     [withValue((s) => delete s.layers[0][0].hold), "Base レイヤーの既定で Q があるキーに、押し続けたときの割り当て（hold）がありません。"],
-    [withValue((s) => delete s.dial.nav), "Nav レイヤーでダイヤルを回したときの動き（nav）が書かれていません。"],
-    [withValue((s) => (s.dial.normal = "zoom")), "ダイヤルを回したときの動き「zoom」は使えません。"],
+    [withValue((s) => delete s.dial.nav), "Nav レイヤーでドラムを回したときの動き（nav）が書かれていません。"],
+    [withValue((s) => (s.dial.normal = "zoom")), "ドラムを回したときの動き「zoom」は使えません。"],
     [withValue((s) => delete s.pointer.gain), "トラックボールの速さ（gain）が書かれていません。"],
   ];
   it.each(cases)("%#", (text, reason) => {

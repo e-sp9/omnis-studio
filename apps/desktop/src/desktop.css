@@ -508,7 +508,7 @@ body {
    be wider, the trackball text shortens with an ellipsis (full in its title) */
 .h-band {
   flex: none;
-  gap: 14px;
+  gap: 11px;
   padding: 8px 12px 8px 6px;
   white-space: nowrap;
 }

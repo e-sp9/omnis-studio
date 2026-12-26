@@ -1,6 +1,7 @@
 import type { Pose } from "./camera";
 import modelUrl from "./rev0.bin?url";
-import { keys } from "@omnis/core";
+import { clip, picking } from "./picking";
+import { dial } from "@omnis/core";
 
 // REV.0 in mm, +Y away from the typist, +Z up. See /licenses/omnis-rev0.txt.
 // Meshes: gzip JSON, little-endian Q8 positions, snorm8 normals, uint16 triangles.
@@ -14,7 +15,12 @@ type Part = {
   pos: number[];
   rot: number[];
 };
-type Model = { stl: Record<string, string>; meshes: Record<string, [string, string, string]>; parts: Part[] };
+type Model = {
+  heights: Record<string, number>;
+  stl: Record<string, string>;
+  meshes: Record<string, [string, string, string]>;
+  parts: Part[];
+};
 const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export async function unpack(response: Response): Promise<Model> {
   if (!response.ok || !response.body) throw Error("REV.0 model unavailable");
@@ -30,6 +36,7 @@ export type Params = {
   press: number;
   active: Side | null;
   hover: Target | null;
+  settled: boolean;
 };
 const vertex = `
 attribute vec3 position, normal;
@@ -49,6 +56,7 @@ uniform vec3 pigment;
 uniform float material;
 
 void main(){
+  if(material<0.){gl_FragColor=vec4(pigment,1.);return;}
   vec3 N=normalize(n);
   vec3 L=normalize(vec3(-.18,.62,.92));
   float sky=.5+.5*N.y;
@@ -96,9 +104,16 @@ function program(gl: WebGLRenderingContext) {
 export async function renderer(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext("webgl", { alpha: true, antialias: true, preserveDrawingBuffer: false });
   if (!gl) throw Error("WebGL");
-  const { meshes, parts } = await unpack(await fetch(modelUrl, { signal: AbortSignal.timeout(10_000) }));
+  const { meshes, parts, heights } = await unpack(
+    await fetch(modelUrl, { signal: AbortSignal.timeout(10_000) }),
+  );
   const bezel = parts.find((part) => part.name === "right_ball_bezel")!;
   const ball = parts.find((part) => part.kind === "ball")!;
+  const wheel = parts.find((part) => part.kind === "dial")!;
+  // Local +Y points out of the module, +Z runs along the drum axis.
+  const rim = wheel.pos.map(
+    (v, i) => v + (wheel.rot[i + 3] * dial.diameter) / 2 + (wheel.rot[i + 6] * dial.width) / 2,
+  );
   const aperture = bezel.pos.map((v, i) => v - ball.pos[i]) as [number, number, number];
   const p = program(gl);
   const uniform = (name: string) => gl.getUniformLocation(p, name);
@@ -131,7 +146,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
       },
     ]),
   );
-  function draw({ pose, selected, white, lit, press, active, hover }: Params, area: HTMLElement) {
+  const hit = picking(gl);
+  let clipped = "";
+  function draw({ pose, selected, white, lit, press, active, hover, settled }: Params, area: HTMLElement) {
     if (!gl) return;
     const width = area.clientWidth,
       height = area.clientHeight;
@@ -143,109 +160,140 @@ export async function renderer(canvas: HTMLCanvasElement) {
       canvas.width = w;
       canvas.height = h;
     }
-    gl.viewport(0, 0, w, h);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const mm = Math.min(width / 274, height / 147) * pose.zoom;
+
+    const close = Math.abs(pose.pan);
+    const mm = (1 - close) * Math.min(width / 274, height / 147) + (close * Math.min(width, height)) / 93;
     const cp = Math.cos(rad(pose.pitch)),
       sp = Math.sin(rad(pose.pitch));
     gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
-    for (const part of parts) {
-      const { kind, id, side, name, rot, pos } = part;
-      const sign = side === "left" ? 1 : -1;
-      if (pose.pan * sign < -0.97) continue;
-      const yaw = rad(pose.yaw - sign * pose.spread);
-      const c = Math.cos(yaw),
-        s = Math.sin(yaw);
-      function rotate(x: number, y: number, z: number) {
-        const v = s * x + c * y;
-        return [c * x - s * y, cp * v + sp * z, -sp * v + cp * z];
-      }
-      const r = [
-        ...rotate(rot[0], rot[1], rot[2]),
-        ...rotate(rot[3], rot[4], rot[5]),
-        ...rotate(rot[6], rot[7], rot[8]),
-      ];
-      const o = rotate(pos[0] - sign * 54, pos[1] + 4, pos[2] - 43);
-      o[0] += pose.pan * 65 - sign * (65 + Math.max(0, -pose.pan * sign) * 73);
-      o[1] += Math.abs(pose.pan) * 3;
-      const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
-      const focus = target !== null && selected === target;
-      if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
-      if (target !== null) {
-        const node = area.querySelector<HTMLElement>(`[data-part="${target}"]`);
-        if (node) {
-          const key = keys[id],
-            z = key ? 8.5 : 0;
-          // Aim the overlay at the bezel aperture, not the buried sphere centre.
-          const offset = target === "ball" ? rotate(...aperture) : [0, 0, 0];
-          const x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
-            y = height / 2 - (o[1] + r[7] * z + offset[1]) * mm;
-          const a = key ? key.width : target === "ball" ? 45 : 19,
-            b = key ? key.depth : target === "ball" ? 45 : 12;
-          const halfW = key ? (Math.abs(r[0]) * a + Math.abs(r[3]) * b) / 2 : a / 2;
-          const halfH = key ? (Math.abs(r[1]) * a + Math.abs(r[4]) * b) / 2 : b / 2;
-          node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
-          node.style.width = 2 * halfW * mm + "px";
-          node.style.height = 2 * halfH * mm + "px";
-          if (key) {
-            const poly = [
-              [-1, -1],
-              [1, -1],
-              [1, 1],
-              [-1, 1],
-            ].map(
-              ([u, v]) =>
-                `${50 + (25 * (u * a * r[0] + v * b * r[3])) / halfW}% ${50 - (25 * (u * a * r[1] + v * b * r[4])) / halfH}%`,
-            );
-            node.style.clipPath = "polygon(" + poly.join(",") + ")";
+    const geometry = JSON.stringify([width, height, pose, selected, press]);
+    const interactive = !close && !area.classList.contains("updating") && !area.classList.contains("inspect");
+    const refresh =
+      interactive &&
+      settled &&
+      (geometry !== clipped || !area.querySelector<HTMLElement>(".cap")?.style.clipPath);
+    const paths = refresh ? hit.read(width, height, () => paint(true)) : null;
+    if (!interactive) clipped = "";
+    if (refresh) clipped = geometry;
+    gl.viewport(0, 0, w, h);
+    paint(false);
+    area.dataset.settled = String(settled);
+
+    function paint(ids: boolean) {
+      if (!gl) return;
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      for (const [index, part] of parts.entries()) {
+        const { kind, id, side, name, rot, pos } = part;
+        const sign = side === "left" ? 1 : -1;
+        if (pose.pan * sign < -0.97) continue;
+        const yaw = rad(pose.yaw - sign * pose.spread);
+        const c = Math.cos(yaw),
+          s = Math.sin(yaw);
+        function rotate(x: number, y: number, z: number) {
+          const v = s * x + c * y;
+          return [c * x - s * y, cp * v + sp * z, -sp * v + cp * z];
+        }
+        const r = [
+          ...rotate(rot[0], rot[1], rot[2]),
+          ...rotate(rot[3], rot[4], rot[5]),
+          ...rotate(rot[6], rot[7], rot[8]),
+        ];
+        const o = rotate(pos[0] - sign * 54, pos[1] + 4, pos[2] - 43);
+        // Centre on the actual aperture or rim. Leave the voice key visible above the drum.
+        const aim = side === "left" ? rim : bezel.pos;
+        const centre = rotate(aim[0] - sign * 54, aim[1] + 4, aim[2] - 43);
+        o[0] -= sign * 65 * (1 - pose.pan * sign) + centre[0] * close;
+        o[1] -= (centre[1] + (side === "left" ? 9 : 0)) * close;
+        const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
+        const focus = target !== null && selected === target;
+        if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
+        if (!ids && target !== null) {
+          const node = area.querySelector<HTMLElement>(`[data-part="${target}"]`);
+          if (node) {
+            const z = heights[name] ?? 0;
+            // Aim the overlay at the bezel aperture, not the buried sphere centre.
+            const offset =
+              target === "ball"
+                ? rotate(...aperture)
+                : target === "dial"
+                  ? rotate(rim[0] - pos[0], rim[1] - pos[1], rim[2] - pos[2])
+                  : [0, 0, 0];
+            const x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
+              y = height / 2 - (o[1] + r[7] * z + offset[1]) * mm;
+            node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
+            if (paths) {
+              clip(node, x, y, paths.get(index + 1) ?? []);
+            } else if (!interactive || !clipped) {
+              node.style.clipPath = "none";
+              node.style.width = (target === "ball" ? 45 : target === "dial" ? dial.width : 16) * mm + "px";
+              node.style.height =
+                (target === "ball" ? 45 : target === "dial" ? dial.diameter : 16) * mm + "px";
+            }
           }
         }
+        if (ids) {
+          gl.uniform1f(material, -1);
+          gl.uniform3f(pigment, target === null ? 0 : (index + 1) / 255, 0, 0);
+        } else {
+          const cap = kind === "key";
+          const red =
+            (focus && cap) || (kind === "lamp" && (lit || active === side)) || (kind === "dial" && focus);
+          const dark = kind === "dial" || kind === "lamp" || kind === "switch";
+          let tone = dark
+            ? kind === "dial"
+              ? 0.37
+              : 0.12
+            : white
+              ? cap
+                ? 0.932
+                : kind === "trim"
+                  ? 0.89
+                  : 0.85
+              : cap
+                ? 0.335
+                : kind === "trim"
+                  ? 0.28
+                  : 0.263;
+          if (white && cap && id >= 30 && id <= 32) tone += 0.08;
+          if (target !== null && target === hover) tone += white ? 0.04 : 0.041;
+          const color = red
+            ? [0.81, 0.065, 0.098]
+            : white && !dark
+              ? [tone, tone * 0.997, tone * 0.964]
+              : [tone * 0.97, tone, tone * 1.054];
+          gl.uniform3fv(pigment, color);
+          gl.uniform1f(
+            material,
+            cap
+              ? 1
+              : kind === "ball"
+                ? 2
+                : kind === "lamp"
+                  ? 3
+                  : kind === "plate"
+                    ? 5
+                    : kind === "trim"
+                      ? 6
+                      : 4,
+          );
+        }
+        gl.uniform3fv(origin, o);
+        gl.uniformMatrix3fv(rotation, false, r);
+        const mesh = models[name];
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.points.buf);
+        gl.vertexAttribPointer(position, 3, gl.SHORT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.normals.buf);
+        gl.vertexAttribPointer(normal, 3, gl.BYTE, true, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices.buf);
+        gl.drawElements(gl.TRIANGLES, mesh.indices.length / 2, gl.UNSIGNED_SHORT, 0);
       }
-      const cap = kind === "key";
-      const red = (focus && cap) || (kind === "lamp" && (lit || active === side)) || (kind === "dial" && focus);
-      const dark = kind === "dial" || kind === "lamp" || kind === "switch";
-      let tone = dark
-        ? kind === "dial"
-          ? 0.37
-          : 0.12
-        : white
-          ? cap
-            ? 0.932
-            : kind === "trim"
-              ? 0.89
-              : 0.85
-          : cap
-            ? 0.335
-            : kind === "trim"
-              ? 0.28
-              : 0.263;
-      if (white && cap && id >= 30 && id <= 32) tone += 0.08;
-      if (target !== null && target === hover) tone += white ? 0.04 : 0.041;
-      const color = red
-        ? [0.81, 0.065, 0.098]
-        : white && !dark
-          ? [tone, tone * 0.997, tone * 0.964]
-          : [tone * 0.97, tone, tone * 1.054];
-      gl.uniform3fv(pigment, color);
-      gl.uniform1f(
-        material,
-        cap ? 1 : kind === "ball" ? 2 : kind === "lamp" ? 3 : kind === "plate" ? 5 : kind === "trim" ? 6 : 4,
-      );
-      gl.uniform3fv(origin, o);
-      gl.uniformMatrix3fv(rotation, false, r);
-      const mesh = models[name];
-      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.points.buf);
-      gl.vertexAttribPointer(position, 3, gl.SHORT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.normals.buf);
-      gl.vertexAttribPointer(normal, 3, gl.BYTE, true, 0, 0);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices.buf);
-      gl.drawElements(gl.TRIANGLES, mesh.indices.length / 2, gl.UNSIGNED_SHORT, 0);
     }
   }
   return {
     draw,
     dispose() {
       buffers.forEach((b) => gl.deleteBuffer(b));
+      hit.dispose();
       gl.deleteProgram(p);
     },
   };

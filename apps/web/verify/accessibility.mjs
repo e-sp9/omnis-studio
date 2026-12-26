@@ -117,11 +117,11 @@ export async function checkIndicators(page, gate) {
         const rows = await page.evaluate(indicators);
         const board = rows.filter(({ name }) => name.startsWith("board "));
         const minimum = Math.min(...rows.map((r) => r.ratio));
-        gate(`${mode} ${theme} ${color} focus and selection >= 3:1`, board.length === 41 && minimum >= 3, {
+        gate(`${mode} ${theme} ${color} focus and selection >= 4.22:1`, board.length === 41 && minimum >= 4.22, {
           count: rows.length,
           board: board.length,
           minimum,
-          failures: rows.filter((r) => r.ratio < 3),
+          failures: rows.filter((r) => r.ratio < 4.22),
         });
       }
     }
@@ -243,12 +243,39 @@ export async function inspectionArrows(page) {
   for (const [selector, from, arrow, to] of [
     [".camera button:nth-child(2)", "13", "ArrowLeft", 12],
     [".camera button:nth-child(2)", "12", "ArrowUp", 2],
-    [".accessories button:last-child", "ball", "ArrowLeft", 32],
-    [".accessories button:first-child", "dial", "ArrowLeft", 14],
+    [".accessories button:last-child", "ball", "ArrowLeft", 31],
+    [".accessories button:first-child", "dial", "ArrowLeft", 30],
+    [".accessories button:first-child", "dial", "ArrowRight", 31],
+    [".accessories button:first-child", "dial", "ArrowUp", 32],
   ]) {
     await activate(page, selector);
-    const part = page.locator(`.inspect [data-part="${from}"]`);
+    const part = page.locator(`.board-area [data-part="${from}"]`);
     await part.press(arrow);
     await focus(page, `[data-key="${to}"][aria-pressed=true]`);
   }
+  await page.keyboard.press("ArrowDown");
+  await focus(page, '[data-part="dial"][aria-pressed=true]');
+}
+
+// Traverse both hands without refocusing the board between keystrokes.
+// The route crosses the enlarged ball and drum views as well as the split.
+export async function traverseBoard(page) {
+  await page.locator('[data-part="13"]').focus();
+  const visited = new Set(["13"]);
+  for (const [direction, count] of [
+    ["Right", 9], ["Down", 1], ["Left", 3], ["Up", 1], ["Right", 4],
+    ["Down", 1], ["Left", 9], ["Down", 1], ["Left", 3], ["Right", 3],
+    ["Left", 1], ["Up", 1], ["Left", 2], ["Up", 1], ["Right", 4],
+  ]) {
+    for (let i = 0; i < count; i++) {
+      await page.keyboard.press("Arrow" + direction);
+      const part = await page.evaluate(() => {
+        const stops = document.querySelectorAll('.part[tabindex="0"]');
+        if (stops.length === 1 && stops[0] === document.activeElement) return stops[0].dataset.part;
+      });
+      assert.ok(part, "Board lost its single focused tab stop on Arrow" + direction);
+      visited.add(part);
+    }
+  }
+  assert.equal(visited.size, 41);
 }

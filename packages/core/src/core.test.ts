@@ -14,6 +14,7 @@ import {
   combo,
   serviceGesture,
   wheel,
+  drumDirections,
   rotation,
   crc32,
   MockOmnisTransport,
@@ -48,13 +49,44 @@ function separate(a: Key, b: Key) {
   });
 }
 describe("layout", () => {
-  it("places Voice to the right of both clicks and the dial left of the cup center", () => {
-    const [click1, click2, voice] = keys.slice(30, 33).map(project);
-    expect(voice.x).toBeGreaterThan(click1.x);
-    expect(click1.x).toBe(120);
-    expect(click2.x).toBe(click1.x);
-    expect(voice.x).toBe(143);
-    expect(projectCorner(dial)).toEqual({ x: 124.5, y: 33.5 });
+  it("places the vertical clicks either side of the drum with a 1u voice key above", () => {
+    const [left, right, voice] = keys.slice(30, 33);
+    expect([left.name, right.name, voice.name]).toEqual([
+      "click1",
+      "click2",
+      "voice",
+    ]);
+    expect([left.turn, right.turn, voice.turn]).toEqual([180, 0, 0]);
+    expect(project(left)).toEqual({ x: 110.9, y: 61.65, angle: 90 });
+    expect(project(right)).toEqual({ x: 143.1, y: 61.65, angle: 90 });
+    expect(project(voice)).toEqual({ x: 127, y: 38, angle: 0 });
+    expect(projectCorner(dial)).toEqual({ x: 127, y: 67 });
+    for (const k of [left, right]) {
+      expect(k).toMatchObject({ width: 29.25, depth: 16.5, units: 1.75 });
+      expect(Math.abs(k.u - dial.u)).toBeGreaterThan(
+        (k.depth + dial.width) / 2,
+      );
+    }
+    expect(voice).toMatchObject({
+      width: 16.5,
+      depth: 16.5,
+      units: 1,
+      plane: "corner",
+    });
+    expect(voice.v - dial.v).toBeGreaterThan((voice.depth + dial.diameter) / 2);
+  });
+  it("matches the front, home and rear rows on both REV.0 decks", () => {
+    const rows = [
+      [-12.4, 4.4, 21.2],
+      [-8, 9, 26],
+      [0, 17, 34],
+      [-2.95, 13.9, 30.75],
+      [-3.6, 13.25, 30.1],
+    ];
+    for (const k of keys.slice(0, 30)) {
+      expect(k.u).toBeCloseTo([0, 17, 34, 51, 67.85][k.col], 10);
+      expect(k.v).toBeCloseTo(rows[k.col][k.row], 10);
+    }
   });
   it("maps 39 distinct positions in typing order", () => {
     expect(keys.map((k) => k.id)).toEqual(
@@ -67,16 +99,14 @@ describe("layout", () => {
       side: "R",
       row: 2,
       col: 4,
-      u: 68,
-      v: 33.5,
+      u: 67.85,
+      v: 30.1,
     });
     expect(keys[34]).toMatchObject({ width: 20.75, u: 64, rotation: -11 });
-    expect(keys[30]).toMatchObject({ width: 29.25, turn: -90 });
-    expect(keys[32]).toMatchObject({ width: 14, plane: "corner" });
   });
   it("fits the unfolded planes without overlapping rotated caps", () => {
     for (const a of keys) {
-      expect(a.u).toBeGreaterThanOrEqual(-16);
+      expect(a.u).toBeGreaterThanOrEqual(-16.1);
       expect(a.u).toBeLessThanOrEqual(68);
       expect(a.v).toBeGreaterThanOrEqual(-26.5);
       expect(a.v).toBeLessThanOrEqual(34);
@@ -126,6 +156,17 @@ describe("firmware", () => {
     expect(serviceGesture([25, 29, 38], 5000, false, true)).toBeNull();
     expect(combo({ ...s, mode: "Windows" }, 16, 13, 0)).toBe("Win+Space");
   });
+  it("preserves the firmware corner bindings on all layers", () => {
+    for (const layer of s.layers) {
+      expect(layer.slice(30, 33)).toEqual([
+        { tap: "Left", hold: "None" },
+        { tap: "Right", hold: "None" },
+        { tap: "Toggle", hold: "PTT" },
+      ]);
+    }
+    expect(resolve(s, 32)).toBe("Ctrl+Option+Space");
+    expect(resolve(s, 32, [], 300)).toBe("Ctrl+Option");
+  });
   it("maps motion and dial modifiers", () => {
     expect([16, 17, 18].map((i) => resolve(s, i, [], 0, 499))).toEqual([
       "Left",
@@ -138,6 +179,18 @@ describe("firmware", () => {
       "横スクロール",
       "音量",
     ]);
+    expect(drumDirections[wheel(s, [])]).toEqual({
+      pull: "下へ",
+      push: "上へ",
+    });
+    expect(drumDirections[wheel(s, [33])]).toEqual({
+      pull: "右へ",
+      push: "左へ",
+    });
+    expect(drumDirections[wheel(s, [37])]).toEqual({
+      pull: "音量が下がる",
+      push: "音量が上がる",
+    });
   });
   it("retains fractional motion", () => {
     const apply = rotation(s.pointer);
