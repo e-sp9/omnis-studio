@@ -30,7 +30,12 @@ export type BoardFirmware = {
 };
 
 // Where the parts sit on the unfolded drawing (mm, same frame as `project`)
-export const dialAt = { ...projectCorner(dial), r: dial.diameter / 2 };
+export const dialAt = {
+  ...projectCorner(dial),
+  width: dial.width,
+  // Length of the rim exposed above the corner frame.
+  height: 2 * Math.sqrt((dial.diameter / 2) ** 2 - dial.axisDepth ** 2),
+};
 export const ballAt = ballOnDrawing;
 
 // Smallest text the drawing aims for, in CSS px (the PROOF prototype at its
@@ -48,8 +53,9 @@ const order: Selection[] = ["dial", ...leftKeys.map((k) => k.id), "ball", ...rig
 const centre = (id: Selection) =>
   id === "dial" ? dialAt : id === "ball" ? ballAt : project(keys[id]);
 
-// The nearest part in the direction of an arrow key
-function neighbour(from: Selection, key: string): Selection | null {
+// Use the unfolded faces even during camera transitions. This keeps the
+// drum between the two clicks and below Voice at every angle.
+export function neighbour(from: Selection, key: string): Selection | null {
   const a = centre(from);
   const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
   if (!dir) return null;
@@ -62,8 +68,8 @@ function neighbour(from: Selection, key: string): Selection | null {
       dy = b.y - a.y;
     const along = dx * dir[0] + dy * dir[1],
       across = Math.abs(dx * dir[1] - dy * dir[0]);
-    if (along <= 1) continue;
-    const s = along + across * 2.2;
+    if (along <= Math.max(1, across / 2)) continue;
+    const s = Math.hypot(along, across) + across * 1.5;
     if (s < score) [best, score] = [id, s];
   }
   return best;
@@ -187,10 +193,12 @@ export function Board({
     const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold);
     const tap = fw ? "" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
-    const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (w - 2.6) / (0.56 * Math.max(tap.length, 1)));
-    const hs = Math.min(holdMax, (w - 2) / (0.56 * Math.max(hold.length, 1)));
-    const hy = h / 2 - 2.45,
-      ty = (hold ? -h * 0.14 : 0.2) + ts * 0.34;
+    const upright = angle === 90 ? "rotate(-90)" : undefined;
+    const tw = upright ? h : w, th = upright ? w : h;
+    const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (tw - 2.6) / (0.56 * Math.max(tap.length, 1)));
+    const hs = Math.min(holdMax, (tw - 2) / (0.56 * Math.max(hold.length, 1)));
+    const hy = th / 2 - 2.45,
+      ty = (hold ? -th * 0.14 : 0.2) + ts * 0.34;
     const isNew = !!fw && i < done;
     const lampKey = k.id === 34 || k.id === 38;
     const low = (k.id === 34 && lamp.lowLeft) || (k.id === 38 && lamp.lowRight);
@@ -223,7 +231,7 @@ export function Board({
         {held.includes(k.id) && <rect className="heldbar" x={-w / 2} y={-h / 2 - 2.4} width={w} height={1.3} />}
         {auto.includes(k.id) && <rect className="auto" x={-w / 2 - 1.3} y={-h / 2 - 1.3} width={w + 2.6} height={h + 2.6} />}
         {tap && (
-          <text className="t" fontSize={ts.toFixed(2)} y={ty.toFixed(2)}>
+          <text className="t" transform={upright} fontSize={ts.toFixed(2)} y={ty.toFixed(2)}>
             {tap}
           </text>
         )}
@@ -231,8 +239,8 @@ export function Board({
           <>
             {/* Not drawn; separates the two legends in the element's text */}
             {" "}
-            <path className="hl" d={`M${-w / 2 + 1.6} ${(hy - 3.6).toFixed(2)}H${w / 2 - 1.6}`} />
-            <text className="h" fontSize={hs.toFixed(2)} y={hy.toFixed(2)}>
+            <path className="hl" transform={upright} d={`M${-tw / 2 + 1.6} ${(hy - 3.6).toFixed(2)}H${tw / 2 - 1.6}`} />
+            <text className="h" transform={upright} fontSize={hs.toFixed(2)} y={hy.toFixed(2)}>
               {hold}
             </text>
           </>
@@ -284,13 +292,13 @@ export function Board({
           className="part"
           data-dial=""
           transform={`translate(${dialAt.x} ${dialAt.y})`}
-          {...interactive("dial", "ダイヤル。回したときの動きを変える")}
+          {...interactive("dial", "スクロールドラム。回したときの動きを変える")}
         >
-          <circle className="dial-body" r={dialAt.r} />
-          <circle className="dial-knurl" r="9.4" />
-          <path className="dial-mark" d="M0 -8.2v3.2" />
-          <rect className="ring" x="-12" y="-12" width="24" height="24" />
-          {dsel && marks(12.4, 12.4)}
+          <rect className="dial-body" x={-dialAt.width / 2} y={-dialAt.height / 2}
+            width={dialAt.width} height={dialAt.height} rx="1" />
+          <path className="dial-knurl" d="M0 -12V12" />
+          <rect className="ring" x="-5.6" y="-15" width="11.2" height="30" />
+          {dsel && marks(5.8, 15)}
         </g>
         {leftKeys.map((k, i) => keyCap(k, i, doneL))}
       </g>

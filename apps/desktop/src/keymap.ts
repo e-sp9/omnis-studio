@@ -18,7 +18,7 @@ function keyLabel(id: unknown) {
   const name = legend(base.layers[0][id].tap, base.mode);
   return name ? `既定で ${name} があるキー` : `${where(keys[id])} のキー`;
 }
-const dialSlot: Record<string, string> = { normal: "ダイヤルを回したとき", shift: "Shift を押しながらダイヤルを回したとき", nav: "Nav レイヤーでダイヤルを回したとき" };
+const dialSlot: Record<string, string> = { normal: "ドラムを回したとき", shift: "Shift を押しながらドラムを回したとき", nav: "Nav レイヤーでドラムを回したとき" };
 const pointerField: Record<string, string> = {
   cos: "向き（cos）",
   sin: "向き（sin）",
@@ -60,8 +60,8 @@ function reason(issue: Issue, data: unknown): string {
       if (missing) return `${layerLabel(p[1])}の${keyLabel(p[2])}に、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て（${String(p[3])}）がありません。`;
       return `${layerLabel(p[1])}の${keyLabel(p[2])}で、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て「${value}」は使えません。`;
     case "dial": {
-      if (p.length === 1) return "ダイヤルの設定（dial）がありません。";
-      const slot = dialSlot[String(p[1])] ?? "ダイヤルを回したとき";
+      if (p.length === 1) return "ドラムの設定（dial）がありません。";
+      const slot = dialSlot[String(p[1])] ?? "ドラムを回したとき";
       return missing ? `${slot}の動き（${String(p[1])}）が書かれていません。` : `${slot}の動き「${value}」は使えません。`;
     }
     case "pointer": {

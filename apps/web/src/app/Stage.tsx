@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ballOnDrawing, keys, pending, project } from "@omnis/core";
-import { ballAngle, dialAt, legend, where } from "@omnis/ui/proof";
+import { ballAngle, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
 import { detail, overview, profile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
@@ -16,6 +16,7 @@ const compact: Record<string, string> = {
   Right: "R",
   Middle: "M",
   Toggle: "Mic",
+  Mac: "Mac",
   Windows: "Win",
   None: "–",
   Bksp: "⌫",
@@ -51,8 +52,8 @@ function Axis({ st }: { st: Studio }) {
       strokeWidth="1"
     >
       {dial ? (
-        <g strokeWidth="3">
-          <path d="M-55 -32Q0 -59 55 -32l-9 -16M55 -32l-18 3M55 32Q0 59 -55 32l9 16M-55 32l18 -3" />
+        <g strokeWidth="6">
+          <path d="M0 -22V-85m-24 24 24-24 24 24M0 22V85m-24-24 24 24 24-24" />
         </g>
       ) : (
         <>
@@ -100,47 +101,17 @@ function centre(target: Target) {
 function flatStyle(target: Target) {
   const key = typeof target === "number" ? keys[target] : null;
   const { x, y } = centre(target);
-  const size = target === "ball" ? 51 : 18;
+  const angle = key ? project(key).angle : 0;
+  const width = key ? key.width - 1 : target === "ball" ? 51 : dialAt.width;
+  const height = key ? key.depth - 1 : target === "ball" ? 51 : dialAt.height;
   return {
-    transform: "translate(-50%, -50%)",
+    transform: `translate(-50%, -50%) rotate(${angle}deg)`,
     clipPath: "none",
     left: (x / 316) * 100 + "%",
     top: (y / 101) * 100 + "%",
-    width: ((key ? key.width - 1 : size) / 316) * 100 + "%",
-    height: ((key ? key.depth - 1 : size) / 101) * 100 + "%",
+    width: (width / 316) * 100 + "%",
+    height: (height / 101) * 100 + "%",
   };
-}
-function navigate(
-  e: KeyboardEvent<HTMLButtonElement>,
-  from: Target,
-  inspect: boolean,
-  select: (id: Target) => void,
-) {
-  const dir = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].indexOf(e.key);
-  if (dir < 0) return;
-  e.preventDefault();
-  const offset = dir % 2 ? 1 : -1;
-  // Detail and profile hide the other controls. Use the unfolded layout
-  // for the whole move, never a mix of projected and hidden DOM bounds.
-  const root = e.currentTarget.parentElement!;
-  function point(id: Target) {
-    if (inspect) return centre(id);
-    const b = root.querySelector<HTMLElement>(`[data-part="${id}"]`)!.getBoundingClientRect();
-    return b.width && b.height ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
-  }
-  const a = point(from);
-  if (!a) return;
-  let best = Infinity,
-    nearest: Target | null = null;
-  for (const id of targets) {
-    const b = point(id);
-    if (!b || id === from) continue;
-    const along = (dir < 2 ? b.x - a.x : b.y - a.y) * offset;
-    const across = Math.abs(dir < 2 ? b.y - a.y : b.x - a.x);
-    const score = Math.hypot(along, across) + across * 1.5;
-    if (along > (inspect ? 1 : 4) && score < best) [best, nearest] = [score, id];
-  }
-  if (nearest !== null) select(nearest);
 }
 export function Stage({ st }: { st: Studio }) {
   const { ui, s, act, snap, reduce } = st;
@@ -167,7 +138,7 @@ export function Stage({ st }: { st: Studio }) {
   const focused = sel === "dial" || sel === "ball";
   const requested = fw
     ? profile
-    : (angle ?? (camera === "profile" ? profile : focused ? detail(sel === "ball") : overview));
+    : (angle ?? (focused ? detail(sel === "ball") : camera === "profile" ? profile : overview));
   const target = useRef<Params>({
     pose: requested,
     white: false,
@@ -176,6 +147,7 @@ export function Stage({ st }: { st: Studio }) {
     press: 0,
     active: null,
     hover: null,
+    settled: false,
   });
   const redraw = () => {
     if (area.current && !area.current.classList.contains("flat")) view.current?.draw(target.current, area.current);
@@ -216,7 +188,6 @@ export function Stage({ st }: { st: Studio }) {
   }, [reduce]);
   useEffect(() => {
     setAngle(null);
-    setCamera((c) => (c === "flat" ? c : "top"));
   }, [sel, fw, ui.layer, ui.slot, s.draft]);
   const previous = useRef(sel);
   const lampOn = fw ? snap.update.stage === "done" : Date.now() - ui.lampAt < 2600;
@@ -245,6 +216,7 @@ export function Stage({ st }: { st: Studio }) {
         press: pressed.current,
         active: fw ? active : null,
         hover,
+        settled: t === 1,
       };
       redraw();
       if (t < 1) raf = requestAnimationFrame(frame);
@@ -254,11 +226,11 @@ export function Stage({ st }: { st: Studio }) {
   }, [
     flat,
     ready,
+    camera,
     requested.pitch,
     requested.yaw,
     requested.pan,
     requested.spread,
-    requested.zoom,
     sel,
     ui.caseColor,
     lampOn,
@@ -269,10 +241,9 @@ export function Stage({ st }: { st: Studio }) {
   const changes = pending(s);
   const select = (id: Target) => {
     setAngle(null);
-    setCamera((c) => (c === "flat" ? c : "top"));
     act.select(id);
   };
-  const inspect = !flat && (!!angle || camera === "profile" || focused);
+  const inspect = !flat && (!!angle || focused);
   useLayoutEffect(() => {
     const board = area.current!;
     const viewport = board.parentElement!;
@@ -343,7 +314,7 @@ export function Stage({ st }: { st: Studio }) {
                     (binding.hold !== "None" ? " / " + legend(binding.hold, s.draft.mode) : "")
                   : id === "ball"
                     ? "トラックボール"
-                    : "ホイール";
+                    : "スクロールドラム";
               const hold = ui.slot === "hold" && typeof sel === "number";
               const action =
                 binding &&
@@ -384,15 +355,18 @@ export function Stage({ st }: { st: Studio }) {
                   onPointerLeave={() => setHover(null)}
                   onClick={() => select(id)}
                   onKeyDown={(e) => {
-                    const moving =
-                      !flat && (current.current.pan !== 0 || current.current.pitch !== overview.pitch);
-                    if (!ui.capture) navigate(e, id, inspect || moving, select);
+                    if (ui.capture || !e.key.startsWith("Arrow")) return;
+                    e.preventDefault();
+                    const next = neighbour(id, e.key);
+                    if (next !== null) select(next);
                   }}
                 >
                   {key ? (
-                    <span className="legend">{text}</span>
-                  ) : flat ? (
-                    <Icon name={id === "ball" ? "ball" : "dial"} />
+                    <span className="legend" style={flat ? { rotate: `${-project(key).angle}deg` } : undefined}>
+                      {text}
+                    </span>
+                  ) : flat && id === "ball" && sel !== "ball" ? (
+                    <Icon name="ball" />
                   ) : null}
                   {id === sel && focused && <Axis st={st} />}
                 </button>
@@ -471,7 +445,7 @@ export function Stage({ st }: { st: Studio }) {
                 {(["dial", "ball"] as const).map((id) => (
                   <button key={id} aria-pressed={sel === id} onClick={() => select(id)}>
                     <Icon name={id} />
-                    {id === "dial" ? "ホイール" : "ボール"}
+                    {id === "dial" ? "ドラム" : "ボール"}
                   </button>
                 ))}
               </>

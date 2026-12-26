@@ -74,6 +74,11 @@ export async function edit(page, core, desktop) {
   expected.mode = "Windows";
   await page.locator('[data-part="dial"]').click();
   const wheels = page.locator(".wheel-setting");
+  assert.deepEqual(await wheels.locator("p").allTextContents(), [
+    "手前に引くと下へ、奥に押すと上へ",
+    "手前に引くと右へ、奥に押すと左へ",
+    "手前に引くと音量が下がる、奥に押すと音量が上がる",
+  ]);
   await wheels.first().getByText("横").click();
   await page.getByRole("button", { name: "変更前に戻す" }).click();
   assert.equal(await wheels.first().locator('[aria-pressed="true"]').textContent(), "縦");

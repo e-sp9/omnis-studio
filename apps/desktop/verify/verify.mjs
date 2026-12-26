@@ -840,7 +840,7 @@ function targetCheck() {
 
 async function geometry(page) {
   const want = core.keys.map((k) => ({ id: k.id, ...core.project(k), w: k.width, d: k.depth }));
-  const dial = { ...core.projectCorner(core.dial), r: core.dial.diameter / 2 };
+  const dial = core.projectCorner(core.dial);
   const got = await page.evaluate(() => {
     const keys = [...document.querySelectorAll(".board [data-key]")].map((g) => {
       const m = /translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)/.exec(g.getAttribute("transform"));
@@ -870,7 +870,8 @@ async function geometry(page) {
     return {
       homingOk,
       keys,
-      dial: { at: tr(d), r: +d.querySelector(".dial-body").getAttribute("r") },
+      dial: { at: tr(d), width: +d.querySelector(".dial-body").getAttribute("width"),
+        height: +d.querySelector(".dial-body").getAttribute("height") },
       ball: { at: tr(b), r: +b.querySelector("circle:nth-of-type(2)").getAttribute("r") },
       holdPx: hold.length ? Math.min(...hold) : null,
     };
@@ -895,7 +896,8 @@ async function geometry(page) {
     got.keys.filter((k) => k.side === "L").length === 21 &&
     got.dial.at[0] === dial.x &&
     got.dial.at[1] === dial.y &&
-    got.dial.r === dial.r &&
+    got.dial.width === 8.4 &&
+    Math.abs(got.dial.height - 2 * Math.sqrt(15.2 ** 2 - 6.8 ** 2)) < 1e-6 &&
     got.ball.r === core.ball.diameter / 2 &&
     got.ball.at[0] === core.ballOnDrawing.x &&
     got.ball.at[1] === core.ballOnDrawing.y &&

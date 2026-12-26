@@ -136,9 +136,9 @@ export function bindingText(b: Settings["layers"][number][number], mode: Mode) {
 const fingers = ["小指", "薬指", "中指", "人差し指", "人差し指の内側"];
 export function where(k: Key) {
   const side = k.side === "L" ? "左手" : "右手";
-  if (k.id === 30) return `${side} · コーナー面 · 上のクリックキー 1.75u`;
-  if (k.id === 31) return `${side} · コーナー面 · 下のクリックキー 1.75u`;
-  if (k.id === 32) return `${side} · コーナー面 · 音声入力キー 14 mm 角`;
+  if (k.id === 30) return `${side} · コーナー面 · 左のクリックキー 1.75u`;
+  if (k.id === 31) return `${side} · コーナー面 · 右のクリックキー 1.75u`;
+  if (k.id === 32) return `${side} · コーナー面 · 上段の音声入力キー 1u`;
   if (k.id >= 33)
     return `${side} · 親指 · ${k.units === 1.25 ? "内側（主親指）1.25u" : k.name === "thumb2" ? "中央 1u" : "外側 1u"}`;
   return `${side} · ${["下段", "中段", "上段"][k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { actions, defaults, dialActions, keys, type Settings } from "@omnis/core";
+import { actions, defaults, dialActions, drumDirections, keys, type Settings } from "@omnis/core";
 import { ballAngle, describe, groups, layerNames, paletteLabel, where } from "@omnis/ui/proof";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
@@ -102,7 +102,7 @@ function Palette({ st, id }: { st: Studio; id: number }) {
               .split(" · ")
               .slice(1, 3)
               .join("・")
-              .replace(/（.*?）| 1.*u| 14 mm 角/g, "")}
+              .replace(/（.*?）| 1.*u/g, "")}
           </h2>
         </div>
         <button className="bare" aria-label="選択を解除" onClick={() => act.set({ sel: null, capture: false })}>
@@ -280,8 +280,8 @@ function Accessory({ st }: { st: Studio }) {
         キーの編集に戻る
       </button>
       <div className="device-name">
-        <div className="eyebrow">{isBall ? "RIGHT  /  Ø55 MM" : "LEFT  /  35°"}</div>
-        <h2>{isBall ? "トラックボール" : "スクロールホイール"}</h2>
+        <div className="eyebrow">{isBall ? "RIGHT  /  Ø55 MM" : "LEFT  /  35°  /  Ø30.40 × 8.40 MM"}</div>
+        <h2>{isBall ? "トラックボール" : "スクロールドラム"}</h2>
       </div>
       {isBall ? (
         <>
@@ -334,7 +334,7 @@ function Accessory({ st }: { st: Studio }) {
           {(["normal", "shift", "nav"] as const).map((slot, i) => (
             <div className="wheel-setting" key={slot}>
               <h3>
-                {["そのまま回す", "左手の中央の親指キーを押しながら", "右手の中央の親指キーを押しながら"][i]}
+                {["そのまま回す", "Shift（左手の中央の親指キー）と併用", "Nav（右手の中央の親指キー）と併用"][i]}
               </h3>
               {dialActions.map((v) => (
                 <button
@@ -345,6 +345,10 @@ function Accessory({ st }: { st: Studio }) {
                   {v.replace("スクロール", "")}
                 </button>
               ))}
+              <p>
+                手前に引くと{drumDirections[s.draft.dial[slot]].pull}、奥に押すと
+                {drumDirections[s.draft.dial[slot]].push}
+              </p>
             </div>
           ))}
         </>
