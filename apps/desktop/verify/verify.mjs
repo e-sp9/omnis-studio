@@ -845,6 +845,8 @@ async function geometry(page) {
     const keys = [...document.querySelectorAll(".board [data-key]")].map((g) => {
       const m = /translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)/.exec(g.getAttribute("transform"));
       const rim = g.querySelector(".rim");
+      const face = g.querySelector(".face");
+      const outer = rim.getBoundingClientRect(), inner = face.getBoundingClientRect();
       return {
         id: +g.dataset.key,
         x: +m[1],
@@ -855,7 +857,9 @@ async function geometry(page) {
         homing: !!g.querySelector("[data-homing]"),
         lamp: !!g.querySelector(".lamp"),
         side: g.closest("[data-side]").dataset.side,
-        px: rim.getBoundingClientRect().width,
+        px: outer.width,
+        bottomRim: outer.bottom - inner.bottom > inner.top - outer.top,
+        shoulders: [rim, face].every((el) => getComputedStyle(el).clipPath.startsWith("polygon(")),
       };
     });
     const tr = (el) => /translate\(([-\d.]+) ([-\d.]+)\)/.exec(el.getAttribute("transform")).slice(1).map(Number);
@@ -878,6 +882,7 @@ async function geometry(page) {
   });
   const off = want.filter((k) => {
     const g = got.keys.find((x) => x.id === k.id);
+    if (g && k.id >= 30 && k.id <= 32 && (!g.bottomRim || g.shoulders !== (k.id === 32))) return true;
     return !g || [g.x - k.x, g.y - k.y, g.angle - k.angle, g.w - k.w, g.d - k.d].some((v) => Math.abs(v) > 1e-6);
   });
   const homing = got.keys

@@ -1,7 +1,7 @@
 Omnis REV.0 • Copyright (c) 2026 e-sp9
-https://github.com/e-sp9/omnis-keyboard/tree/7e101d8607d8c33565f2f40975913d64efae575d/case
+https://github.com/e-sp9/omnis-keyboard/tree/c889ed7c9334a5704d29b14f3ca379cc9970e6b9/case
 
-Source set: 27 STL files, fingerprint 56634ec799e6.
+Source set: 28 STL files, fingerprint 974c11b6ee8b.
 The model bundled with this editor is adapted from the above project.
 Production meshes are assembled in millimetres with quantized coordinates,
 split normals, reusable keycaps and a procedural sphere.

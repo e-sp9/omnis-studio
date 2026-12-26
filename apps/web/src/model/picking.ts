@@ -56,17 +56,22 @@ function outlines(pixels: Uint8Array, width: number, height: number) {
   return spans;
 }
 
-export function clip(node: HTMLElement, x: number, y: number, runs: number[]) {
-  let halfW = 12,
-    halfH = 12;
+export function clip(node: HTMLElement, x: number, y: number, runs: number[], centreOnBounds: boolean) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (let i = 0; i < runs.length; i += 3) {
-    halfW = Math.max(halfW, x - runs[i], runs[i + 1] - x);
-    halfH = Math.max(halfH, y - runs[i + 2], runs[i + 2] + 1 - y);
+    x0 = Math.min(x0, runs[i]);
+    x1 = Math.max(x1, runs[i + 1]);
+    y0 = Math.min(y0, runs[i + 2]);
+    y1 = Math.max(y1, runs[i + 2] + 1);
   }
-  // Keep the button centred on the dish, even when the visible silhouette
-  // includes a side wall or a neighbour occludes part of the face.
-  const left = Math.floor(x - halfW),
-    top = Math.floor(y - halfH);
+  // Keep legends on their dishes. The drum has no legend, and its crown
+  // projects near the edge of the visible teeth in oblique views.
+  if (centreOnBounds && runs.length) {
+    x = (x0 + x1) / 2;
+    y = (y0 + y1) / 2;
+  }
+  const left = Math.floor(x - Math.max(12, x - x0, x1 - x)),
+    top = Math.floor(y - Math.max(12, y - y0, y1 - y));
   node.style.width = 2 * (x - left) + "px";
   node.style.height = 2 * (y - top) + "px";
   let path = "";
@@ -75,4 +80,5 @@ export function clip(node: HTMLElement, x: number, y: number, runs: number[]) {
     path += `M${runs[i] - left} ${runs[i + 2] - top}h${length}v1h-${length}Z`;
   }
   node.style.clipPath = path ? `path("${path}")` : "inset(50%)";
+  return [x, y];
 }

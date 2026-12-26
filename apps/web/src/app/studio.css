@@ -560,6 +560,15 @@ main {
 .updating .dirty:after {
   display: none;
 }
+.inspect[data-detail="dial"] .dial,
+.inspect[data-detail="dial"] [data-plane="corner"],
+.inspect[data-detail="dial"] [data-plane="corner"] .legend {
+  display: flex;
+  pointer-events: auto;
+}
+.inspect[data-detail="dial"] [data-plane="corner"] {
+  font-size: clamp(12px, 1.8cqw, 20px);
+}
 .axis {
   position: absolute;
   width: 105%;
@@ -581,6 +590,12 @@ main {
   aspect-ratio: 316/101;
   margin: auto;
 }
+.corner-frame {
+  width: 100%;
+  fill: var(--soft);
+  stroke: var(--line);
+  stroke-width: 0.35;
+}
 .flat .part {
   background: #38383b;
   border-radius: 6px;
@@ -599,6 +614,9 @@ main {
 .flat .part[aria-pressed="true"] {
   background: #c8141b;
   color: white;
+}
+.flat [data-key="32"].dirty:after {
+  right: 25%;
 }
 .flat .part.ball {
   border-radius: 50%;

@@ -49,28 +49,31 @@ function separate(a: Key, b: Key) {
   });
 }
 describe("layout", () => {
-  it("places the vertical clicks either side of the drum with a 1u voice key above", () => {
+  it("stacks D-107's two front clicks below the 1.75u voice bar without changing the matrix", () => {
     const [left, right, voice] = keys.slice(30, 33);
     expect([left.name, right.name, voice.name]).toEqual([
       "click1",
       "click2",
       "voice",
     ]);
-    expect([left.turn, right.turn, voice.turn]).toEqual([180, 0, 0]);
-    expect(project(left)).toEqual({ x: 110.9, y: 61.65, angle: 90 });
-    expect(project(right)).toEqual({ x: 143.1, y: 61.65, angle: 90 });
-    expect(project(voice)).toEqual({ x: 127, y: 38, angle: 0 });
+    expect(keys.slice(30, 33).map((k) => [k.id, k.row, k.col, k.u, k.v, k.turn])).toEqual([
+      [30, 3, 0, 16.06, 4.08, 90],
+      [31, 3, 1, 16.06, -14.08, 270],
+      [32, 3, 2, 0, 22.26, 90],
+    ]);
+    expect(defaults().layers[0].slice(30, 33).map((b) => b.tap)).toEqual(["Left", "Right", "Toggle"]);
+    expect(project(left)).toEqual({ x: 110.94, y: 51.92, angle: 0 });
+    expect(project(right)).toEqual({ x: 110.94, y: 70.08, angle: 0 });
+    expect(project(voice)).toEqual({ x: 127, y: expect.closeTo(33.74, 10), angle: 0 });
     expect(projectCorner(dial)).toEqual({ x: 127, y: 67 });
     for (const k of [left, right]) {
-      expect(k).toMatchObject({ width: 29.25, depth: 16.5, units: 1.75 });
-      expect(Math.abs(k.u - dial.u)).toBeGreaterThan(
-        (k.depth + dial.width) / 2,
-      );
+      expect(k).toMatchObject({ width: 16.5, depth: 16.5, units: 1 });
+      expect(k.u - dial.u).toBeGreaterThan((k.width + dial.width) / 2);
     }
     expect(voice).toMatchObject({
-      width: 16.5,
+      width: 29.25,
       depth: 16.5,
-      units: 1,
+      units: 1.75,
       plane: "corner",
     });
     expect(voice.v - dial.v).toBeGreaterThan((voice.depth + dial.diameter) / 2);
@@ -106,7 +109,7 @@ describe("layout", () => {
   });
   it("fits the unfolded planes without overlapping rotated caps", () => {
     for (const a of keys) {
-      expect(a.u).toBeGreaterThanOrEqual(-16.1);
+      expect(a.u).toBeGreaterThanOrEqual(0);
       expect(a.u).toBeLessThanOrEqual(68);
       expect(a.v).toBeGreaterThanOrEqual(-26.5);
       expect(a.v).toBeLessThanOrEqual(34);
