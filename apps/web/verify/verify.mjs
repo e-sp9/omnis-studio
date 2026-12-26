@@ -21,7 +21,7 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout } from "./visual.mjs";
 import { checkIndicators, inspectionArrows, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
+import { cornerPicking, edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -167,7 +167,7 @@ try {
       for (const part of ["dial", "ball"]) {
         await page.locator(`[data-part="${part}"]`).click();
         await page.locator(".inspect .axis").waitFor();
-        await inspect(page, part);
+        await inspect(page, part, part === "dial" ? 3 : 0);
         await page.locator(".back").click();
       }
       await page.locator("nav").getByText("ファームウェア").click();
@@ -192,13 +192,19 @@ try {
       await open(page, "3d");
       await inspectionArrows(page);
     });
-    await check("390×844 arrows reach all 41 targets without losing focus", { viewport: { width: 390, height: 844 } }, async (page) => {
-      await open(page, "3d");
-      for (const mode of ["俯瞰", "立体", "2D"]) {
-        await page.locator(".camera").getByText(mode).click();
-        await traverseBoard(page);
-      }
-    });
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await check(`${viewport.width} picks both clicks, voice bar and drum`, { viewport }, async (page) => {
+        await open(page, "3d");
+        await cornerPicking(page);
+      });
+      await check(`${viewport.width} arrows reach all 41 targets and return`, { viewport }, async (page) => {
+        await open(page, "3d");
+        for (const mode of ["俯瞰", "立体", "2D"]) {
+          await page.locator(".camera").getByText(mode).click();
+          await traverseBoard(page);
+        }
+      });
+    }
     await check("non-text contrast", {}, async (page) => {
       await open(page, "3d");
       await checkIndicators(page, gate);
@@ -429,7 +435,7 @@ async function inspect(page, state, legends = 0) {
   gate(id + " axe", !screen.axe.some((v) => ["critical", "serious"].includes(v.impact)), { issues: screen.axe });
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
-  if (legends && width === 390) {
+  if (legends === 39 && width === 390) {
     const label = page.locator(".hold-label");
     const before = state === "hold" ? await label.boundingBox() : null;
     await page.locator(".hands button:last-child").click();

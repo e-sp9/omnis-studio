@@ -29,9 +29,10 @@ const stagger = [-12.6, -8, 0, -3.1, -3.75];
 const rowPitch = [16.8, 17, 17, 16.85, 16.85];
 const columnOffset = [0, 0, 0, 0, -0.15];
 const extras = [
-  ["click1", 16.1, -5.65, 90, 1.75, 180],
-  ["click2", -16.1, -5.65, 90, 1.75],
-  ["voice", 0, 18, 0, 1],
+  // D-107 turns only the switches. All three caps sit upright.
+  ["click1", 16.06, 4.08, 0, 1, 90],
+  ["click2", 16.06, -14.08, 0, 1, 270],
+  ["voice", 0, 22.26, 0, 1.75, 90],
   ["thumb2", 43.3, -24.5, -5.5, 1],
   ["space", 64, -25.5, -11, 1.25],
   ["thumb3", 24.3, -26.5, 0, 1],

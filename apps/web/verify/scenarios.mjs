@@ -23,6 +23,28 @@ async function download(page) {
   return readFile(await file.path(), "utf8");
 }
 
+// Click through the depth-tested surfaces, including the keys around the enlarged drum.
+export async function cornerPicking(page) {
+  const settled = () => page.locator('.board-area.flat, .board-area[data-settled="true"]').waitFor();
+  const dial = page.locator('[data-part="dial"]');
+  for (const mode of ["俯瞰", "立体", "2D"]) {
+    await page.locator(".camera").getByText(mode).click();
+    for (const [id, label] of [[30, "左クリック"], [31, "右クリック"], [32, "音声入力バー"]]) {
+      await settled();
+      await key(page, id).click();
+      await selected(page, id);
+      assert.ok((await page.locator(".identity h2").textContent()).includes(label));
+      if (mode === "2D") continue;
+      await settled();
+      await dial.click();
+      await page.locator('.inspect[data-detail="dial"][data-settled="true"]').waitFor();
+      await key(page, id).click();
+      await selected(page, id);
+      await page.locator(".identity").waitFor();
+    }
+  }
+}
+
 // Run the same sequence on the rendered board and without WebGL. Build the
 // expected file independently from the clicks and check the actual download.
 export async function edit(page, core, desktop) {

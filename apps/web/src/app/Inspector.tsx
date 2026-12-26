@@ -82,9 +82,10 @@ function Palette({ st, id }: { st: Studio; id: number }) {
     }
   };
   useEffect(() => {
-    setQuery("");
+    if (query) setQuery("");
     const option = document.activeElement?.getAttribute("data-option");
-    setIndex(option ? Number(option) : 0);
+    const next = option ? Number(option) : 0;
+    if (index !== next) setIndex(next);
   }, [id, ui.layer, ui.slot]);
   const pick = primary[id].tap;
   return (
@@ -331,6 +332,7 @@ function Accessory({ st }: { st: Studio }) {
         </>
       ) : (
         <>
+          <p>ドラムの手前には 1u キーが上下に並びます。既定では上が左クリック、下が右クリックです。上段中央は 1.75u の音声入力バーです。</p>
           {(["normal", "shift", "nav"] as const).map((slot, i) => (
             <div className="wheel-setting" key={slot}>
               <h3>

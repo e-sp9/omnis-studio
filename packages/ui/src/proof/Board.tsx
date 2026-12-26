@@ -38,6 +38,11 @@ export const dialAt = {
 };
 export const ballAt = ballOnDrawing;
 
+// D-107 control_frame outer edge, projected around projectCorner({ u: 0, v: 0 }).
+export const cornerPath = "M119.58 21.32H134.42L157.41 43.85V75.27L146.4 86.28H107.6L96.59 75.27V43.85Z";
+// keycaps.voice_outline(0): each 45° shoulder removes 7.505 mm on both axes.
+export const voiceClip = "polygon(0 45.48%, 25.66% 0, 74.34% 0, 100% 45.48%, 100% 100%, 0 100%)";
+
 // Smallest text the drawing aims for, in CSS px (the PROOF prototype at its
 // smallest). When the drawing is scaled down, hold legends and notes grow
 // in drawing units up to a limit that still fits the keycap.
@@ -53,9 +58,10 @@ const order: Selection[] = ["dial", ...leftKeys.map((k) => k.id), "ball", ...rig
 const centre = (id: Selection) =>
   id === "dial" ? dialAt : id === "ball" ? ballAt : project(keys[id]);
 
-// Use the unfolded faces even during camera transitions. This keeps the
-// drum between the two clicks and below Voice at every angle.
+// Use the unfolded faces even during camera transitions.
 export function neighbour(from: Selection, key: string): Selection | null {
+  // Cross the split both ways through the two pointing devices.
+  if (from === "ball" && key === "ArrowLeft") return "dial";
   const a = centre(from);
   const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
   if (!dir) return null;
@@ -193,12 +199,12 @@ export function Board({
     const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold);
     const tap = fw ? "" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
-    const upright = angle === 90 ? "rotate(-90)" : undefined;
-    const tw = upright ? h : w, th = upright ? w : h;
-    const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (tw - 2.6) / (0.56 * Math.max(tap.length, 1)));
-    const hs = Math.min(holdMax, (tw - 2) / (0.56 * Math.max(hold.length, 1)));
-    const hy = th / 2 - 2.45,
-      ty = (hold ? -th * 0.14 : 0.2) + ts * 0.34;
+    const clipPath = k.name === "voice" ? voiceClip + " fill-box" : undefined;
+    const markRight = clipPath ? 7.12 : w / 2 - 0.55;
+    const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (w - 2.6) / (0.56 * Math.max(tap.length, 1)));
+    const hs = Math.min(holdMax, (w - 2) / (0.56 * Math.max(hold.length, 1)));
+    const hy = h / 2 - 2.45,
+      ty = (hold ? -h * 0.14 : 0.2) + ts * 0.34;
     const isNew = !!fw && i < done;
     const lampKey = k.id === 34 || k.id === 38;
     const low = (k.id === 34 && lamp.lowLeft) || (k.id === 38 && lamp.lowRight);
@@ -226,12 +232,12 @@ export function Board({
             fill={`url(#${uid}lamp)`}
           />
         )}
-        <rect className="rim" x={-w / 2} y={-h / 2} width={w} height={h} />
-        <rect className="face" x={-w / 2 + 0.55} y={-h / 2 + 0.45} width={w - 1.1} height={h - 1.7} />
+        <rect className="rim" clipPath={clipPath} x={-w / 2} y={-h / 2} width={w} height={h} />
+        <rect className="face" clipPath={clipPath} x={-w / 2 + 0.55} y={-h / 2 + 0.45} width={w - 1.1} height={h - 1.7} />
         {held.includes(k.id) && <rect className="heldbar" x={-w / 2} y={-h / 2 - 2.4} width={w} height={1.3} />}
         {auto.includes(k.id) && <rect className="auto" x={-w / 2 - 1.3} y={-h / 2 - 1.3} width={w + 2.6} height={h + 2.6} />}
         {tap && (
-          <text className="t" transform={upright} fontSize={ts.toFixed(2)} y={ty.toFixed(2)}>
+          <text className="t" fontSize={ts.toFixed(2)} y={ty.toFixed(2)}>
             {tap}
           </text>
         )}
@@ -239,15 +245,15 @@ export function Board({
           <>
             {/* Not drawn; separates the two legends in the element's text */}
             {" "}
-            <path className="hl" transform={upright} d={`M${-tw / 2 + 1.6} ${(hy - 3.6).toFixed(2)}H${tw / 2 - 1.6}`} />
-            <text className="h" transform={upright} fontSize={hs.toFixed(2)} y={hy.toFixed(2)}>
+            <path className="hl" d={`M${-w / 2 + 1.6} ${(hy - 3.6).toFixed(2)}H${w / 2 - 1.6}`} />
+            <text className="h" fontSize={hs.toFixed(2)} y={hy.toFixed(2)}>
               {hold}
             </text>
           </>
         ) : (
           (k.id === 13 || k.id === 16) && <path className="bump" data-homing="" d="M-1.6 6h3.2" />
         )}
-        {changed && <path className="pm" d={`M${w / 2 - 5.2} ${-h / 2 + 0.45}H${w / 2 - 0.55}V${-h / 2 + 5.1}Z`} />}
+        {changed && <path className="pm" d={`M${markRight - 4.65} ${-h / 2 + 0.45}H${markRight}V${-h / 2 + 5.1}Z`} />}
         {sel && marks(w / 2 + 1.6, h / 2 + 1.6)}
       </g>
     );
@@ -285,9 +291,9 @@ export function Board({
       <g data-side="L">
         <g className="case">
           <path d="M1 17L36 1H91V88H20L1 70Z" />
-          <rect x="100" y="17" width="54" height="70" />
+          <path d={cornerPath} />
         </g>
-        <path className="fold" d="M91 30H100M91 74H100" />
+        <path className="fold" d="M91 44H96.59M91 74H96.59" />
         <g
           className="part"
           data-dial=""

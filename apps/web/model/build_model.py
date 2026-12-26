@@ -22,14 +22,17 @@ args = parser.parse_args()
 stl = args.case / "stl"
 hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))}
 digest = hashlib.sha256("\n".join(f"{k}:{v}" for k, v in hashes.items()).encode()).hexdigest()[:12]
-if len(hashes) != 27 or digest != "56634ec799e6":
-    sys.exit(f"Expected omnis-keyboard 7e101d86, got {len(hashes)} STLs ({digest})")
+if len(hashes) != 28 or digest != "974c11b6ee8b":
+    sys.exit(f"Expected omnis-keyboard c889ed7c, got {len(hashes)} STLs ({digest})")
 
 sys.path.insert(0, str(args.case.resolve()))
 from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell
 from omnis_case.params import HEIGHT
 
 deck_params, p, files = manifest.load_intact_set(stl)
+code_digest = json.loads((stl / "build.json").read_text())["code_digest"]
+if code_digest != "98f895026245" or manifest.code_digest() != code_digest:
+    sys.exit("Mismatched REV.0 case code")
 if deck_params != p or set(files.values()) != hashes.keys():
     sys.exit("Mismatched REV.0 assembly")
 
@@ -129,6 +132,9 @@ def half(side):
                                ("clamp", p.clamp_screws, parts.ball_cup_flange_top_z(p) + 3)):
         for x, y in sites:
             add(side, "left_corner_" + name, "trim", cup @ flip, centre + cup @ [x, y, depth])
+    # Undo the journal's print transform (case/build.py, all_parts).
+    journal = cup @ geom.rot_y(-90)
+    add(side, "left_wheel_journal", "trim", journal, centre - journal[:, 2] * 6.57)
     saddle = cup @ geom.rot_y(90 * p.encoder_side)
     add(side, "left_encoder_retainer", "trim", saddle,
         centre + saddle[:, 2] * abs(left_corner.encoder_transform(p)[1][0]))

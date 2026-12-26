@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ballOnDrawing, keys, pending, project } from "@omnis/core";
-import { ballAngle, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
+import { ballAngle, cornerPath, dialAt, legend, neighbour, voiceClip, where } from "@omnis/ui/proof";
 import { detail, overview, profile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
@@ -102,11 +102,12 @@ function flatStyle(target: Target) {
   const key = typeof target === "number" ? keys[target] : null;
   const { x, y } = centre(target);
   const angle = key ? project(key).angle : 0;
-  const width = key ? key.width - 1 : target === "ball" ? 51 : dialAt.width;
-  const height = key ? key.depth - 1 : target === "ball" ? 51 : dialAt.height;
+  const gap = key?.plane === "main" ? 1 : 0;
+  const width = key ? key.width - gap : target === "ball" ? 51 : dialAt.width;
+  const height = key ? key.depth - gap : target === "ball" ? 51 : dialAt.height;
   return {
     transform: `translate(-50%, -50%) rotate(${angle}deg)`,
-    clipPath: "none",
+    clipPath: key?.name === "voice" ? voiceClip : "none",
     left: (x / 316) * 100 + "%",
     top: (y / 101) * 100 + "%",
     width: (width / 316) * 100 + "%",
@@ -187,7 +188,8 @@ export function Stage({ st }: { st: Studio }) {
     };
   }, [reduce]);
   useEffect(() => {
-    setAngle(null);
+    // A held arrow can change selection faster than passive updates drain.
+    if (angle) setAngle(null);
   }, [sel, fw, ui.layer, ui.slot, s.draft]);
   const previous = useRef(sel);
   const lampOn = fw ? snap.update.stage === "done" : Date.now() - ui.lampAt < 2600;
@@ -240,7 +242,7 @@ export function Stage({ st }: { st: Studio }) {
   ]);
   const changes = pending(s);
   const select = (id: Target) => {
-    setAngle(null);
+    if (angle) setAngle(null);
     act.select(id);
   };
   const inspect = !flat && (!!angle || focused);
@@ -257,7 +259,7 @@ export function Stage({ st }: { st: Studio }) {
   }, [sel, flat, inspect, fw]);
   const choose = (c: Camera) => {
     setCamera(c);
-    setAngle(null);
+    if (angle) setAngle(null);
     if (focused && c !== "flat") act.set({ sel: null });
   };
   return (
@@ -265,6 +267,7 @@ export function Stage({ st }: { st: Studio }) {
       <div className="board-scroll" id="board-scroll">
         <div
           ref={area}
+          data-detail={focused && !flat ? sel : undefined}
           className={`board-area ${flat ? "flat" : ""} ${inspect ? "inspect" : ""} ${fw ? "updating" : ""} ${ui.caseColor}`}
           data-ready={flat ? "2d" : "3d"}
           data-loading={!ready && !failed && !reduce}
@@ -303,6 +306,11 @@ export function Stage({ st }: { st: Studio }) {
         >
           <canvas ref={canvas} aria-hidden="true" />
           <div className="legends" role="group" aria-label="キーとポインティングデバイス">
+            {flat && (
+              <svg viewBox="0 0 316 101" className="corner-frame" aria-hidden="true">
+                <path d={cornerPath} />
+              </svg>
+            )}
             {targets.map((id) => {
               const key = typeof id === "number" ? keys[id] : null;
               const binding = key ? s.draft.layers[ui.layer][key.id] : null;
@@ -337,6 +345,7 @@ export function Stage({ st }: { st: Studio }) {
                   className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 ? "long" : ""}`}
                   data-part={id}
                   data-key={key?.id}
+                  data-plane={key?.plane}
                   style={flat ? flatStyle(id) : undefined}
                   aria-label={
                     id === "ball" && id === sel

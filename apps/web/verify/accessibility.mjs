@@ -243,15 +243,15 @@ export async function inspectionArrows(page) {
   for (const [selector, from, arrow, to] of [
     [".camera button:nth-child(2)", "13", "ArrowLeft", 12],
     [".camera button:nth-child(2)", "12", "ArrowUp", 2],
-    [".accessories button:last-child", "ball", "ArrowLeft", 31],
-    [".accessories button:first-child", "dial", "ArrowLeft", 30],
-    [".accessories button:first-child", "dial", "ArrowRight", 31],
+    [".accessories button:last-child", "ball", "ArrowLeft", "dial"],
+    [".accessories button:first-child", "dial", "ArrowLeft", 31],
+    [".accessories button:first-child", "dial", "ArrowRight", "ball"],
     [".accessories button:first-child", "dial", "ArrowUp", 32],
   ]) {
     await activate(page, selector);
     const part = page.locator(`.board-area [data-part="${from}"]`);
     await part.press(arrow);
-    await focus(page, `[data-key="${to}"][aria-pressed=true]`);
+    await focus(page, `[data-part="${to}"][aria-pressed=true]`);
   }
   await page.keyboard.press("ArrowDown");
   await focus(page, '[data-part="dial"][aria-pressed=true]');
@@ -263,9 +263,13 @@ export async function traverseBoard(page) {
   await page.locator('[data-part="13"]').focus();
   const visited = new Set(["13"]);
   for (const [direction, count] of [
-    ["Right", 9], ["Down", 1], ["Left", 3], ["Up", 1], ["Right", 4],
-    ["Down", 1], ["Left", 9], ["Down", 1], ["Left", 3], ["Right", 3],
-    ["Left", 1], ["Up", 1], ["Left", 2], ["Up", 1], ["Right", 4],
+    // Left rows, thumbs and the stacked clicks, then across the voice bar.
+    ["Left", 3], ["Up", 1], ["Right", 4], ["Down", 1], ["Left", 3],
+    ["Down", 1], ["Left", 1], ["Down", 1], ["Right", 3], ["Up", 1],
+    ["Left", 3], ["Right", 4], ["Up", 1], ["Right", 1],
+    // Right rows and thumbs, then return through ball, drum and lower click.
+    ["Up", 1], ["Right", 4], ["Down", 1], ["Left", 4], ["Down", 1],
+    ["Right", 4], ["Down", 1], ["Left", 6], ["Up", 2], ["Left", 1],
   ]) {
     for (let i = 0; i < count; i++) {
       await page.keyboard.press("Arrow" + direction);
@@ -278,4 +282,5 @@ export async function traverseBoard(page) {
     }
   }
   assert.equal(visited.size, 41);
+  await focus(page, '[data-part="13"][aria-pressed=true]');
 }

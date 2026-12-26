@@ -167,13 +167,14 @@ export async function renderer(canvas: HTMLCanvasElement) {
       sp = Math.sin(rad(pose.pitch));
     gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
     const geometry = JSON.stringify([width, height, pose, selected, press]);
-    const interactive = !close && !area.classList.contains("updating") && !area.classList.contains("inspect");
+    const interactive =
+      !area.classList.contains("updating") && (!area.classList.contains("inspect") || pose.pan === 1);
     const refresh =
       interactive &&
       settled &&
       (geometry !== clipped || !area.querySelector<HTMLElement>(".cap")?.style.clipPath);
     const paths = refresh ? hit.read(width, height, () => paint(true)) : null;
-    if (!interactive) clipped = "";
+    if (!interactive || !settled) clipped = "";
     if (refresh) clipped = geometry;
     gl.viewport(0, 0, w, h);
     paint(false);
@@ -207,7 +208,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
         const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
         const focus = target !== null && selected === target;
         if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
-        if (!ids && target !== null) {
+        if (!ids && target !== null && (paths || !clipped)) {
           const node = area.querySelector<HTMLElement>(`[data-part="${target}"]`);
           if (node) {
             const z = heights[name] ?? 0;
@@ -218,17 +219,17 @@ export async function renderer(canvas: HTMLCanvasElement) {
                 : target === "dial"
                   ? rotate(rim[0] - pos[0], rim[1] - pos[1], rim[2] - pos[2])
                   : [0, 0, 0];
-            const x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
+            let x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
               y = height / 2 - (o[1] + r[7] * z + offset[1]) * mm;
-            node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
             if (paths) {
-              clip(node, x, y, paths.get(index + 1) ?? []);
-            } else if (!interactive || !clipped) {
+              [x, y] = clip(node, x, y, paths.get(index + 1) ?? [], target === "dial");
+            } else {
               node.style.clipPath = "none";
               node.style.width = (target === "ball" ? 45 : target === "dial" ? dial.width : 16) * mm + "px";
               node.style.height =
                 (target === "ball" ? 45 : target === "dial" ? dial.diameter : 16) * mm + "px";
             }
+            node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
           }
         }
         if (ids) {
