@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ballOnDrawing, keys, pending, project } from "@omnis/core";
 import { ballAngle, cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
-import { detail, overview, profile, type Pose } from "../model/camera";
+import { detail, handOverview, handProfile, overview, profile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
@@ -124,6 +124,7 @@ export function Stage({ st }: { st: Studio }) {
       : snap.update.stage === "left"
         ? "left"
         : null;
+  const [oneHand, setOneHand] = useState(false);
   const [camera, setCamera] = useState<Camera>("top");
   const [failed, setFailed] = useState(false),
     [ready, setReady] = useState(false);
@@ -137,9 +138,9 @@ export function Stage({ st }: { st: Studio }) {
   const drag = useRef<{ x: number; y: number; base: Pose; moved: boolean } | null>(null);
   const flat = !ready || failed || (!fw && camera === "flat") || reduce;
   const focused = sel === "dial" || sel === "ball";
-  const requested = fw
-    ? profile
-    : (angle ?? (focused ? detail(sel === "ball") : camera === "profile" ? profile : overview));
+  const topView = oneHand ? handOverview : overview;
+  const sideView = oneHand ? handProfile : profile;
+  const requested = fw ? profile : (angle ?? (focused ? detail(sel === "ball") : camera === "profile" ? sideView : topView));
   const target = useRef<Params>({
     pose: requested,
     white: false,
@@ -163,7 +164,10 @@ export function Stage({ st }: { st: Studio }) {
       surface = canvas.current!;
     const lost = () => setFailed(true);
     surface.addEventListener("webglcontextlost", lost);
-    const observer = new ResizeObserver(redraw);
+    const observer = new ResizeObserver(() => {
+      setOneHand(root.clientWidth > root.parentElement!.clientWidth);
+      redraw();
+    });
     observer.observe(root);
     void import("../model/renderer")
       .then((m) => (live ? m.renderer(surface) : null))
@@ -193,7 +197,8 @@ export function Stage({ st }: { st: Studio }) {
   }, [sel, fw, ui.layer, ui.slot, s.draft]);
   const previous = useRef(sel);
   const lampOn = fw ? snap.update.stage === "done" : Date.now() - ui.lampAt < 2600;
-  const dest = typeof sel === "number" ? 1.65 : 0;
+  // A full press hides part of the target behind the next column on phones.
+  const dest = typeof sel === "number" ? (oneHand ? 0.5 : 1.65) : 0;
   useLayoutEffect(() => {
     if (flat) return;
     let raf = 0;
@@ -229,6 +234,7 @@ export function Stage({ st }: { st: Studio }) {
     flat,
     ready,
     camera,
+    dest,
     requested.pitch,
     requested.yaw,
     requested.pan,
@@ -331,7 +337,8 @@ export function Stage({ st }: { st: Studio }) {
                   : binding.tap === "None" && binding.hold !== "None"
                     ? binding.hold
                     : binding.tap);
-              const text = action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
+              const unassignedMacro = key?.name === "macro" && binding?.tap === "None" && binding.hold === "None";
+              const text = unassignedMacro ? "Macro" : action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
               const dirty = changes.some((u) =>
                 u.kind === "key"
                   ? u.layer === ui.layer && u.id === id

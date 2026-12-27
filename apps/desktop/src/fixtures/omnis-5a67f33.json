@@ -1,0 +1,652 @@
+{
+  "version": 1,
+  "mode": "Mac",
+  "layers": [
+    [
+      {
+        "tap": "8",
+        "hold": "W"
+      },
+      {
+        "tap": "9",
+        "hold": "E"
+      },
+      {
+        "tap": "=",
+        "hold": "R"
+      },
+      {
+        "tap": "+",
+        "hold": "T"
+      },
+      {
+        "tap": "\\",
+        "hold": "Y"
+      },
+      {
+        "tap": "`",
+        "hold": "U"
+      },
+      {
+        "tap": "~",
+        "hold": "I"
+      },
+      {
+        "tap": "(",
+        "hold": "O"
+      },
+      {
+        "tap": ")",
+        "hold": "P"
+      },
+      {
+        "tap": "_",
+        "hold": "A"
+      },
+      {
+        "tap": "*",
+        "hold": "S"
+      },
+      {
+        "tap": ":",
+        "hold": "D"
+      },
+      {
+        "tap": "!",
+        "hold": "F"
+      },
+      {
+        "tap": "@",
+        "hold": "G"
+      },
+      {
+        "tap": "#",
+        "hold": "H"
+      },
+      {
+        "tap": "$",
+        "hold": "J"
+      },
+      {
+        "tap": "%",
+        "hold": "K"
+      },
+      {
+        "tap": "{",
+        "hold": "L"
+      },
+      {
+        "tap": "}",
+        "hold": ";"
+      },
+      {
+        "tap": "^",
+        "hold": "Z"
+      },
+      {
+        "tap": "&",
+        "hold": "X"
+      },
+      {
+        "tap": "|",
+        "hold": "C"
+      },
+      {
+        "tap": "<",
+        "hold": "V"
+      },
+      {
+        "tap": ">",
+        "hold": "B"
+      },
+      {
+        "tap": "?",
+        "hold": "N"
+      },
+      {
+        "tap": "\"",
+        "hold": "M"
+      },
+      {
+        "tap": "F1",
+        "hold": ","
+      },
+      {
+        "tap": "F2",
+        "hold": "."
+      },
+      {
+        "tap": "F3",
+        "hold": "/"
+      },
+      {
+        "tap": "F4",
+        "hold": "1"
+      },
+      {
+        "tap": "F5",
+        "hold": "2"
+      },
+      {
+        "tap": "F6",
+        "hold": "3"
+      },
+      {
+        "tap": "Home",
+        "hold": "4"
+      },
+      {
+        "tap": "↑",
+        "hold": "5"
+      },
+      {
+        "tap": "End",
+        "hold": "0"
+      },
+      {
+        "tap": "PgUp",
+        "hold": "["
+      },
+      {
+        "tap": "F7",
+        "hold": "]"
+      },
+      {
+        "tap": "F8",
+        "hold": "'"
+      },
+      {
+        "tap": "F9",
+        "hold": "-"
+      }
+    ],
+    [
+      {
+        "tap": "9",
+        "hold": "E"
+      },
+      {
+        "tap": "=",
+        "hold": "R"
+      },
+      {
+        "tap": "+",
+        "hold": "T"
+      },
+      {
+        "tap": "\\",
+        "hold": "Y"
+      },
+      {
+        "tap": "`",
+        "hold": "U"
+      },
+      {
+        "tap": "~",
+        "hold": "I"
+      },
+      {
+        "tap": "(",
+        "hold": "O"
+      },
+      {
+        "tap": ")",
+        "hold": "P"
+      },
+      {
+        "tap": "_",
+        "hold": "A"
+      },
+      {
+        "tap": "*",
+        "hold": "S"
+      },
+      {
+        "tap": ":",
+        "hold": "D"
+      },
+      {
+        "tap": "!",
+        "hold": "F"
+      },
+      {
+        "tap": "@",
+        "hold": "G"
+      },
+      {
+        "tap": "#",
+        "hold": "H"
+      },
+      {
+        "tap": "$",
+        "hold": "J"
+      },
+      {
+        "tap": "%",
+        "hold": "K"
+      },
+      {
+        "tap": "{",
+        "hold": "L"
+      },
+      {
+        "tap": "}",
+        "hold": ";"
+      },
+      {
+        "tap": "^",
+        "hold": "Z"
+      },
+      {
+        "tap": "&",
+        "hold": "X"
+      },
+      {
+        "tap": "|",
+        "hold": "C"
+      },
+      {
+        "tap": "<",
+        "hold": "V"
+      },
+      {
+        "tap": ">",
+        "hold": "B"
+      },
+      {
+        "tap": "?",
+        "hold": "N"
+      },
+      {
+        "tap": "\"",
+        "hold": "M"
+      },
+      {
+        "tap": "F1",
+        "hold": ","
+      },
+      {
+        "tap": "F2",
+        "hold": "."
+      },
+      {
+        "tap": "F3",
+        "hold": "/"
+      },
+      {
+        "tap": "F4",
+        "hold": "1"
+      },
+      {
+        "tap": "F5",
+        "hold": "2"
+      },
+      {
+        "tap": "F6",
+        "hold": "3"
+      },
+      {
+        "tap": "Home",
+        "hold": "4"
+      },
+      {
+        "tap": "↑",
+        "hold": "5"
+      },
+      {
+        "tap": "End",
+        "hold": "0"
+      },
+      {
+        "tap": "PgUp",
+        "hold": "["
+      },
+      {
+        "tap": "F7",
+        "hold": "]"
+      },
+      {
+        "tap": "F8",
+        "hold": "'"
+      },
+      {
+        "tap": "F9",
+        "hold": "-"
+      },
+      {
+        "tap": "F10",
+        "hold": "6"
+      }
+    ],
+    [
+      {
+        "tap": "=",
+        "hold": "R"
+      },
+      {
+        "tap": "+",
+        "hold": "T"
+      },
+      {
+        "tap": "\\",
+        "hold": "Y"
+      },
+      {
+        "tap": "`",
+        "hold": "U"
+      },
+      {
+        "tap": "~",
+        "hold": "I"
+      },
+      {
+        "tap": "(",
+        "hold": "O"
+      },
+      {
+        "tap": ")",
+        "hold": "P"
+      },
+      {
+        "tap": "_",
+        "hold": "A"
+      },
+      {
+        "tap": "*",
+        "hold": "S"
+      },
+      {
+        "tap": ":",
+        "hold": "D"
+      },
+      {
+        "tap": "!",
+        "hold": "F"
+      },
+      {
+        "tap": "@",
+        "hold": "G"
+      },
+      {
+        "tap": "#",
+        "hold": "H"
+      },
+      {
+        "tap": "$",
+        "hold": "J"
+      },
+      {
+        "tap": "%",
+        "hold": "K"
+      },
+      {
+        "tap": "{",
+        "hold": "L"
+      },
+      {
+        "tap": "}",
+        "hold": ";"
+      },
+      {
+        "tap": "^",
+        "hold": "Z"
+      },
+      {
+        "tap": "&",
+        "hold": "X"
+      },
+      {
+        "tap": "|",
+        "hold": "C"
+      },
+      {
+        "tap": "<",
+        "hold": "V"
+      },
+      {
+        "tap": ">",
+        "hold": "B"
+      },
+      {
+        "tap": "?",
+        "hold": "N"
+      },
+      {
+        "tap": "\"",
+        "hold": "M"
+      },
+      {
+        "tap": "F1",
+        "hold": ","
+      },
+      {
+        "tap": "F2",
+        "hold": "."
+      },
+      {
+        "tap": "F3",
+        "hold": "/"
+      },
+      {
+        "tap": "F4",
+        "hold": "1"
+      },
+      {
+        "tap": "F5",
+        "hold": "2"
+      },
+      {
+        "tap": "F6",
+        "hold": "3"
+      },
+      {
+        "tap": "Home",
+        "hold": "4"
+      },
+      {
+        "tap": "↑",
+        "hold": "5"
+      },
+      {
+        "tap": "End",
+        "hold": "0"
+      },
+      {
+        "tap": "PgUp",
+        "hold": "["
+      },
+      {
+        "tap": "F7",
+        "hold": "]"
+      },
+      {
+        "tap": "F8",
+        "hold": "'"
+      },
+      {
+        "tap": "F9",
+        "hold": "-"
+      },
+      {
+        "tap": "F10",
+        "hold": "6"
+      },
+      {
+        "tap": "F11",
+        "hold": "7"
+      }
+    ],
+    [
+      {
+        "tap": "+",
+        "hold": "T"
+      },
+      {
+        "tap": "\\",
+        "hold": "Y"
+      },
+      {
+        "tap": "`",
+        "hold": "U"
+      },
+      {
+        "tap": "~",
+        "hold": "I"
+      },
+      {
+        "tap": "(",
+        "hold": "O"
+      },
+      {
+        "tap": ")",
+        "hold": "P"
+      },
+      {
+        "tap": "_",
+        "hold": "A"
+      },
+      {
+        "tap": "*",
+        "hold": "S"
+      },
+      {
+        "tap": ":",
+        "hold": "D"
+      },
+      {
+        "tap": "!",
+        "hold": "F"
+      },
+      {
+        "tap": "@",
+        "hold": "G"
+      },
+      {
+        "tap": "#",
+        "hold": "H"
+      },
+      {
+        "tap": "$",
+        "hold": "J"
+      },
+      {
+        "tap": "%",
+        "hold": "K"
+      },
+      {
+        "tap": "{",
+        "hold": "L"
+      },
+      {
+        "tap": "}",
+        "hold": ";"
+      },
+      {
+        "tap": "^",
+        "hold": "Z"
+      },
+      {
+        "tap": "&",
+        "hold": "X"
+      },
+      {
+        "tap": "|",
+        "hold": "C"
+      },
+      {
+        "tap": "<",
+        "hold": "V"
+      },
+      {
+        "tap": ">",
+        "hold": "B"
+      },
+      {
+        "tap": "?",
+        "hold": "N"
+      },
+      {
+        "tap": "\"",
+        "hold": "M"
+      },
+      {
+        "tap": "F1",
+        "hold": ","
+      },
+      {
+        "tap": "F2",
+        "hold": "."
+      },
+      {
+        "tap": "F3",
+        "hold": "/"
+      },
+      {
+        "tap": "F4",
+        "hold": "1"
+      },
+      {
+        "tap": "F5",
+        "hold": "2"
+      },
+      {
+        "tap": "F6",
+        "hold": "3"
+      },
+      {
+        "tap": "Home",
+        "hold": "4"
+      },
+      {
+        "tap": "↑",
+        "hold": "5"
+      },
+      {
+        "tap": "End",
+        "hold": "0"
+      },
+      {
+        "tap": "PgUp",
+        "hold": "["
+      },
+      {
+        "tap": "F7",
+        "hold": "]"
+      },
+      {
+        "tap": "F8",
+        "hold": "'"
+      },
+      {
+        "tap": "F9",
+        "hold": "-"
+      },
+      {
+        "tap": "F10",
+        "hold": "6"
+      },
+      {
+        "tap": "F11",
+        "hold": "7"
+      },
+      {
+        "tap": "F12",
+        "hold": "8"
+      }
+    ]
+  ],
+  "dial": {
+    "normal": "縦スクロール",
+    "shift": "横スクロール",
+    "nav": "音量"
+  },
+  "pointer": {
+    "cos": 8192,
+    "sin": 5736,
+    "gain": 1000,
+    "swap": false,
+    "invert_x": false,
+    "invert_y": false,
+    "autoClickMs": 500
+  }
+}

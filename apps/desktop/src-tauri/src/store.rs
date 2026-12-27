@@ -10,7 +10,7 @@
 //!
 //! The keymap itself is checked by `@omnis/core`'s schema in the web view,
 //! both before it is sent here and every time it is read back. This side
-//! only checks its outline (size, version, 4 layers of 39 keys) so a damaged
+//! only checks its outline (size, version, 4 equal layers of 39 or 40 keys) so a damaged
 //! file is reported instead of being shown.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -116,15 +116,19 @@ pub fn clean_name(name: &str) -> String {
     if s.is_empty() { "settings.json".into() } else { s.into() }
 }
 
-// The outline of a settings file: version 1 and 4 layers of 39 keys
+// The outline of a settings file: version 1 and 4 equal layers of 39 or 40 keys
 pub fn check_outline(settings: &Value) -> Result<(), String> {
     let o = settings.as_object().ok_or("設定がオブジェクトではありません。")?;
     if o.get("version") != Some(&Value::from(1)) {
         return Err("設定の形式のバージョンが 1 ではありません。".into());
     }
     let layers = o.get("layers").and_then(Value::as_array).ok_or("設定にレイヤーがありません。")?;
-    if layers.len() != 4 || layers.iter().any(|l| l.as_array().map_or(true, |k| k.len() != 39)) {
-        return Err("設定のレイヤーが 4 つ × 39 キーではありません。".into());
+    // Older files stay readable on restart. @omnis/core adds the unassigned macro.
+    let count = layers.first().and_then(Value::as_array).map(Vec::len);
+    if layers.len() != 4 || !matches!(count, Some(39 | 40))
+        || layers.iter().any(|l| l.as_array().map(Vec::len) != count)
+    {
+        return Err("設定には各 40 キー（旧版は各 39 キー）のレイヤーが 4 つ必要です。".into());
     }
     if serde_json::to_vec(settings).map_or(true, |b| b.len() as u64 > SETTINGS_LIMIT) {
         return Err("設定が大きすぎます。".into());
@@ -306,10 +310,24 @@ pub(crate) mod tests {
         json!({
             "version": 1,
             "mode": "Mac",
-            "layers": vec![vec![key; 39]; 4],
+            "layers": vec![vec![key; 40]; 4],
             "dial": { "normal": "縦スクロール", "shift": "横スクロール", "nav": "音量" },
             "pointer": { "cos": 8192, "sin": 5736, "gain": 1000, "swap": false, "invert_x": false, "invert_y": false, "autoClickMs": 500 }
         })
+    }
+
+    #[test]
+    fn accepts_both_key_counts_but_rejects_a_truncated_layer() {
+        let mut data = settings();
+        assert!(check_outline(&data).is_ok());
+        for i in 0..4 {
+            data["layers"][i].as_array_mut().unwrap().pop();
+            assert_eq!(check_outline(&data).is_ok(), i == 3);
+        }
+        for i in 0..4 {
+            data["layers"][i].as_array_mut().unwrap().pop();
+        }
+        assert!(check_outline(&data).is_err());
     }
 
     fn leftovers(dir: &Path) -> Vec<String> {

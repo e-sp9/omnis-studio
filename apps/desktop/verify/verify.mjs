@@ -69,6 +69,7 @@ function custom() {
   s.layers[0][10] = { tap: "A", hold: "Ctrl" };
   s.layers[0][34] = { tap: "Space", hold: "Symbols" };
   s.layers[0][38] = { tap: "Enter", hold: "Numbers" };
+  s.layers[0][39] = { tap: "F9", hold: "Shift" };
   s.layers[1][5] = { tap: "F5", hold: "None" };
   s.layers[3][16] = { tap: "Home", hold: "Shift" };
   // The longest values the HUD's band has to hold
@@ -212,7 +213,7 @@ gate(
   { small: all.flatMap((s) => s.small).slice(0, 5) },
 );
 const hudStates = all.filter((s) => s.geometry);
-gate("HUD drawing: 39 keys, homing bars, lights, dial and trackball where @omnis/core puts them", hudStates.length > 0 && hudStates.every((s) => s.geometry.ok), {
+gate("HUD drawing: 40 keys, homing bars, lights, dial and trackball where @omnis/core puts them", hudStates.length > 0 && hudStates.every((s) => s.geometry.ok), {
   checked: hudStates.length,
   sample: hudStates[0]?.geometry.summary,
 });
@@ -882,7 +883,7 @@ async function geometry(page) {
   });
   const off = want.filter((k) => {
     const g = got.keys.find((x) => x.id === k.id);
-    if (g && k.id >= 30 && k.id <= 32 && (!g.bottomRim || g.vertices.some((n) => n !== (k.id === 32 ? 6 : 8)))) return true;
+    if (g && core.keys[k.id].plane === "corner" && (!g.bottomRim || g.vertices.some((n) => n !== (k.id === 30 || k.id === 31 ? 8 : 6)))) return true;
     return !g || [g.x - k.x, g.y - k.y, g.angle - k.angle, g.w - k.w, g.d - k.d].some((v) => Math.abs(v) > 1e-6);
   });
   const homing = got.keys
@@ -894,16 +895,16 @@ async function geometry(page) {
     .map((k) => k.id)
     .join();
   const ok =
-    got.keys.length === 39 &&
+    got.keys.length === 40 &&
     off.length === 0 &&
     got.homingOk &&
     lamps === "34,38" &&
-    got.keys.filter((k) => k.side === "L").length === 21 &&
+    got.keys.filter((k) => k.side === "L").length === 22 &&
     got.dial.at[0] === dial.x &&
     got.dial.at[1] === dial.y &&
     got.dial.width === 8.4 &&
-    // The raised frame leaves a 5 mm crown above its face.
-    Math.abs(got.dial.height - 2 * Math.sqrt(15.2 ** 2 - (15.2 - 5) ** 2)) < 1e-6 &&
+    // The flat frame is 1.6 mm above the module face.
+    Math.abs(got.dial.height - 2 * Math.sqrt(15.2 ** 2 - (6.8 + 1.6) ** 2)) < 1e-6 &&
     got.ball.r === core.ball.diameter / 2 &&
     got.ball.at[0] === core.ballOnDrawing.x &&
     got.ball.at[1] === core.ballOnDrawing.y &&

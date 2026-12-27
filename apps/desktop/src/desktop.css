@@ -1,5 +1,5 @@
 /* Omnis Studio on the desktop: the tray popover and the HUD.
-   Tokens, the status dot, the 39-key drawing and the film plate come from
+   Tokens, the status dot, the 40-key drawing and the film plate come from
    @omnis/ui/proof, as on the Web Studio. This file sizes them for the two
    windows in src-tauri/tauri.conf.json (tray 400 x 630, HUD 1000 x 440) and
    draws the tray sheet. Both windows are transparent; everything in them sits

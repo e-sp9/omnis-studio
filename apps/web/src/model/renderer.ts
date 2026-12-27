@@ -1,7 +1,7 @@
 import type { Pose } from "./camera";
 import modelUrl from "./rev0.bin?url";
 import { clip, picking } from "./picking";
-import { dial, keys } from "@omnis/core";
+import { dial, keys, macroOffset } from "@omnis/core";
 
 // REV.0 in mm, +Y away from the typist, +Z up. See /licenses/omnis-rev0.txt.
 // Meshes: gzip JSON, little-endian Q8 positions, snorm8 normals, uint16 triangles.
@@ -162,15 +162,19 @@ export async function renderer(canvas: HTMLCanvasElement) {
       canvas.height = h;
     }
 
+    const oneHand = width > area.parentElement!.clientWidth;
     const close = Math.abs(pose.pan);
     // At the detail angle the left shell spans 124 × 99 mm, including
     // the top row behind the slope. Leave a margin on narrow screens too.
-    const detailScale = pose.pan > 0 ? Math.min(width / 134, height / 108) : Math.min(width, height) / 93;
-    const mm = (1 - close) * Math.min(width / 274, height / 147) + close * detailScale;
+    const detailScale = pose.pan > 0 ? Math.min(width / 132, height / 108) : Math.min(width, height) / 93;
+    // A 380 px half of the scrollable board fits the 115 mm shell, with
+    // room for the case shadow and the 35° face towards the split.
+    const boardScale = oneHand ? Math.min(width / 244, height / 130) : Math.min(width / 274, height / 147);
+    const mm = (1 - close) * boardScale + close * detailScale;
     const cp = Math.cos(rad(pose.pitch)),
       sp = Math.sin(rad(pose.pitch));
     gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
-    const geometry = JSON.stringify([width, height, pose, selected, press]);
+    const geometry = JSON.stringify([width, height, oneHand, pose, selected, press]);
     const interactive =
       !area.classList.contains("updating") && (!area.classList.contains("inspect") || pose.pan === 1);
     const refresh =
@@ -208,8 +212,8 @@ export async function renderer(canvas: HTMLCanvasElement) {
         // picking overlay follows the off-centre crown of the drum.
         const aim = side === "left" ? frame.pos : bezel.pos;
         const centre = rotate(aim[0] - sign * 54, aim[1] + 4, aim[2] - 43);
-        o[0] -= sign * 65 * (1 - pose.pan * sign) + centre[0] * close;
-        o[1] -= (centre[1] + (side === "left" ? 2 : 0)) * close;
+        o[0] -= sign * (oneHand ? 59 : 65) * (1 - pose.pan * sign) + centre[0] * close;
+        o[1] -= oneHand ? 2 : (centre[1] + (side === "left" ? 2 : 0)) * close;
         const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
         const focus = target !== null && selected === target;
         if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
@@ -223,7 +227,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
                 ? rotate(...aperture)
                 : target === "dial"
                   ? rotate(rim[0] - pos[0], rim[1] - pos[1], rim[2] - pos[2])
-                  : [0, 0, 0];
+                  : name === "macro"
+                    ? [-macroOffset * r[3], -macroOffset * r[4]]
+                    : [0, 0];
             let x = width / 2 + (o[0] + r[6] * z + offset[0]) * mm,
               y = height / 2 - (o[1] + r[7] * z + offset[1]) * mm;
             if (paths) {
@@ -260,7 +266,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
                 : kind === "trim"
                   ? 0.28
                   : 0.263;
-          if (white && cap && id >= 30 && id <= 32) tone += 0.08;
+          if (white && cap && keys[id].plane === "corner") tone += 0.08;
           if (target !== null && target === hover) tone += white ? 0.04 : 0.041;
           const color = red
             ? [0.81, 0.065, 0.098]

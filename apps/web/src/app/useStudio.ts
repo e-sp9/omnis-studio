@@ -12,6 +12,7 @@ import {
   defaults,
   diff,
   initialSync,
+  keys,
   captureKey,
   pending,
   pickKey,
@@ -276,7 +277,7 @@ export function useStudio() {
       if (changes.length === 1 && key.kind === "key") {
         const { layer, id } = key;
         const tapChanged = state.draft.layers[layer][id].tap !== next.layers[layer][id].tap;
-        const advance = type === "redo" && uiRef.current.advance && id < 38;
+        const advance = type === "redo" && uiRef.current.advance && id + 1 < keys.length;
         setUI({ layer, sel: advance ? id + 1 : id, slot: tapChanged ? "tap" : "hold", hint: "" });
       }
       dispatch({ type });
@@ -331,8 +332,8 @@ export function useStudio() {
         d.layers[u.layer][id][u.slot] = v;
       });
       setUI({
-        capture: u.advance && u.capture && id < 38,
-        sel: u.advance && id < 38 ? id + 1 : id, note: "", hint: "",
+        capture: u.advance && u.capture && id + 1 < keys.length,
+        sel: u.advance && id + 1 < keys.length ? id + 1 : id, note: "", hint: "",
       });
     },
     revertDial() {

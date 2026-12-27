@@ -1,4 +1,4 @@
-/* The 39-key drawing (Board.tsx), the same on the Web Studio and the
+/* The 40-key drawing (Board.tsx), the same on the Web Studio and the
    desktop HUD. Colours come from tokens.css. */
 .board {
   --k-face: #fcfcfc;

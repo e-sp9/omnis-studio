@@ -9,16 +9,28 @@ const attr = (markup: string, re: RegExp) => [...markup.matchAll(re)].map((m) =>
 
 describe("PROOF board", () => {
   const markup = html(<Board settings={s} layer={0} caseColor="offwhite" onSelect={() => {}} />);
-  it("draws 39 keys where core places them", () => {
+  it("draws 40 keys where core places them", () => {
     const placed = attr(markup, /data-key="(\d+)"[^>]*transform="translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)"/g);
-    expect(placed).toHaveLength(39);
+    expect(placed).toHaveLength(40);
     for (const [id, x, y, a] of placed) {
       const p = project(keys[+id]);
       expect([+x, +y, +a]).toEqual([p.x, p.y, p.angle + 0]);
     }
   });
+  it("shows Macro only until the tap or hold is assigned", () => {
+    const edited = defaults();
+    const macro = () => html(<Board settings={edited} layer={0} caseColor="charcoal" />)
+      .split('data-key="39"')[1].split("</g>")[0];
+    expect(macro()).toContain(">Macro</text>");
+    edited.layers[0][39].hold = "Nav";
+    expect(macro()).not.toContain(">Macro</text>");
+    expect(macro()).toContain(">04 Nav</text>");
+    expect(layerKind(edited, 3)).toContain("Macro");
+    edited.layers[0][39].tap = "Esc";
+    expect(macro()).toContain(">Esc</text>");
+  });
   it("marks the homing keys, the lights, the dial and the trackball", () => {
-    expect(attr(markup, /data-key="(\d+)"[^]*?<\/g>/g).length).toBe(39);
+    expect(attr(markup, /data-key="(\d+)"[^]*?<\/g>/g).length).toBe(40);
     const keyBlocks = markup.split('<g class="key').slice(1);
     const homing = keyBlocks.filter((b) => b.includes("data-homing")).map((b) => +/data-key="(\d+)"/.exec(b)![1]);
     expect(homing).toEqual([13, 16]);
@@ -45,7 +57,7 @@ describe("PROOF board", () => {
     const m = html(
       <Board settings={s} layer={0} caseColor="offwhite" firmware={{ stage: "left", progress: 50, version: "0.9.0", target: "0.9.1", usb: true }} />,
     );
-    expect(m.match(/is-new/g)).toHaveLength(Math.floor(21 * 0.5));
+    expect(m.match(/is-new/g)).toHaveLength(Math.floor(22 * 0.5));
     expect(m).toContain("書き込み中 50%");
   });
   it("outlines J K L only when asked (auto click)", () => {

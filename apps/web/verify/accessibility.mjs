@@ -26,6 +26,33 @@ export function targetSizes() {
   };
 }
 
+// A clipped or tilted key can have a large CSS box but little usable area.
+// Find a solid 24 px square in each actual hit mask, one row at a time.
+export function mobileHits() {
+  const board = document.querySelector(".board-scroll");
+  const before = board.scrollLeft;
+  function fits(el) {
+    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const r = el.getBoundingClientRect();
+    const previous = new Uint16Array(Math.ceil(r.width) + 1);
+    for (let y = 0; y < Math.floor(r.height); y++) {
+      let diagonal = 0;
+      for (let x = 1; x <= Math.floor(r.width); x++) {
+        const above = previous[x];
+        const hit = document.elementFromPoint(r.left + x - 0.5, r.top + y + 0.5);
+        previous[x] = el.contains(hit) ? 1 + Math.min(diagonal, above, previous[x - 1]) : 0;
+        if (previous[x] >= 24) return true;
+        diagonal = above;
+      }
+    }
+    return false;
+  }
+  const parts = [...board.querySelectorAll(".part")].filter((el) => el.checkVisibility());
+  const small = parts.filter((el) => !fits(el)).map((el) => el.dataset.part);
+  board.scrollLeft = before;
+  return { count: parts.length, small };
+}
+
 // Read the applied colours, widths and adjacent surfaces after keyboard focus.
 // On the model the two opaque strokes touch, regardless of the WebGL material
 // underneath them. Also check the independent selection mark on the key.
@@ -117,7 +144,7 @@ export async function checkIndicators(page, gate) {
         const rows = await page.evaluate(indicators);
         const board = rows.filter(({ name }) => name.startsWith("board "));
         const minimum = Math.min(...rows.map((r) => r.ratio));
-        gate(`${mode} ${theme} ${color} focus and selection >= 4.22:1`, board.length === 41 && minimum >= 4.22, {
+        gate(`${mode} ${theme} ${color} focus and selection >= 4.22:1`, board.length === 42 && minimum >= 4.22, {
           count: rows.length,
           board: board.length,
           minimum,
@@ -243,9 +270,9 @@ export async function inspectionArrows(page) {
   for (const [selector, from, arrow, to] of [
     [".camera button:nth-child(2)", "13", "ArrowLeft", 12],
     [".camera button:nth-child(2)", "12", "ArrowUp", 2],
-    [".accessories button:last-child", "ball", "ArrowLeft", "dial"],
+    [".accessories button:last-child", "ball", "ArrowLeft", 39],
     [".accessories button:first-child", "dial", "ArrowLeft", 31],
-    [".accessories button:first-child", "dial", "ArrowRight", "ball"],
+    [".accessories button:first-child", "dial", "ArrowRight", 39],
     [".accessories button:first-child", "dial", "ArrowUp", 32],
   ]) {
     await activate(page, selector);
@@ -266,10 +293,10 @@ export async function traverseBoard(page) {
     // Left rows, thumbs and the stacked clicks, then across the voice bar.
     ["Left", 3], ["Up", 1], ["Right", 4], ["Down", 1], ["Left", 3],
     ["Down", 1], ["Left", 1], ["Down", 1], ["Right", 3], ["Up", 1],
-    ["Left", 3], ["Right", 4], ["Up", 1], ["Right", 1],
+    ["Left", 3], ["Right", 4], ["Up", 1], ["Right", 2],
     // Right rows and thumbs, then return through ball, drum and lower click.
     ["Up", 1], ["Right", 4], ["Down", 1], ["Left", 4], ["Down", 1],
-    ["Right", 4], ["Down", 1], ["Left", 6], ["Up", 2], ["Left", 1],
+    ["Right", 4], ["Down", 1], ["Left", 7], ["Up", 2], ["Left", 1],
   ]) {
     for (let i = 0; i < count; i++) {
       await page.keyboard.press("Arrow" + direction);
@@ -281,6 +308,6 @@ export async function traverseBoard(page) {
       visited.add(part);
     }
   }
-  assert.equal(visited.size, 41);
+  assert.equal(visited.size, 42);
   await focus(page, '[data-part="13"][aria-pressed=true]');
 }
