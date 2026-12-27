@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ballOnDrawing, keys, pending, project } from "@omnis/core";
-import { ballAngle, cornerPath, dialAt, legend, neighbour, voiceClip, where } from "@omnis/ui/proof";
+import { ballAngle, cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
 import { detail, overview, profile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
@@ -107,7 +107,7 @@ function flatStyle(target: Target) {
   const height = key ? key.depth - gap : target === "ball" ? 51 : dialAt.height;
   return {
     transform: `translate(-50%, -50%) rotate(${angle}deg)`,
-    clipPath: key?.name === "voice" ? voiceClip : "none",
+    clipPath: key?.plane === "corner" ? cornerClip(key) : "none",
     left: (x / 316) * 100 + "%",
     top: (y / 101) * 100 + "%",
     width: (width / 316) * 100 + "%",

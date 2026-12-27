@@ -1,7 +1,7 @@
 import type { Pose } from "./camera";
 import modelUrl from "./rev0.bin?url";
 import { clip, picking } from "./picking";
-import { dial } from "@omnis/core";
+import { dial, keys } from "@omnis/core";
 
 // REV.0 in mm, +Y away from the typist, +Z up. See /licenses/omnis-rev0.txt.
 // Meshes: gzip JSON, little-endian Q8 positions, snorm8 normals, uint16 triangles.
@@ -108,6 +108,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
     await fetch(modelUrl, { signal: AbortSignal.timeout(10_000) }),
   );
   const bezel = parts.find((part) => part.name === "right_ball_bezel")!;
+  const frame = parts.find((part) => part.name === "left_control_frame")!;
   const ball = parts.find((part) => part.kind === "ball")!;
   const wheel = parts.find((part) => part.kind === "dial")!;
   // Local +Y points out of the module, +Z runs along the drum axis.
@@ -162,7 +163,10 @@ export async function renderer(canvas: HTMLCanvasElement) {
     }
 
     const close = Math.abs(pose.pan);
-    const mm = (1 - close) * Math.min(width / 274, height / 147) + (close * Math.min(width, height)) / 93;
+    // At the detail angle the left shell spans 124 × 99 mm, including
+    // the top row behind the slope. Leave a margin on narrow screens too.
+    const detailScale = pose.pan > 0 ? Math.min(width / 134, height / 108) : Math.min(width, height) / 93;
+    const mm = (1 - close) * Math.min(width / 274, height / 147) + close * detailScale;
     const cp = Math.cos(rad(pose.pitch)),
       sp = Math.sin(rad(pose.pitch));
     gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
@@ -200,11 +204,12 @@ export async function renderer(canvas: HTMLCanvasElement) {
           ...rotate(rot[6], rot[7], rot[8]),
         ];
         const o = rotate(pos[0] - sign * 54, pos[1] + 4, pos[2] - 43);
-        // Centre on the actual aperture or rim. Leave the voice key visible above the drum.
-        const aim = side === "left" ? rim : bezel.pos;
+        // Frame the entire surround and the slope behind it. Only the
+        // picking overlay follows the off-centre crown of the drum.
+        const aim = side === "left" ? frame.pos : bezel.pos;
         const centre = rotate(aim[0] - sign * 54, aim[1] + 4, aim[2] - 43);
         o[0] -= sign * 65 * (1 - pose.pan * sign) + centre[0] * close;
-        o[1] -= (centre[1] + (side === "left" ? 9 : 0)) * close;
+        o[1] -= (centre[1] + (side === "left" ? 2 : 0)) * close;
         const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
         const focus = target !== null && selected === target;
         if (focus && kind === "key") for (let i = 0; i < 3; i++) o[i] -= r[i + 6] * press;
@@ -225,9 +230,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
               [x, y] = clip(node, x, y, paths.get(index + 1) ?? [], target === "dial");
             } else {
               node.style.clipPath = "none";
-              node.style.width = (target === "ball" ? 45 : target === "dial" ? dial.width : 16) * mm + "px";
+              node.style.width = (target === "ball" ? 45 : target === "dial" ? dial.width : keys[target].width) * mm + "px";
               node.style.height =
-                (target === "ball" ? 45 : target === "dial" ? dial.diameter : 16) * mm + "px";
+                (target === "ball" ? 45 : target === "dial" ? dial.diameter : keys[target].depth) * mm + "px";
             }
             node.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%)`;
           }

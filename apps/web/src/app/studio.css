@@ -607,6 +607,14 @@ main {
     0 2px 0 #aaa,
     inset 0 0 0 1px #ccc;
 }
+/* Keep the bottom edge inside the clipped shoulders of the voice bar. */
+.flat .part[data-plane="corner"] {
+  border-radius: 0;
+  box-shadow: inset 0 -2px 0 #111;
+}
+.flat.offwhite .part[data-plane="corner"] {
+  box-shadow: inset 0 -2px 0 #aaa, inset 0 0 0 1px #ccc;
+}
 .flat .part:not(:disabled):hover {
   background: #646462;
   color: white;

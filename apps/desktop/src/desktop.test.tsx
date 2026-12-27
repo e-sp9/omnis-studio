@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { defaults, diff, settingsFile, type Settings } from "@omnis/core";
+import { decode, defaults, diff, settingsFile, type Settings } from "@omnis/core";
+import previousExport from "./fixtures/omnis-3a6ca01.json?raw";
 import { activators, Board } from "@omnis/ui/proof";
 import { HudView } from "./Hud";
 import { applied, readSettingsFile, SETTINGS_LIMIT } from "./keymap";
@@ -50,6 +51,15 @@ const drawing = (html: string) => /<svg[^>]*class="board[^]*?<\/svg>/.exec(html)
 const hud = (s: Status, layer: number) => renderToStaticMarkup(<HudView status={s} layer={layer} onLayer={() => {}} onClose={() => {}} reduce />);
 
 describe("a file saved by the Web Studio, read by the desktop app", () => {
+  it("keeps every binding from the pre-Astra-D Web export in both editors", () => {
+    const expected = defaults();
+    expected.layers[0][30].tap = "Middle";
+    expected.layers[1][31].hold = "Shift";
+    expected.layers[3][32].tap = "Esc";
+    expect(decode(previousExport)).toEqual(expected);
+    expect(readSettingsFile(previousExport)).toEqual({ ok: true, settings: expected });
+  });
+
   it("comes back as the same settings and the HUD draws them as the Web Studio does", () => {
     const edited = custom();
     // apps/web saves with settingsFile (useStudio.ts, exportFile)

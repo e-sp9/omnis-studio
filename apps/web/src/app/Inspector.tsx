@@ -332,7 +332,7 @@ function Accessory({ st }: { st: Studio }) {
         </>
       ) : (
         <>
-          <p>ドラムの手前には 1u キーが上下に並びます。既定では上が左クリック、下が右クリックです。上段中央は 1.75u の音声入力バーです。</p>
+          <p>ドラムの手前には幅 21 mm のキーが上下に並びます。既定では上が左クリック、下が右クリックです。上段には幅 32.2 mm の音声入力バーがあります。</p>
           {(["normal", "shift", "nav"] as const).map((slot, i) => (
             <div className="wheel-setting" key={slot}>
               <h3>

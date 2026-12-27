@@ -49,7 +49,7 @@ function separate(a: Key, b: Key) {
   });
 }
 describe("layout", () => {
-  it("stacks D-107's two front clicks below the 1.75u voice bar without changing the matrix", () => {
+  it("places the Astra-D paddles and voice bar without changing the matrix", () => {
     const [left, right, voice] = keys.slice(30, 33);
     expect([left.name, right.name, voice.name]).toEqual([
       "click1",
@@ -57,23 +57,22 @@ describe("layout", () => {
       "voice",
     ]);
     expect(keys.slice(30, 33).map((k) => [k.id, k.row, k.col, k.u, k.v, k.turn])).toEqual([
-      [30, 3, 0, 16.06, 4.08, 90],
-      [31, 3, 1, 16.06, -14.08, 270],
-      [32, 3, 2, 0, 22.26, 90],
+      [30, 3, 0, 12.55, 2.15, 90],
+      [31, 3, 1, 12.55, -16.05, 270],
+      [32, 3, 2, 1.12, 20.45, 90],
     ]);
     expect(defaults().layers[0].slice(30, 33).map((b) => b.tap)).toEqual(["Left", "Right", "Toggle"]);
-    expect(project(left)).toEqual({ x: 110.94, y: 51.92, angle: 0 });
-    expect(project(right)).toEqual({ x: 110.94, y: 70.08, angle: 0 });
-    expect(project(voice)).toEqual({ x: 127, y: expect.closeTo(33.74, 10), angle: 0 });
-    expect(projectCorner(dial)).toEqual({ x: 127, y: 67 });
+    expect(project(left)).toEqual({ x: 114.45, y: 53.85, angle: 0 });
+    expect(project(right)).toEqual({ x: 114.45, y: 72.05, angle: 0 });
+    expect(project(voice)).toEqual({ x: 125.88, y: 35.55, angle: 0 });
+    expect(projectCorner(dial)).toEqual({ x: 133.2, y: 67 });
     for (const k of [left, right]) {
-      expect(k).toMatchObject({ width: 16.5, depth: 16.5, units: 1 });
+      expect(k).toMatchObject({ width: 21, depth: 16.5, plane: "corner" });
       expect(k.u - dial.u).toBeGreaterThan((k.width + dial.width) / 2);
     }
     expect(voice).toMatchObject({
-      width: 29.25,
+      width: 32.2,
       depth: 16.5,
-      units: 1.75,
       plane: "corner",
     });
     expect(voice.v - dial.v).toBeGreaterThan((voice.depth + dial.diameter) / 2);
@@ -105,7 +104,7 @@ describe("layout", () => {
       u: 67.85,
       v: 30.1,
     });
-    expect(keys[34]).toMatchObject({ width: 20.75, u: 64, rotation: -11 });
+    expect(keys[34]).toMatchObject({ width: 20.66, units: 1.25, u: 64, rotation: -11 });
   });
   it("fits the unfolded planes without overlapping rotated caps", () => {
     for (const a of keys) {
