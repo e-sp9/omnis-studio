@@ -34,14 +34,17 @@ export const dialAt = {
   ...projectCorner(dial),
   width: dial.width,
   // Length of the rim exposed above the corner frame.
-  height: 2 * Math.sqrt((dial.diameter / 2) ** 2 - dial.axisDepth ** 2),
+  height: 2 * Math.sqrt((dial.diameter / 2) ** 2 - (dial.axisDepth + dial.frameHeight) ** 2),
 };
 export const ballAt = ballOnDrawing;
 
-// D-107 control_frame outer edge, projected around projectCorner({ u: 0, v: 0 }).
-export const cornerPath = "M119.58 21.32H134.42L157.41 43.85V75.27L146.4 86.28H107.6L96.59 75.27V43.85Z";
-// keycaps.voice_outline(0): each 45° shoulder removes 7.505 mm on both axes.
-export const voiceClip = "polygon(0 45.48%, 25.66% 0, 74.34% 0, 100% 45.48%, 100% 100%, 0 100%)";
+// Astra-D control_frame.outline(), projected around projectCorner({ u: 0, v: 0 }).
+export const cornerPath = "M116.15 23.5H133.6L145 34.9V80.9L140.7 85.2H106.17L99.82 78.85V39.83Z";
+// keycaps.voice_outline(0): each 45° shoulder removes 8.98 mm on both axes.
+export const voiceClip = "polygon(0 54.42%, 27.89% 0, 72.11% 0, 100% 54.42%, 100% 100%, 0 100%)";
+// Approximate the 1.75 mm corner radii by their 45° tangent lines.
+const clickClip = "polygon(4.88% 0, 95.12% 0, 100% 6.21%, 100% 93.79%, 95.12% 100%, 4.88% 100%, 0 93.79%, 0 6.21%)";
+export const cornerClip = (k: Key) => k.name === "voice" ? voiceClip : clickClip;
 
 // Smallest text the drawing aims for, in CSS px (the PROOF prototype at its
 // smallest). When the drawing is scaled down, hold legends and notes grow
@@ -62,6 +65,8 @@ const centre = (id: Selection) =>
 export function neighbour(from: Selection, key: string): Selection | null {
   // Cross the split both ways through the two pointing devices.
   if (from === "ball" && key === "ArrowLeft") return "dial";
+  // Preserve the return path from the voice bar to the drum under it.
+  if (from === 32 && key === "ArrowDown") return "dial";
   const a = centre(from);
   const dir = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[key];
   if (!dir) return null;
@@ -199,8 +204,8 @@ export function Board({
     const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold);
     const tap = fw ? "" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
-    const clipPath = k.name === "voice" ? voiceClip + " fill-box" : undefined;
-    const markRight = clipPath ? 7.12 : w / 2 - 0.55;
+    const clipPath = k.plane === "corner" ? cornerClip(k) + " fill-box" : undefined;
+    const markRight = k.name === "voice" ? 7.12 : w / 2 - 0.55;
     const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (w - 2.6) / (0.56 * Math.max(tap.length, 1)));
     const hs = Math.min(holdMax, (w - 2) / (0.56 * Math.max(hold.length, 1)));
     const hy = h / 2 - 2.45,
@@ -293,7 +298,7 @@ export function Board({
           <path d="M1 17L36 1H91V88H20L1 70Z" />
           <path d={cornerPath} />
         </g>
-        <path className="fold" d="M91 44H96.59M91 74H96.59" />
+        <path className="fold" d="M91 44H99.82M91 74H99.82" />
         <g
           className="part"
           data-dial=""
@@ -302,9 +307,9 @@ export function Board({
         >
           <rect className="dial-body" x={-dialAt.width / 2} y={-dialAt.height / 2}
             width={dialAt.width} height={dialAt.height} rx="1" />
-          <path className="dial-knurl" d="M0 -12V12" />
-          <rect className="ring" x="-5.6" y="-15" width="11.2" height="30" />
-          {dsel && marks(5.8, 15)}
+          <path className="dial-knurl" d="M0 -10V10" />
+          <rect className="ring" x="-5.6" y="-13" width="11.2" height="26" />
+          {dsel && marks(5.8, 13)}
         </g>
         {leftKeys.map((k, i) => keyCap(k, i, doneL))}
       </g>

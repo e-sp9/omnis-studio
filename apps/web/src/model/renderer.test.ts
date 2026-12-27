@@ -18,22 +18,26 @@ it("centres the drum button on the visible teeth without moving the hit mask", (
 it("uses the REV.0 source set and the original wheel, cover and corner triangles", async () => {
   const { meshes, stl } = await loaded;
   const files = Object.keys(stl).sort();
-  expect(files).toHaveLength(28);
+  expect(files).toHaveLength(29);
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("974c11b6ee8b");
-  expect(files).not.toContain("keycap_click.stl");
+  expect(hex.slice(0, 12)).toBe("e32a8b3de77b");
+  expect(files).toContain("keycap_click.stl");
   for (const [name, count] of Object.entries({
     left_wheel: 6980,
-    left_wheel_journal: 1756,
-    left_control_frame: 542,
-    left_corner_module: 7226,
-    left_encoder_retainer: 1636,
+    left_wheel_journal: 2650,
+    left_control_frame: 524,
+    left_corner_module: 7008,
+    left_encoder_retainer: 1672,
     left_plate: 8070,
     right_plate: 8070,
     c1: 16428,
-    voice: 11416,
+    click: 18680,
+    voice: 11232,
+    thumb_main: 10426,
+    left_base: 4726,
+    left_corner_clamp: 292,
   })) {
     expect(atob(meshes[name][2]).length / 6, name).toBe(count);
   }
@@ -74,7 +78,7 @@ it("assembles SK1–3 and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at c889ed7c. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at 922afc4d. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
@@ -87,12 +91,21 @@ it("assembles SK1–3 and the drum in the same 35° frame", async () => {
     const cap = parts.find((p) => p.id === k.id)!;
     close(cap.pos, world(k.u, k.v, 3.2));
     close(cap.rot, [...axis(0, -1), ...axis(1), ...axis(2, -1)]);
-    expect(cap.name).toBe(k.name === "voice" ? "voice" : "c1");
+    expect(cap.name).toBe(k.name === "voice" ? "voice" : "click");
   }
   const frame = parts.find((p) => p.name === "left_control_frame")!;
-  close(frame.pos, world(0, 0, -1.6));
+  expect(dial.diameter / 2 - dial.axisDepth - dial.frameHeight).toBeCloseTo(5, 10);
+  close(frame.pos, world(0, 0, -dial.frameHeight));
   close(frame.rot, cup.rot);
-  for (const [name, u] of [["left_wheel_journal", 6.57], ["left_encoder_retainer", -7.3]] as const) {
+  for (const [name, sites] of [
+    ["left_corner_washer", [[-11.65, 15.25, 11.6], [14.1, 14.7, 11.6]]],
+    ["left_corner_clamp", [[-10.5, -35.2, 16.3], [10.5, -35.2, 16.3]]],
+  ] as const) {
+    const pair = parts.filter((p) => p.name === name);
+    expect(pair).toHaveLength(2);
+    sites.forEach(([u, v, w], i) => close(pair[i].pos, world(u, v, w)));
+  }
+  for (const [name, u] of [["left_wheel_journal", dial.u + 6.36], ["left_encoder_retainer", dial.u - 7.3]] as const) {
     const bearing = parts.find((p) => p.name === name)!;
     close(bearing.pos, world(u, 0, 0));
     close(bearing.rot, [...axis(2), ...axis(1), ...axis(0, -1)]);
@@ -102,9 +115,20 @@ it("assembles SK1–3 and the drum in the same 35° frame", async () => {
   close(drum.rot, [...axis(1, -1), ...axis(2, -1), ...axis(0, -1)]);
 });
 
-it("retains the 29.25 × 16.5 mm voice bar's slope and both clipped shoulders", async () => {
-  const { meshes } = await loaded;
-  const points = new Int16Array(Uint8Array.from(atob(meshes.voice[0]), (c) => c.charCodeAt(0)).buffer);
+it("preserves the 45.18 mm frame, deep click dishes and 32.20 mm sloping voice bar", async () => {
+  const { meshes, heights } = await loaded;
+  const vertices = (name: string) =>
+    new Int16Array(Uint8Array.from(atob(meshes[name][0]), (c) => c.charCodeAt(0)).buffer);
+  const extent = (name: string, axis: number) => {
+    const values = vertices(name).filter((_, i) => i % 3 === axis);
+    return (Math.max(...values) - Math.min(...values)) / 256;
+  };
+  expect(extent("left_control_frame", 0)).toBeCloseTo(45.18, 2);
+  expect(extent("click", 0)).toBe(keys[30].width);
+  expect(extent("click", 1)).toBe(keys[30].depth);
+  const crest = Math.max(...vertices("click").filter((_, i) => i % 3 === 2)) / 256;
+  expect(crest - heights.click).toBeCloseTo(1.18, 2);
+  const points = vertices("voice");
   const xs = [], ys = [];
   let front = 0,
     back = 0;
@@ -117,7 +141,8 @@ it("retains the 29.25 × 16.5 mm voice bar's slope and both clipped shoulders", 
     if (points[i + 1] > 6 * 256) back = Math.max(back, points[i + 2]);
     if (points[i + 1] < -6 * 256) front = Math.max(front, points[i + 2]);
   }
-  expect([Math.min(...xs), Math.max(...xs)]).toEqual([-14.625, 14.625]);
+  expect(Math.min(...xs)).toBeCloseTo(-keys[32].width / 2, 2);
+  expect(Math.max(...xs)).toBeCloseTo(keys[32].width / 2, 2);
   expect([Math.min(...ys), Math.max(...ys)]).toEqual([-8.25, 8.25]);
   expect(back).toBeGreaterThan(front);
 });
@@ -137,7 +162,26 @@ it("places both printed shells, plates and the ball in desk coordinates", async 
     const plate = parts.find((p) => p.name === side + "_plate")!;
     close(plate.pos, [sign * 12.07460395351178, 0, 17.966603000785152]);
     close(plate.rot, [c, 0, s, 0, 1, 0, -s, 0, c]);
+    // Invert the print poses in battery.printpart, rear.slider_print
+    // and fasteners.keys_in_place. Both hands use the same local datums.
+    const onSide = (name: string) => parts.filter((p) => p.side === side && p.name === name);
+    close(onSide(side + "_battery_cap")[0].pos, [0, 0, 0]);
+    close(onSide(side + "_battery_roof")[0].pos, [0, Math.fround(29.97), 0]);
+    close(onSide(side + "_battery_leaf")[0].pos, [sign * Math.fround(33.16), 0, 0]);
+    close(onSide("rear_switch_slider")[0].pos, [sign * 50 + 12.8, 42.45, 7.96 + 6.85]);
+    const locators = onSide("plate_key");
+    expect(locators).toHaveLength(2);
+    [[-10.35, 14.85], [47, -35.2]].forEach(([x, y], i) =>
+      close(locators[i].pos, [plate.pos[0] + sign * c * x - s * 1.4, y, plate.pos[2] + Math.abs(s) * x + c * 1.4]),
+    );
+    const thumb = onSide("thumb_main")[0];
+    const lip = 8.25 + 0.6 + 2.15 / 2;
+    close(onSide("lamp")[0].pos, thumb.pos.map((v, i) => v - thumb.rot[3 + i] * lip + thumb.rot[6 + i] * 4.5));
   }
+  const cup = parts.find((p) => p.name === "right_ball_cup")!;
+  const bezel = parts.find((p) => p.name === "right_ball_bezel")!;
+  close(cup.pos, [-86.3905014404528, -24.92540366527904, 46.73523806378151]);
+  close(bezel.pos, cup.pos.map((v, i) => v - 1.6 * cup.rot[6 + i]));
   const sphere = parts.find((p) => p.kind === "ball")!;
   close(sphere.pos, [-ball.x, ball.y, ball.z]);
   close(sphere.rot, identity);
@@ -146,8 +190,14 @@ it("places both printed shells, plates and the ball in desk coordinates", async 
 it("matches the 39 editor targets and the REV.0 assembly", async () => {
   const { parts, meshes } = await loaded;
   const caps = parts.filter((p) => p.kind === "key");
+  expect(parts).toHaveLength(110);
   expect(caps).toHaveLength(keys.length);
-  expect(new Set(caps.map((c) => c.name)).size).toBe(5);
+  const counts: Record<string, number> = {};
+  for (const cap of caps) counts[cap.name] = (counts[cap.name] ?? 0) + 1;
+  expect(counts).toEqual({ c1: 28, home: 2, thumb_main: 2, thumb_sub: 4, click: 2, voice: 1 });
+  const switches = parts.filter((p) => p.kind === "switch");
+  expect(switches).toHaveLength(caps.length);
+  switches.forEach((sw, i) => close(sw.pos, caps[i].pos));
   for (const k of keys) {
     const cap = caps.find((part) => part.id === k.id)!;
     expect(cap.side).toBe(k.side === "L" ? "left" : "right");

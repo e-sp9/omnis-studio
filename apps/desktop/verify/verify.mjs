@@ -859,7 +859,7 @@ async function geometry(page) {
         side: g.closest("[data-side]").dataset.side,
         px: outer.width,
         bottomRim: outer.bottom - inner.bottom > inner.top - outer.top,
-        shoulders: [rim, face].every((el) => getComputedStyle(el).clipPath.startsWith("polygon(")),
+        vertices: [rim, face].map((el) => getComputedStyle(el).clipPath.split(",").length),
       };
     });
     const tr = (el) => /translate\(([-\d.]+) ([-\d.]+)\)/.exec(el.getAttribute("transform")).slice(1).map(Number);
@@ -882,7 +882,7 @@ async function geometry(page) {
   });
   const off = want.filter((k) => {
     const g = got.keys.find((x) => x.id === k.id);
-    if (g && k.id >= 30 && k.id <= 32 && (!g.bottomRim || g.shoulders !== (k.id === 32))) return true;
+    if (g && k.id >= 30 && k.id <= 32 && (!g.bottomRim || g.vertices.some((n) => n !== (k.id === 32 ? 6 : 8)))) return true;
     return !g || [g.x - k.x, g.y - k.y, g.angle - k.angle, g.w - k.w, g.d - k.d].some((v) => Math.abs(v) > 1e-6);
   });
   const homing = got.keys
@@ -902,7 +902,8 @@ async function geometry(page) {
     got.dial.at[0] === dial.x &&
     got.dial.at[1] === dial.y &&
     got.dial.width === 8.4 &&
-    Math.abs(got.dial.height - 2 * Math.sqrt(15.2 ** 2 - 6.8 ** 2)) < 1e-6 &&
+    // The raised frame leaves a 5 mm crown above its face.
+    Math.abs(got.dial.height - 2 * Math.sqrt(15.2 ** 2 - (15.2 - 5) ** 2)) < 1e-6 &&
     got.ball.r === core.ball.diameter / 2 &&
     got.ball.at[0] === core.ballOnDrawing.x &&
     got.ball.at[1] === core.ballOnDrawing.y &&

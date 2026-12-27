@@ -16,11 +16,12 @@ export interface Key {
   turn: number;
 }
 export const dial = {
-  u: 0,
+  u: -6.2,
   v: -11,
   diameter: 30.4,
   width: 8.4,
   axisDepth: 6.8,
+  frameHeight: 3.4,
 };
 export const ball = { x: 76.5, y: -18, z: 43.5, diameter: 55 };
 // params.py: stagger offsets the home row. The pitch deltas apply
@@ -29,16 +30,17 @@ const stagger = [-12.6, -8, 0, -3.1, -3.75];
 const rowPitch = [16.8, 17, 17, 16.85, 16.85];
 const columnOffset = [0, 0, 0, 0, -0.15];
 const extras = [
-  // D-107 turns only the switches. All three caps sit upright.
-  ["click1", 16.06, 4.08, 0, 1, 90],
-  ["click2", 16.06, -14.08, 0, 1, 270],
-  ["voice", 0, 22.26, 0, 1.75, 90],
-  ["thumb2", 43.3, -24.5, -5.5, 1],
-  ["space", 64, -25.5, -11, 1.25],
-  ["thumb3", 24.3, -26.5, 0, 1],
-  ["thumb3", 24.3, -26.5, 0, 1],
-  ["thumb2", 43.3, -24.5, -5.5, 1],
-  ["enter", 64, -25.5, -11, 1.25],
+  // name, u, v, cap rotation, width in mm, switch turn. Astra-D
+  // uses custom widths for all three upright corner caps.
+  ["click1", 12.55, 2.15, 0, 21, 90],
+  ["click2", 12.55, -16.05, 0, 21, 270],
+  ["voice", 1.12, 20.45, 0, 32.2, 90],
+  ["thumb2", 43.3, -24.5, -5.5, 16.5],
+  ["space", 64, -25.5, -11, 20.66],
+  ["thumb3", 24.3, -26.5, 0, 16.5],
+  ["thumb3", 24.3, -26.5, 0, 16.5],
+  ["thumb2", 43.3, -24.5, -5.5, 16.5],
+  ["enter", 64, -25.5, -11, 20.66],
 ] as const;
 export const keys = Array.from({ length: 39 }, (_, id): Key => {
   const alpha = id < 30;
@@ -49,13 +51,13 @@ export const keys = Array.from({ length: 39 }, (_, id): Key => {
       ? 9 - (id % 10)
       : id % 10
     : id - (right ? 34 : 30);
-  const [name, u, v, rotation, units, turn = 0] = alpha
+  const [name, u, v, rotation, width, turn = 0] = alpha
     ? ([
         `c${col}r${row}`,
         17 * col + columnOffset[col],
         17 + stagger[col] + rowPitch[col] * (row - 1),
         0,
-        1,
+        16.5,
       ] as const)
     : extras[id - 30];
   return {
@@ -68,8 +70,8 @@ export const keys = Array.from({ length: 39 }, (_, id): Key => {
     u,
     v,
     rotation,
-    units,
-    width: 17 * units - 0.5,
+    units: name === "space" || name === "enter" ? 1.25 : (width + 0.5) / 17,
+    width,
     depth: 16.5,
     turn,
   };

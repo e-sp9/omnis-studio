@@ -38,7 +38,16 @@ export async function cornerPicking(page) {
       await settled();
       await dial.click();
       await page.locator('.inspect[data-detail="dial"][data-settled="true"]').waitFor();
-      await key(page, id).click();
+      // In the face-on detail view, hit both ends of each widened cap
+      // and ensure the cut-away shoulders do not select the voice bar.
+      const cap = key(page, id);
+      const hits = await cap.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = (x, y) => el.contains(document.elementFromPoint(r.x + x * r.width, r.y + y * r.height));
+        return [hit(0.1, 0.7), hit(0.9, 0.7), hit(0.1, 0.1), hit(0.9, 0.1)];
+      });
+      assert.deepEqual(hits, [true, true, id !== 32, id !== 32], `detail hit mask for key ${id}`);
+      await cap.click();
       await selected(page, id);
       await page.locator(".identity").waitFor();
     }
