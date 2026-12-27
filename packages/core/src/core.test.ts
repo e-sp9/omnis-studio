@@ -49,33 +49,25 @@ function separate(a: Key, b: Key) {
   });
 }
 describe("layout", () => {
-  it("places the Astra-D paddles and voice bar without changing the matrix", () => {
-    const [left, right, voice] = keys.slice(30, 33);
-    expect([left.name, right.name, voice.name]).toEqual([
-      "click1",
-      "click2",
-      "voice",
+  it("matches the four corner switches and centres the offset macro cap", () => {
+    const corner = keys.filter((k) => k.plane === "corner");
+    expect(corner.map((k) => [k.id, k.name, k.row, k.col, k.u, k.v, k.rotation, k.turn])).toEqual([
+      [30, "click1", 3, 0, 16.06, 4.08, 0, 90],
+      [31, "click2", 3, 1, 16.06, -14.08, 0, 270],
+      [32, "voice", 3, 2, 0, 22.26, 0, 90],
+      [39, "macro", 3, 5, -17.18, -5, 90, 0],
     ]);
-    expect(keys.slice(30, 33).map((k) => [k.id, k.row, k.col, k.u, k.v, k.turn])).toEqual([
-      [30, 3, 0, 12.55, 2.15, 90],
-      [31, 3, 1, 12.55, -16.05, 270],
-      [32, 3, 2, 1.12, 20.45, 90],
+    expect(corner.map((k) => [k.width, k.depth])).toEqual([
+      [16.5, 16.5], [16.5, 16.5], [29.25, 16.5], [16.5, 34.66],
     ]);
-    expect(defaults().layers[0].slice(30, 33).map((b) => b.tap)).toEqual(["Left", "Right", "Toggle"]);
-    expect(project(left)).toEqual({ x: 114.45, y: 53.85, angle: 0 });
-    expect(project(right)).toEqual({ x: 114.45, y: 72.05, angle: 0 });
-    expect(project(voice)).toEqual({ x: 125.88, y: 35.55, angle: 0 });
-    expect(projectCorner(dial)).toEqual({ x: 133.2, y: 67 });
-    for (const k of [left, right]) {
-      expect(k).toMatchObject({ width: 21, depth: 16.5, plane: "corner" });
-      expect(k.u - dial.u).toBeGreaterThan((k.width + dial.width) / 2);
+    expect(projectCorner(dial)).toEqual({ x: 127, y: 67 });
+    expect(project(keys[39]).x).toBeCloseTo(143.42, 10);
+    expect(project(keys[39])).toMatchObject({ y: 61, angle: 0 });
+    for (const k of corner) {
+      const p = project(k), centre = projectCorner(dial);
+      expect(Math.abs(p.x - centre.x) > (k.width + dial.width) / 2 ||
+             Math.abs(p.y - centre.y) > (k.depth + dial.diameter) / 2).toBe(true);
     }
-    expect(voice).toMatchObject({
-      width: 32.2,
-      depth: 16.5,
-      plane: "corner",
-    });
-    expect(voice.v - dial.v).toBeGreaterThan((voice.depth + dial.diameter) / 2);
   });
   it("matches the front, home and rear rows on both REV.0 decks", () => {
     const rows = [
@@ -90,12 +82,13 @@ describe("layout", () => {
       expect(k.v).toBeCloseTo(rows[k.col][k.row], 10);
     }
   });
-  it("maps 39 distinct positions in typing order", () => {
+  it("maps 40 distinct positions in typing order", () => {
     expect(keys.map((k) => k.id)).toEqual(
-      Array.from({ length: 39 }, (_, i) => i),
+      Array.from({ length: 40 }, (_, i) => i),
     );
-    expect(new Set(keys.map((k) => k.side + k.row + k.col)).size).toBe(39);
-    expect(keys.filter((k) => k.side === "L")).toHaveLength(21);
+    expect(new Set(keys.map((k) => k.side + k.row + k.col)).size).toBe(40);
+    expect(keys.filter((k) => k.side === "L")).toHaveLength(22);
+    expect(keys[35]).toMatchObject({ name: "thumb3", plane: "main", side: "L", row: 0, col: 5 });
     expect(keys.filter((k) => k.side === "R")).toHaveLength(18);
     expect(keys[5]).toMatchObject({
       side: "R",
@@ -108,7 +101,7 @@ describe("layout", () => {
   });
   it("fits the unfolded planes without overlapping rotated caps", () => {
     for (const a of keys) {
-      expect(a.u).toBeGreaterThanOrEqual(0);
+      expect(a.u).toBeGreaterThanOrEqual(a.plane === "corner" ? -30.41 : 0);
       expect(a.u).toBeLessThanOrEqual(68);
       expect(a.v).toBeGreaterThanOrEqual(-26.5);
       expect(a.v).toBeLessThanOrEqual(34);
@@ -160,6 +153,8 @@ describe("firmware", () => {
   });
   it("preserves the firmware corner bindings on all layers", () => {
     for (const layer of s.layers) {
+      expect(layer).toHaveLength(40);
+      expect(layer[39]).toEqual({ tap: "None", hold: "None" });
       expect(layer.slice(30, 33)).toEqual([
         { tap: "Left", hold: "None" },
         { tap: "Right", hold: "None" },

@@ -29,8 +29,9 @@ export async function cornerPicking(page) {
   const dial = page.locator('[data-part="dial"]');
   for (const mode of ["俯瞰", "立体", "2D"]) {
     await page.locator(".camera").getByText(mode).click();
-    for (const [id, label] of [[30, "左クリック"], [31, "右クリック"], [32, "音声入力バー"]]) {
+    for (const [id, label] of [[30, "左クリック"], [31, "右クリック"], [32, "音声入力バー"], [39, "マクロバー"]]) {
       await settled();
+      if (id === 39) assert.equal(await key(page, id).textContent(), "Macro");
       await key(page, id).click();
       await selected(page, id);
       assert.ok((await page.locator(".identity h2").textContent()).includes(label));
@@ -38,20 +39,25 @@ export async function cornerPicking(page) {
       await settled();
       await dial.click();
       await page.locator('.inspect[data-detail="dial"][data-settled="true"]').waitFor();
-      // In the face-on detail view, hit both ends of each widened cap
-      // and ensure the cut-away shoulders do not select the voice bar.
+      // Check all four corners in the face-on view, including both 45° cuts.
       const cap = key(page, id);
       const hits = await cap.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const hit = (x, y) => el.contains(document.elementFromPoint(r.x + x * r.width, r.y + y * r.height));
-        return [hit(0.1, 0.7), hit(0.9, 0.7), hit(0.1, 0.1), hit(0.9, 0.1)];
+        return [hit(0.1, 0.9), hit(0.9, 0.9), hit(0.1, 0.1), hit(0.9, 0.1)];
       });
-      assert.deepEqual(hits, [true, true, id !== 32, id !== 32], `detail hit mask for key ${id}`);
+      assert.deepEqual(hits, [true, id !== 39, id !== 32, id !== 32 && id !== 39], `detail hit mask for key ${id}`);
       await cap.click();
       await selected(page, id);
       await page.locator(".identity").waitFor();
     }
   }
+  await palette(page, "Esc").click();
+  await pending(page, 1);
+  assert.equal(await key(page, 39).textContent(), "Esc");
+  assert.deepEqual(JSON.parse(await download(page)).layers[0][39], { tap: "Esc", hold: "None" });
+  await page.getByRole("button", { name: "取り消す" }).click();
+  assert.equal(await key(page, 39).textContent(), "Macro");
 }
 
 // Run the same sequence on the rendered board and without WebGL. Build the

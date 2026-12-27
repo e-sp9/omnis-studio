@@ -92,7 +92,7 @@ function Palette({ st, id }: { st: Studio; id: number }) {
     <>
       <div className="identity">
         <div className={pick.length > 1 ? "letter word" : "letter"}>
-          {short(pick === "None" ? "Nav" : pick, "Mac")}
+          {keys[id].name === "macro" ? "Macro" : short(pick === "None" ? primary[id].hold : pick, "Mac")}
         </div>
         <div>
           <div className="eyebrow">
@@ -332,7 +332,7 @@ function Accessory({ st }: { st: Studio }) {
         </>
       ) : (
         <>
-          <p>ドラムの手前には幅 21 mm のキーが上下に並びます。既定では上が左クリック、下が右クリックです。上段には幅 32.2 mm の音声入力バーがあります。</p>
+          <p>手前の 2 キーは 16.50 mm 角で、既定では上が左クリック、下が右クリックです。上段は音声入力バー（29.25 × 16.50 mm）、奥はマクロバー（16.50 × 34.66 mm）です。</p>
           {(["normal", "shift", "nav"] as const).map((slot, i) => (
             <div className="wheel-setting" key={slot}>
               <h3>

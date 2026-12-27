@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decode, defaults, diff, settingsFile, type Settings } from "@omnis/core";
+import { decode, defaults, diff, keys, restoreDraft, settingsFile, type Settings } from "@omnis/core";
+import editedExport from "./fixtures/omnis-5a67f33.json?raw";
 import previousExport from "./fixtures/omnis-3a6ca01.json?raw";
 import { activators, Board } from "@omnis/ui/proof";
 import { HudView } from "./Hud";
@@ -19,6 +20,7 @@ function custom(): Settings {
   s.layers[0][10] = { tap: "A", hold: "Ctrl" };
   s.layers[0][34] = { tap: "Space", hold: "Symbols" };
   s.layers[0][38] = { tap: "Enter", hold: "Numbers" };
+  s.layers[0][39] = { tap: "F9", hold: "Shift" };
   s.layers[1][5] = { tap: "F5", hold: "None" };
   s.layers[3][16] = { tap: "Home", hold: "Shift" };
   s.dial = { normal: "音量", shift: "縦スクロール", nav: "横スクロール" };
@@ -60,6 +62,27 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
     expect(readSettingsFile(previousExport)).toEqual({ ok: true, settings: expected });
   });
 
+  it("preserves 39 custom tap/hold pairs per layer across file import, restart and localStorage", () => {
+    const draft = JSON.parse(editedExport) as Settings;
+    const origin = JSON.parse(previousExport) as Settings;
+    const expected = structuredClone(draft);
+    expect(keys[35]).toMatchObject({ name: "thumb3", side: "L", row: 0, col: 5 });
+    expect(keys[39]).toMatchObject({ name: "macro", side: "L", row: 3, col: 5 });
+    for (const row of expected.layers) {
+      expect(row).toHaveLength(39);
+      row.push({ tap: "None", hold: "None" });
+    }
+    expect(decode(editedExport)).toEqual(expected);
+    expect(readSettingsFile(editedExport)).toEqual({ ok: true, settings: expected });
+    expect(applied({ format: 1, name: "old.json", importedAt: 1, settings: draft }).settings).toEqual(expected);
+    const saved = { format: 1, savedAt: "2026-12-26T10:00:00.000Z", origin, draft };
+    expect(restoreDraft(JSON.stringify(saved))).toEqual({
+      ok: true, count: 39 * 4,
+      saved: { ...saved, origin: decode(previousExport), draft: expected },
+    });
+    expect(decode(settingsFile(expected))).toEqual(expected);
+  });
+
   it("comes back as the same settings and the HUD draws them as the Web Studio does", () => {
     const edited = custom();
     // apps/web saves with settingsFile (useStudio.ts, exportFile)
@@ -98,7 +121,7 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
     const html = hud(status(null, { case: "offwhite" }), 0);
     expect(drawing(html)).toBe(drawing(renderToStaticMarkup(<Board settings={defaults()} layer={0} caseColor="offwhite" lamp={{ still: true, lowLeft: false, lowRight: false }} held={[]} />)));
     expect(html).toContain('data-keymap="default"');
-    expect(html.match(/data-key="/g)).toHaveLength(39);
+    expect(html.match(/data-key="/g)).toHaveLength(40);
     expect(html).toContain("data-homing");
   });
 
@@ -125,7 +148,7 @@ describe("files the desktop app refuses, with the reason", () => {
     [withValue((s) => (s.version = 2)), "形式のバージョン（version: 2）が違います。読み込めるのは version 1 のファイルです。"],
     [withValue((s) => (s.mode = "Linux")), "パソコンの種類（mode: Linux）が違います。Mac か Windows です。"],
     [withValue((s) => s.layers.pop()), "レイヤーが 4 つではありません。"],
-    [withValue((s) => s.layers[2].pop()), "Symbols レイヤーのキーが 39 個ではありません。"],
+    [withValue((s) => s.layers[2].pop()), "Symbols レイヤーのキーが 40 個ではありません。"],
     [withValue((s) => (s.layers[0][3] = "R")), "Base レイヤーの既定で R があるキーの形式が違います（tap と hold を書きます）。"],
     [withValue((s) => (s.layers[1][34].hold = "Hyper")), "Numbers レイヤーの既定で Space があるキーで、押し続けたときの割り当て「Hyper」は使えません。"],
     [withValue((s) => (s.layers[3][37].tap = 42)), "Nav レイヤーの右手 · 親指 · 中央 1u のキーで、短く押したときの割り当て「42」は使えません。"],

@@ -626,6 +626,9 @@ main {
 .flat [data-key="32"].dirty:after {
   right: 25%;
 }
+.flat [data-key="39"].dirty:after {
+  right: 42%;
+}
 .flat .part.ball {
   border-radius: 50%;
 }
@@ -913,7 +916,7 @@ kbd {
   transform: translateX(-50%);
   bottom: 100%;
   font-size: 13px;
-  color: var(--muted);
+  color: var(--ink);
 }
 .slide input::-webkit-slider-runnable-track {
   height: 2px;
@@ -1180,6 +1183,12 @@ progress::-moz-progress-bar {
   .viewbar {
     height: 76px;
   }
+  .wheel-setting {
+    margin: 0.9vh 0;
+  }
+  .wheel-setting h3 {
+    margin-bottom: 6px;
+  }
   .slots {
     margin: 14px 0;
   }
@@ -1381,7 +1390,7 @@ progress::-moz-progress-bar {
     gap: 6px;
     flex-wrap: wrap;
     align-content: center;
-    height: 88px;
+    height: 80px;
   }
   .layers > div:first-child {
     justify-content: space-between;
@@ -1402,7 +1411,7 @@ progress::-moz-progress-bar {
     visibility: hidden;
   }
   .viewbar {
-    height: 60px;
+    height: 52px;
   }
   .camera button {
     font-size: 11px;
@@ -1468,18 +1477,25 @@ progress::-moz-progress-bar {
     height: 368px;
     touch-action: auto;
   }
+  .board-area:not(.updating, .inspect, .flat) {
+    height: 404px;
+  }
   .board-area.inspect:has(.axis) {
     height: 88vw;
     max-height: 400px;
   }
   .inspector:has(.identity) {
-    padding-top: 16px;
+    padding-top: 10px;
   }
   .identity {
     min-height: 48px;
   }
   .slots {
-    margin-top: 8px;
+    margin-top: 4px;
+  }
+  .slots button {
+    gap: 3px;
+    padding: 6px 0 10px;
   }
   .board-area .part.long,
   .board-area .part[data-key="30"],

@@ -1,3 +1,4 @@
+import { keys } from "./layout";
 import { z } from "./zod";
 export const layers = [
   "Base",
@@ -74,10 +75,20 @@ const action = z.enum(actions);
 const binding = z.strictObject({ tap: action, hold: action });
 export const dialActions = ["縦スクロール", "横スクロール", "音量"] as const;
 const wheel = z.enum(dialActions);
+const unassigned = () => ({ tap: "None", hold: "None" });
+// Only upgrade complete 39-key files. A short layer in a 40-key file is damage.
+const keymap = z.preprocess(
+  (value) =>
+    Array.isArray(value) && value.length === layers.length &&
+    value.every((row) => Array.isArray(row) && row.length === 39)
+      ? value.map((row) => [...row, unassigned()])
+      : value,
+  z.array(z.array(binding).length(keys.length)).length(layers.length),
+);
 export const settingsSchema = z.strictObject({
   version: z.literal(1),
   mode: z.enum(modes),
-  layers: z.array(z.array(binding).length(39)).length(4),
+  layers: keymap,
   dial: z.strictObject({ normal: wheel, shift: wheel, nav: wheel }),
   pointer: z
     .strictObject({
@@ -122,6 +133,7 @@ export function defaults(): Settings {
           "Symbols",
         ][j],
       })),
+      unassigned(),
     ]),
     dial: {
       normal: dialActions[0],

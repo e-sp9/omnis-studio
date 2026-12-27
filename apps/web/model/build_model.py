@@ -22,8 +22,8 @@ args = parser.parse_args()
 stl = args.case / "stl"
 hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))}
 digest = hashlib.sha256("\n".join(f"{k}:{v}" for k, v in hashes.items()).encode()).hexdigest()[:12]
-if len(hashes) != 29 or digest != "e32a8b3de77b":
-    sys.exit(f"Expected omnis-keyboard 922afc4d, got {len(hashes)} STLs ({digest})")
+if len(hashes) != 29 or digest != "4c75a6360b3b":
+    sys.exit(f"Expected omnis-keyboard b6adc731, got {len(hashes)} STLs ({digest})")
 
 sys.path.insert(0, str(args.case.resolve()))
 from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell
@@ -31,7 +31,7 @@ from omnis_case.params import HEIGHT
 
 deck_params, p, files = manifest.load_intact_set(stl)
 code_digest = json.loads((stl / "build.json").read_text())["code_digest"]
-if code_digest != "64b5ad2c6068" or manifest.code_digest() != code_digest:
+if code_digest != "efb798c25ecd" or manifest.code_digest() != code_digest:
     sys.exit("Mismatched REV.0 case code")
 if deck_params != p or set(files.values()) != hashes.keys():
     sys.exit("Mismatched REV.0 assembly")
@@ -127,7 +127,7 @@ def half(side):
         return
 
     add(side, "left_corner_module", "trim", cup, centre)
-    add(side, "left_control_frame", "trim", cup, centre - cup[:, 2] * (HEIGHT + p.control_rise))
+    add(side, "left_control_frame", "trim", cup, centre - cup[:, 2] * HEIGHT)
     for name, sites, depth in (("washer", p.corner_screws, p.corner_datum + 6.2),
                                ("clamp", p.clamp_screws, parts.ball_cup_flange_top_z(p) + 3)):
         for x, y in sites:
@@ -135,7 +135,7 @@ def half(side):
     # Undo the journal's print transform (case/build.py, all_parts).
     journal = cup @ geom.rot_y(-90)
     add(side, "left_wheel_journal", "trim", journal,
-        centre + cup[:, 0] * p.dial_x - journal[:, 2] * left_corner.JOURNAL_BED)
+        centre - journal[:, 2] * left_corner.JOURNAL_BED)
     saddle = cup @ geom.rot_y(90 * p.encoder_side)
     add(side, "left_encoder_retainer", "trim", saddle,
         centre + saddle[:, 2] * abs(left_corner.encoder_transform(p)[1][0]))
@@ -143,8 +143,10 @@ def half(side):
     # outer face of the web, not the centre or the contact point.
     drum, shaft = left_corner.dial_frame(p)
     add(side, "left_wheel", "dial", cup @ drum @ flip, centre + cup @ (shaft + drum[:, 2] * p.dial_t))
-    for i, key in enumerate(left_corner.keys(p), 30):
-        cap(side, i, key, cup, centre, corner=True)
+    # Keep the 39 original editor IDs, including the thumbs at 33–38.
+    corner_ids = {"click1": 30, "click2": 31, "voice": 32, "macro": 39}
+    for key in left_corner.keys(p):
+        cap(side, corner_ids[key.name], key, cup, centre, corner=True)
 
 
 for side in assembly.SIDES:

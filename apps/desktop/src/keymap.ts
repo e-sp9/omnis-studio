@@ -55,7 +55,7 @@ function reason(issue: Issue, data: unknown): string {
       return `パソコンの種類（mode: ${value}）が違います。Mac か Windows です。`;
     case "layers":
       if (p.length === 1) return missing ? "レイヤー（layers）が書かれていません。" : "レイヤーが 4 つではありません。";
-      if (p.length === 2) return `${layerLabel(p[1])}のキーが 39 個ではありません。`;
+      if (p.length === 2) return `${layerLabel(p[1])}のキーが ${keys.length} 個ではありません。`;
       if (p.length === 3) return `${layerLabel(p[1])}の${keyLabel(p[2])}の形式が違います（tap と hold を書きます）。`;
       if (missing) return `${layerLabel(p[1])}の${keyLabel(p[2])}に、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て（${String(p[3])}）がありません。`;
       return `${layerLabel(p[1])}の${keyLabel(p[2])}で、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て「${value}」は使えません。`;

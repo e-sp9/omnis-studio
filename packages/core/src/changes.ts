@@ -1,3 +1,4 @@
+import { keys } from "./layout";
 import type { Settings } from "./settings";
 
 // The smallest pieces a write is made of. A key's tap and hold travel
@@ -26,7 +27,7 @@ const pointerFields = [
 export const allUnits: readonly Unit[] = [
   { kind: "mode" },
   ...Array.from({ length: 4 }, (_, layer) =>
-    Array.from({ length: 39 }, (_, id): Unit => ({ kind: "key", layer, id })),
+    keys.map(({ id }): Unit => ({ kind: "key", layer, id })),
   ).flat(),
   ...dialSlots.map((slot): Unit => ({ kind: "dial", slot })),
   ...pointerFields.map((field): Unit => ({ kind: "pointer", field })),

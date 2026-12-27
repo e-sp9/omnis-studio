@@ -70,8 +70,11 @@ export function clip(node: HTMLElement, x: number, y: number, runs: number[], ce
     x = (x0 + x1) / 2;
     y = (y0 + y1) / 2;
   }
-  const left = Math.floor(x - Math.max(12, x - x0, x1 - x)),
-    top = Math.floor(y - Math.max(12, y - y0, y1 - y));
+  // The camera must also expose 24 × 24 actual pixels. Never pad the
+  // depth mask over another key or across a chamfer to meet that size.
+  const halfTarget = 24 / 2;
+  const left = Math.floor(x - Math.max(halfTarget, x - x0, x1 - x)),
+    top = Math.floor(y - Math.max(halfTarget, y - y0, y1 - y));
   node.style.width = 2 * (x - left) + "px";
   node.style.height = 2 * (y - top) + "px";
   let path = "";

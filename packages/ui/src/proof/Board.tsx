@@ -38,13 +38,14 @@ export const dialAt = {
 };
 export const ballAt = ballOnDrawing;
 
-// Astra-D control_frame.outline(), projected around projectCorner({ u: 0, v: 0 }).
-export const cornerPath = "M116.15 23.5H133.6L145 34.9V80.9L140.7 85.2H106.17L99.82 78.85V39.83Z";
-// keycaps.voice_outline(0): each 45° shoulder removes 8.98 mm on both axes.
-export const voiceClip = "polygon(0 54.42%, 27.89% 0, 72.11% 0, 100% 54.42%, 100% 100%, 0 100%)";
-// Approximate the 1.75 mm corner radii by their 45° tangent lines.
-const clickClip = "polygon(4.88% 0, 95.12% 0, 100% 6.21%, 100% 93.79%, 95.12% 100%, 4.88% 100%, 0 93.79%, 0 6.21%)";
-export const cornerClip = (k: Key) => k.name === "voice" ? voiceClip : clickClip;
+// control_frame.control_frame: the same aperture and lap as the ball bezel.
+export const cornerPath = "M119.58 21.32H134.42L157.41 43.85V75.27L146.4 86.28H107.6L96.59 75.27V43.85Z";
+// keycaps.voice_outline(0): each 45° shoulder removes 7.505 mm on both axes.
+export const voiceClip = "polygon(0 45.48%, 25.66% 0, 74.34% 0, 100% 45.48%, 100% 100%, 0 100%)";
+// In the unfolded view the two 6.20 mm cuts face the trackball.
+const macroClip = "polygon(0 0, 62.42% 0, 100% 17.89%, 100% 82.11%, 62.42% 100%, 0 100%)";
+const clickClip = "polygon(6.21% 0, 93.79% 0, 100% 6.21%, 100% 93.79%, 93.79% 100%, 6.21% 100%, 0 93.79%, 0 6.21%)";
+export const cornerClip = (k: Key) => k.name === "voice" ? voiceClip : k.name === "macro" ? macroClip : clickClip;
 
 // Smallest text the drawing aims for, in CSS px (the PROOF prototype at its
 // smallest). When the drawing is scaled down, hold legends and notes grow
@@ -63,8 +64,7 @@ const centre = (id: Selection) =>
 
 // Use the unfolded faces even during camera transitions.
 export function neighbour(from: Selection, key: string): Selection | null {
-  // Cross the split both ways through the two pointing devices.
-  if (from === "ball" && key === "ArrowLeft") return "dial";
+  if (from === "ball" && key === "ArrowLeft") return 39;
   // Preserve the return path from the voice bar to the drum under it.
   if (from === 32 && key === "ArrowDown") return "dial";
   const a = centre(from);
@@ -202,13 +202,14 @@ export function Board({
       h = k.depth;
     const sel = live && selected === k.id;
     const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold);
-    const tap = fw ? "" : legend(b.tap, s.mode);
+    const macro = k.name === "macro";
+    const tap = fw ? "" : macro && b.tap === "None" && b.hold === "None" ? "Macro" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
     const clipPath = k.plane === "corner" ? cornerClip(k) + " fill-box" : undefined;
-    const markRight = k.name === "voice" ? 7.12 : w / 2 - 0.55;
+    const markRight = k.name === "voice" ? 7.12 : macro ? w / 2 - 6.2 : w / 2 - 0.55;
     const ts = Math.min(tap.length === 1 ? 6.4 : 4.3, (w - 2.6) / (0.56 * Math.max(tap.length, 1)));
     const hs = Math.min(holdMax, (w - 2) / (0.56 * Math.max(hold.length, 1)));
-    const hy = h / 2 - 2.45,
+    const hy = macro ? 6 : h / 2 - 2.45,
       ty = (hold ? -h * 0.14 : 0.2) + ts * 0.34;
     const isNew = !!fw && i < done;
     const lampKey = k.id === 34 || k.id === 38;
@@ -278,7 +279,7 @@ export function Board({
       className={["board", `case-${caseColor}`, fw && "is-fw", lamp.pulse && !lamp.still && "lamp-both"].filter(Boolean).join(" ")}
       viewBox={fw ? "-2 -8 320 107" : "-2 -1 320 100"}
       role="group"
-      aria-label={live ? "Omnis の 39 キーを面ごとに広げた図。矢印キーで移動し、Enter で選びます" : "Omnis の 39 キーを面ごとに広げた図"}
+      aria-label={live ? "Omnis の 40 キーを面ごとに広げた図。矢印キーで移動し、Enter で選びます" : "Omnis の 40 キーを面ごとに広げた図"}
       onKeyDown={onKeyDown}
     >
       <defs>
@@ -298,7 +299,7 @@ export function Board({
           <path d="M1 17L36 1H91V88H20L1 70Z" />
           <path d={cornerPath} />
         </g>
-        <path className="fold" d="M91 44H99.82M91 74H99.82" />
+        <path className="fold" d="M91 44H96.59M91 74H96.59" />
         <g
           className="part"
           data-dial=""
@@ -307,9 +308,9 @@ export function Board({
         >
           <rect className="dial-body" x={-dialAt.width / 2} y={-dialAt.height / 2}
             width={dialAt.width} height={dialAt.height} rx="1" />
-          <path className="dial-knurl" d="M0 -10V10" />
-          <rect className="ring" x="-5.6" y="-13" width="11.2" height="26" />
-          {dsel && marks(5.8, 13)}
+          <path className="dial-knurl" d="M0 -11V11" />
+          <rect className="ring" x="-5.6" y="-14" width="11.2" height="28" />
+          {dsel && marks(5.8, 14)}
         </g>
         {leftKeys.map((k, i) => keyCap(k, i, doneL))}
       </g>
@@ -363,7 +364,7 @@ export function Board({
       ) : (
         <>
           <text className="note" x="1" y="96.5">
-            左手 21 キー
+            左手 {leftKeys.length} キー
           </text>
           <text className="note" x="127" y="96.5" textAnchor="middle">
             コーナー面
@@ -372,7 +373,7 @@ export function Board({
             Ø55 mm
           </text>
           <text className="note" x="315" y="96.5" textAnchor="end">
-            右手 18 キー
+            右手 {rightKeys.length} キー
           </text>
         </>
       )}

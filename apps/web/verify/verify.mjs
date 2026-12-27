@@ -20,7 +20,7 @@ import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout } from "./visual.mjs";
-import { checkIndicators, inspectionArrows, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
+import { checkIndicators, inspectionArrows, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { cornerPicking, edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
@@ -134,40 +134,40 @@ try {
     await check(`${width}x${height}`, { viewport: { width, height } }, async (page) => {
       await open(page, "3d");
       await page.locator(".device > button").filter({ hasText: "デモ接続中" }).waitFor();
-      assert.equal(await page.locator(".cap").count(), 39);
+      assert.equal(await page.locator(".cap").count(), 40);
       assert.ok(
         await page.evaluate(
           () => document.fonts.check('14px "Geist Variable"') && document.fonts.check('12px "IBM Plex Mono"'),
         ),
       );
-      await inspect(page, "keymap", 39);
+      await inspect(page, "keymap", 40);
       if (!quick) {
         if (width === 390) {
           await page.locator(".slots button").last().click();
-          await inspect(page, "hold", 39);
+          await inspect(page, "hold", 40);
           await page.locator(".slots button").first().click();
         }
         await layers(page, "3d");
         await page.locator(".camera").getByText("立体").click();
-        await inspect(page, "profile", 39);
+        await inspect(page, "profile", 40);
         await layers(page, "profile");
         await page.locator(".camera").getByText("俯瞰").click();
         await page.locator(".cap").first().waitFor();
         await page.locator(".theme").click();
         await page.getByRole("button", { name: "OFF-WHITE" }).click();
-        await inspect(page, "offwhite-dark", 39);
+        await inspect(page, "offwhite-dark", 40);
         await page.locator(".camera").getByText("2D").click();
-        await inspect(page, "flat-dark", 39);
+        await inspect(page, "flat-dark", 40);
         await page.getByRole("button", { name: "CHARCOAL" }).click();
         await page.locator(".theme").click();
-        await inspect(page, "flat", 39);
+        await inspect(page, "flat", 40);
         await layers(page, "2d");
         await page.locator(".camera").getByText("俯瞰").click();
       }
       for (const part of ["dial", "ball"]) {
         await page.locator(`[data-part="${part}"]`).click();
         await page.locator(".inspect .axis").waitFor();
-        await inspect(page, part, part === "dial" ? 3 : 0);
+        await inspect(page, part, part === "dial" ? 4 : 0);
         await page.locator(".back").click();
       }
       await page.locator("nav").getByText("ファームウェア").click();
@@ -177,7 +177,7 @@ try {
       else {
         await page.locator(".categories").getByText("操作").click();
         await page.locator(".palette").getByText("音声切替").click();
-        await inspect(page, "pending", 39);
+        await inspect(page, "pending", 40);
       }
     });
   }
@@ -193,11 +193,11 @@ try {
       await inspectionArrows(page);
     });
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-      await check(`${viewport.width} picks both clicks, voice bar and drum`, { viewport }, async (page) => {
+      await check(`${viewport.width} picks both clicks, voice bar, macro bar and drum`, { viewport }, async (page) => {
         await open(page, "3d");
         await cornerPicking(page);
       });
-      await check(`${viewport.width} arrows reach all 41 targets and return`, { viewport }, async (page) => {
+      await check(`${viewport.width} arrows reach all 42 targets and return`, { viewport }, async (page) => {
         await open(page, "3d");
         for (const mode of ["俯瞰", "立体", "2D"]) {
           await page.locator(".camera").getByText(mode).click();
@@ -218,7 +218,7 @@ try {
       try {
         await page.goto(URL0);
         await page.locator('.flat[data-loading="true"]').waitFor();
-        assert.equal(await page.locator(".legend:visible").count(), 39);
+        assert.equal(await page.locator(".legend:visible").count(), 40);
         await page.locator('[data-key="12"]').press("Enter");
         await page.locator('[data-option="0"]').press("Enter");
         await page.locator('[data-key="12"]').focus();
@@ -248,7 +248,7 @@ try {
       await page.goto(URL0);
       await page.locator('.flat[data-loading="false"]').waitFor({ timeout: 15_000 });
       assert.equal(await page.evaluate(() => window.modelError), "TimeoutError");
-      assert.equal(await page.locator(".legend:visible").count(), 39);
+      assert.equal(await page.locator(".legend:visible").count(), 40);
       await page.locator('[data-option="0"]').press("Enter");
       assert.equal(await page.locator('[data-key="13"]').textContent(), "Esc");
     });
@@ -270,7 +270,7 @@ try {
       await open(page, "2d");
       assert.equal(await page.locator(".camera").count(), 0);
       assert.equal(await page.locator("canvas").isVisible(), false);
-      await inspect(page, "fallback", 39);
+      await inspect(page, "fallback", 40);
       await edit(page, core, desktop);
       await firmware(page);
     });
@@ -296,7 +296,7 @@ try {
       });
       await open(page, "3d");
       await page.locator("footer [role=status]").filter({ hasText: "WebHID と WebUSB" }).waitFor();
-      await inspect(page, "unsupported", 39);
+      await inspect(page, "unsupported", 40);
       await page.locator("nav").getByText("ファームウェア").click();
       await page
         .locator("aside")
@@ -426,6 +426,10 @@ async function inspect(page, state, legends = 0) {
   const sizes = await page.evaluate(targetSizes);
   gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && sizes.keys === legends &&
     (width !== 390 || !legends || sizes.legendMinimum >= 11), sizes);
+  if (width === 390 && ["keymap", "profile", "flat", "dial"].includes(state)) {
+    const hits = await page.evaluate(mobileHits);
+    gate(id + " visible hit masks contain 24 x 24 CSS px", hits.count === (state === "dial" ? 5 : 42) && !hits.small.length, hits);
+  }
   if (quick) return;
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
   screen.axe = await page.evaluate(async () => {
@@ -435,7 +439,7 @@ async function inspect(page, state, legends = 0) {
   gate(id + " axe", !screen.axe.some((v) => ["critical", "serious"].includes(v.impact)), { issues: screen.axe });
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
-  if (legends === 39 && width === 390) {
+  if (legends === 40 && width === 390) {
     const label = page.locator(".hold-label");
     const before = state === "hold" ? await label.boundingBox() : null;
     await page.locator(".hands button:last-child").click();

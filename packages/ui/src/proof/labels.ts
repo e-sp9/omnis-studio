@@ -1,4 +1,4 @@
-import { shortcuts, type Key, type Mode, type Settings } from "@omnis/core";
+import { keys, shortcuts, type Key, type Mode, type Settings } from "@omnis/core";
 
 // Words the PROOF screens use for layers, assignments and key positions.
 export const layerNames = ["Base", "Numbers", "Symbols", "Nav"] as const;
@@ -139,6 +139,7 @@ export function where(k: Key) {
   if (k.id === 30) return `${side} · ドラム手前の上 · 左クリック ${k.width} mm`;
   if (k.id === 31) return `${side} · ドラム手前の下 · 右クリック ${k.width} mm`;
   if (k.id === 32) return `${side} · 上段 · 音声入力バー ${k.width} mm`;
+  if (k.name === "macro") return `${side} · ドラム奥 · マクロバー · ${k.width} × ${k.depth} mm`;
   if (k.id >= 33)
     return `${side} · 親指 · ${k.units === 1.25 ? "内側（主親指）1.25u" : k.name === "thumb2" ? "中央 1u" : "外側 1u"}`;
   return `${side} · ${["下段", "中段", "上段"][k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;
@@ -160,7 +161,7 @@ export function layerKind(s: Settings, layer: number) {
   if (layer === 0) return "いつも有効なレイヤー";
   const ids = activators(s, layer);
   if (!ids.length) return "このレイヤーに切り替えるキーがありません";
-  const names = ids.map((i) => legend(s.layers[0][i].tap, s.mode) || "親指キー");
+  const names = ids.map((i) => legend(s.layers[0][i].tap, s.mode) || (keys[i].name === "macro" ? "Macro" : "親指キー"));
   return glue([...names.flatMap((n, i) => (i ? ["か", n] : [n])), "を押している間"]);
 }
 
