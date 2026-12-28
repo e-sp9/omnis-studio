@@ -22,6 +22,7 @@ import assert from "node:assert/strict";
 import { contrast, layout } from "./visual.mjs";
 import { checkIndicators, inspectionArrows, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { cornerPicking, edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
+import { checkBlocked, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -124,6 +125,11 @@ try {
   report.headers = headerChecks;
 
   browser = await chromium.launch({ headless: true });
+  if (!opt("--url")) {
+    await check("Cloudflare Insights scripts and both RUM POSTs", {}, (page) => checkInsights(page, URL0));
+    const violations = await checkBlocked(browser, URL0);
+    gate("CSP blocks untrusted scripts and connections", true, { violations });
+  }
   for (const [width, height] of quick
     ? [[1440, 900]]
     : [
@@ -327,10 +333,13 @@ async function check(name, { noWebGL, ...options }, run) {
     ...options,
   });
   context.setDefaultTimeout(10000);
-  const events = { consoleErrors: [], pageErrors: [], violations: [], external: [], failed: [], models: [] };
+  const events = { consoleErrors: [], cspWarnings: [], pageErrors: [], violations: [], external: [], failed: [], models: [] };
   report.runtime[name] = events;
   context.on("console", (m) => {
     if (m.type() === "error") events.consoleErrors.push(m.text());
+    if (m.type() === "warning" && /content[- ]security[- ]policy|\bCSP\b/i.test(m.text())) {
+      events.cspWarnings.push(m.text());
+    }
   });
   context.on("weberror", (e) => events.pageErrors.push(String(e.error())));
   context.on("requestfailed", (r) => events.failed.push([r.url(), r.failure()?.errorText]));
@@ -341,6 +350,7 @@ async function check(name, { noWebGL, ...options }, run) {
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin === new URL(URL0).origin) return route.continue();
+    if (opt("--url") && isInsightsRequest(route.request())) return route.continue();
     events.external.push(url.href);
     return route.abort();
   });

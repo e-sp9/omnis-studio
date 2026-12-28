@@ -7,10 +7,18 @@
 // there. There is no 'unsafe-inline' and no 'unsafe-eval' anywhere.
 export const csp = [
   ["default-src", ["'none'"], "Anything not listed below is refused."],
-  ["script-src", ["'self'"], "The bundle and theme-init.js, both files on this site. No inline script and no eval: zod runs with jitless."],
+  [
+    "script-src",
+    ["'self'", "https://static.cloudflareinsights.com/beacon.min.js", "https://static.cloudflareinsights.com/beacon.min.js/"],
+    "Local scripts and Cloudflare Web Analytics. The trailing slash matches the versioned path injected at the edge.",
+  ],
   ["style-src", ["'self'"], "One stylesheet on this site. React sets the few dynamic styles through the CSSOM, which this directive does not restrict."],
   ["img-src", ["'self'"], "The SVG favicon is served from this site."],
-  ["connect-src", ["'self'"], "The WebGL renderer fetches the REV.0 model from this site."],
+  [
+    "connect-src",
+    ["'self'", "https://cloudflareinsights.com/cdn-cgi/rum"],
+    "The REV.0 model and automatic RUM reports use this site. A beacon without a version posts to Cloudflare instead.",
+  ],
   ["font-src", ["'self'"], "Geist and IBM Plex Mono, served from this site."],
   ["base-uri", ["'none'"], "The page has no <base>; an injected one could redirect relative URLs."],
   ["form-action", ["'none'"], "Nothing is submitted anywhere."],

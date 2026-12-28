@@ -28,7 +28,7 @@ function deployFiles(): Plugin {
 export default defineConfig({
   plugins: [deployFiles()],
   build: {
-    // Never inline assets as data: URLs; the CSP allows files from this site only
+    // Never inline assets as data: URLs; the CSP disallows data: URLs
     assetsInlineLimit: 0,
     // Studio targets browsers with native modulepreload support.
     modulePreload: { polyfill: false },

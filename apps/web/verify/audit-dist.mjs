@@ -19,14 +19,14 @@ function walk(dir) {
   });
 }
 
-// A URL is fine for a directive if it is same-origin (relative or rooted)
-// and the directive allows 'self', or its scheme/origin is listed.
+// Cloudflare injects Web Analytics after the build. Its CSP exceptions
+// must never authorize remote resources in the static files themselves.
 function permits(directive, url) {
   const list = allowed(directive);
   if (url.startsWith("//")) return false;
   if (/^data:/i.test(url)) return list.includes("data:");
   if (/^blob:/i.test(url)) return list.includes("blob:");
-  if (/^https?:/i.test(url)) return list.some((v) => v !== "'self'" && v !== "'none'" && url.startsWith(v.replace(/\*$/, "")));
+  if (/^https?:/i.test(url)) return false;
   return list.includes("'self'");
 }
 
