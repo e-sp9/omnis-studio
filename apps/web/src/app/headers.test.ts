@@ -3,12 +3,24 @@ import { describe, expect, it } from "vitest";
 import { csp, cspValue, headersFile, permissions, security } from "../../deploy/headers.mjs";
 
 describe("response headers", () => {
-  it("starts the CSP from nothing and never allows inline code or eval", () => {
-    expect(cspValue.startsWith("default-src 'none'")).toBe(true);
-    expect(cspValue).not.toMatch(/unsafe-|data:|https?:|\*/);
+  it("limits the generated site-wide CSP to local resources and Cloudflare Web Analytics", () => {
+    const file: string = headersFile();
+    const policies = [...file.matchAll(/^  Content-Security-Policy: (.+)$/gm)];
+    expect(policies).toHaveLength(1);
+    expect(file).toContain(`/*\n  Content-Security-Policy: ${cspValue}\n`);
+    const directives = policies[0][1].split(";").map((part) => part.trim().split(/\s+/));
+    expect(directives).toEqual([
+      ["default-src", "'none'"],
+      ["script-src", "'self'", "https://static.cloudflareinsights.com/beacon.min.js", "https://static.cloudflareinsights.com/beacon.min.js/"],
+      ["style-src", "'self'"],
+      ["img-src", "'self'"],
+      ["connect-src", "'self'", "https://cloudflareinsights.com/cdn-cgi/rum"],
+      ["font-src", "'self'"],
+      ["base-uri", "'none'"],
+      ["form-action", "'none'"],
+      ["frame-ancestors", "'none'"],
+    ]);
     for (const [name, , why] of csp) expect([name, why.length > 10]).toEqual([name, true]);
-    expect(cspValue).toContain("frame-ancestors 'none'");
-    expect(cspValue.split("; ")).toContain("connect-src 'self'");
   });
   it("keeps WebHID and WebUSB open for this origin", () => {
     expect(permissions).toContainEqual(["hid", "(self)"]);
