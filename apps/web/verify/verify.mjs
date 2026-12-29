@@ -124,7 +124,8 @@ try {
   );
   report.headers = headerChecks;
 
-  browser = await chromium.launch({ headless: true });
+  // Use Metal on macOS so the full STL meshes don't compete with other CPU jobs in SwiftShader.
+  browser = await chromium.launch({ headless: true, args: process.platform === "darwin" ? ["--enable-gpu"] : [] });
   if (!opt("--url")) {
     await check("Cloudflare Insights scripts and both RUM POSTs", {}, (page) => checkInsights(page, URL0));
     const violations = await checkBlocked(browser, URL0);
