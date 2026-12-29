@@ -22,8 +22,8 @@ args = parser.parse_args()
 stl = args.case / "stl"
 hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))}
 digest = hashlib.sha256("\n".join(f"{k}:{v}" for k, v in hashes.items()).encode()).hexdigest()[:12]
-if len(hashes) != 29 or digest != "4c75a6360b3b":
-    sys.exit(f"Expected omnis-keyboard b6adc731, got {len(hashes)} STLs ({digest})")
+if len(hashes) != 29 or digest != "0837df419892":
+    sys.exit(f"Expected omnis-keyboard c1601e72, got {len(hashes)} STLs ({digest})")
 
 sys.path.insert(0, str(args.case.resolve()))
 from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell
@@ -31,7 +31,7 @@ from omnis_case.params import HEIGHT
 
 deck_params, p, files = manifest.load_intact_set(stl)
 code_digest = json.loads((stl / "build.json").read_text())["code_digest"]
-if code_digest != "efb798c25ecd" or manifest.code_digest() != code_digest:
+if code_digest != "c9fb790ad3b0" or manifest.code_digest() != code_digest:
     sys.exit("Mismatched REV.0 case code")
 if deck_params != p or set(files.values()) != hashes.keys():
     sys.exit("Mismatched REV.0 assembly")

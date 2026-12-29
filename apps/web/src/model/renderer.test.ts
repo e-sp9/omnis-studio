@@ -15,14 +15,14 @@ it("centres the drum button on the visible teeth without moving the hit mask", (
   expect(node.style.clipPath).toBe('path("M0 0h29v1h-29ZM6 48h27v1h-27Z")');
 });
 
-it("uses the REV.0 source set and the original wheel, cover and corner triangles", async () => {
+it("uses the REV.0 source set and preserves the production triangles", async () => {
   const { meshes, stl } = await loaded;
   const files = Object.keys(stl).sort();
   expect(files).toHaveLength(29);
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("4c75a6360b3b");
+  expect(hex.slice(0, 12)).toBe("0837df419892");
   expect(files).not.toContain("keycap_click.stl");
   expect(files).toContain("keycap_macro.stl");
   expect(files).toContain("keycap_1u.stl");
@@ -34,15 +34,41 @@ it("uses the REV.0 source set and the original wheel, cover and corner triangles
     left_encoder_retainer: 1636,
     left_plate: 8070,
     right_plate: 8070,
-    c1: 16428,
-    macro: 13480,
-    voice: 11416,
-    thumb_main: 10426,
+    c1: 19540,
+    home: 23154,
+    macro: 13860,
+    voice: 11788,
+    thumb_main: 10390,
+    thumb_sub: 10608,
     left_base: 6660,
     right_base: 5634,
     left_corner_clamp: 272,
   })) {
     expect(atob(meshes[name][2]).length / 6, name).toBe(count);
+  }
+});
+
+it("matches the V1 cradle across the 1u and home keycaps", async () => {
+  const { meshes, heights } = await loaded;
+  for (const name of ["c1", "home"]) {
+    const points = new Int16Array(Uint8Array.from(atob(meshes[name][0]), (c) => c.charCodeAt(0)).buffer);
+    expect(heights[name]).toBe(8.52);
+    let rim = 0, floor = Infinity, samples = 0, error = 0;
+    for (let i = 0; i < points.length; i += 3) {
+      const x = points[i] / 256, y = points[i + 1] / 256, z = points[i + 2] / 256;
+      rim = Math.max(rim, z);
+      // Sample the central strip, clear of the home bar, skirt and rounded shoulder.
+      if (Math.abs(x) > 6.5 || Math.abs(y) > 0.4 || z < 8) continue;
+      floor = Math.min(floor, z);
+      // keycaps.height: half-span 7.06 mm, depth 1.18 mm, central radius 15.30 mm.
+      const bowl = (1 - (x / 7.06) ** 2) * (1 - (y / 7.06) ** 2);
+      const expected = heights[name] + 1.18 * (1 - bowl ** 1.38);
+      error = Math.max(error, Math.abs(z - expected));
+      samples++;
+    }
+    expect(samples).toBeGreaterThan(0);
+    expect(error).toBeLessThan(1 / 256);
+    expect(rim - floor).toBeCloseTo(1.18, 2);
   }
 });
 
@@ -81,7 +107,7 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at b6adc731. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at c1601e72. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
@@ -131,8 +157,12 @@ it("preserves the 60.82 mm frame, 1u clicks, sloping voice bar and both macro ch
   for (const name of ["left_control_frame", "right_ball_bezel"]) {
     expect(extent(name, 0)).toBeCloseTo(60.82, 2);
   }
-  expect(extent("c1", 0)).toBe(keys[30].width);
-  expect(extent("c1", 1)).toBe(keys[30].depth);
+  // V1 narrows the skirt and shoulder for tilted travel, keeping the nominal 2D footprint.
+  expect([keys[30].width, keys[30].depth]).toEqual([16.5, 16.5]);
+  for (const name of ["c1", "home"]) {
+    expect(extent(name, 0)).toBeCloseTo(16.34, 2);
+    expect(extent(name, 1)).toBeCloseTo(16.27, 2);
+  }
   const macro = vertices("macro");
   const { width, depth } = keys[39];
   expect(extent("macro", 0)).toBeCloseTo(depth, 2);
