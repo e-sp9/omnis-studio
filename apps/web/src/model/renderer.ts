@@ -1,4 +1,4 @@
-import type { Pose } from "./camera";
+import { TIGHT, type Pose } from "./camera";
 import modelUrl from "./rev0.bin?url";
 import { clip, picking } from "./picking";
 import { dial, keys, macroOffset } from "@omnis/core";
@@ -150,6 +150,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
     ]),
   );
   const hit = picking(gl);
+  const drum = parts.indexOf(wheel) + 1;
   let clipped = "";
   function draw({ pose, selected, held, white, lit, press, active, hover }: Params, area: HTMLElement) {
     if (!gl) return;
@@ -164,25 +165,25 @@ export async function renderer(canvas: HTMLCanvasElement) {
       canvas.height = h;
     }
 
-    const oneHand = width > area.parentElement!.clientWidth;
+    const tight = width < TIGHT;
     const close = Math.abs(pose.pan);
     // At the detail angle each shell spans 124 × 99 mm, including the top
     // row behind the slope. Leave a margin on narrow screens too.
     const detailScale = Math.min(width / 132, height / 108);
-    // A 380 px half of the scrollable board fits the 115 mm shell, with
-    // room for the case shadow and the 35° face towards the split.
-    const boardScale = oneHand ? Math.min(width / 244, height / 130) : Math.min(width / 274, height / 147);
+    // Without much room the two 115 mm shells stand side by side with only
+    // their shadows between them, so that every key stays large enough.
+    const boardScale = tight ? Math.min(width / 234, height / 126) : Math.min(width / 274, height / 147);
     const mm = (1 - close) * boardScale + close * detailScale;
     const cp = Math.cos(rad(pose.pitch)),
       sp = Math.sin(rad(pose.pitch));
     gl.uniform3f(scale, (2 * mm) / width, (2 * mm) / height, -0.003);
-    const geometry = JSON.stringify([width, height, oneHand, pose, selected, held, press]);
+    const geometry = JSON.stringify([width, height, pose, selected, held, press]);
     const interactive =
       !area.classList.contains("updating") && (!area.classList.contains("inspect") || pose.pan === 1);
     const refresh =
       interactive &&
       (geometry !== clipped || !area.querySelector<HTMLElement>(".cap")?.style.clipPath);
-    const paths = refresh ? hit.read(width, height, () => paint(true)) : null;
+    const paths = refresh ? hit.read(width, height, () => paint(true), drum) : null;
     if (!interactive) clipped = "";
     if (refresh) clipped = geometry;
     gl.viewport(0, 0, w, h);
@@ -213,8 +214,8 @@ export async function renderer(canvas: HTMLCanvasElement) {
         // picking overlay follows the off-centre crown of the drum.
         const aim = side === "left" ? frame.pos : bezel.pos;
         const centre = rotate(aim[0] - sign * 54, aim[1] + 4, aim[2] - 43);
-        o[0] -= sign * (oneHand ? 59 : 65) * (1 - pose.pan * sign) + centre[0] * close;
-        o[1] -= oneHand ? 2 : (centre[1] + 2) * close;
+        o[0] -= sign * (tight ? 57.5 : 65) * (1 - pose.pan * sign) + centre[0] * close;
+        o[1] -= tight ? 2 : (centre[1] + 2) * close;
         const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
         const focus = target !== null && selected.includes(target);
         const down = kind === "key" && (focus || held.includes(id));

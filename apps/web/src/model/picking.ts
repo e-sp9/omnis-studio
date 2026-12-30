@@ -9,7 +9,7 @@ export function picking(gl: WebGLRenderingContext) {
     height = 0;
   let pixels = new Uint8Array();
 
-  function read(w: number, h: number, paint: () => void) {
+  function read(w: number, h: number, paint: () => void, narrow: number) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
     if (width !== w || height !== h) {
       width = w;
@@ -26,6 +26,7 @@ export function picking(gl: WebGLRenderingContext) {
     paint();
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    widen(pixels, w, h, narrow);
     return outlines(pixels, w, h);
   }
   return {
@@ -36,6 +37,32 @@ export function picking(gl: WebGLRenderingContext) {
       gl.deleteTexture(color);
     },
   };
+}
+
+// The drum is 8.4 mm across, less than a finger needs on a small screen. Let
+// it take in the bare case beside it, never a pixel of another part.
+const ROOM = 28;
+export function widen(pixels: Uint8Array, width: number, height: number, id: number) {
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let x0 = 0;
+    while (x0 < width && pixels[(row + x0) * 4] !== id) x0++;
+    if (x0 === width) continue;
+    let x1 = width;
+    while (pixels[(row + x1 - 1) * 4] !== id) x1--;
+    const free = (x: number) => x >= 0 && x < width && !pixels[(row + x) * 4];
+    for (let more = true; more && x1 - x0 < ROOM;) {
+      more = false;
+      if (free(x0 - 1)) {
+        pixels[(row + --x0) * 4] = id;
+        more = true;
+      }
+      if (x1 - x0 < ROOM && free(x1)) {
+        pixels[(row + x1++) * 4] = id;
+        more = true;
+      }
+    }
+  }
 }
 
 // Encode visible runs, including cut-outs, as disjoint SVG path segments.
@@ -70,8 +97,8 @@ export function clip(node: HTMLElement, x: number, y: number, runs: number[], ce
     x = (x0 + x1) / 2;
     y = (y0 + y1) / 2;
   }
-  // The camera must also expose 24 × 24 actual pixels. Never pad the
-  // depth mask over another key or across a chamfer to meet that size.
+  // The camera must also expose 24 × 24 actual pixels of each key. Never pad
+  // the depth mask over another key or across a chamfer to meet that size.
   const halfTarget = 24 / 2;
   const left = Math.floor(x - Math.max(halfTarget, x - x0, x1 - x)),
     top = Math.floor(y - Math.max(halfTarget, y - y0, y1 - y));

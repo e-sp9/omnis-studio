@@ -794,13 +794,31 @@ main {
     0 2px 0 #aaa,
     inset 0 0 0 1px #ccc;
 }
-/* Keep the bottom edge inside the clipped shoulders of the voice bar. */
+/* These are cut to shape, and a shadow would be cut off with the corners: the
+   part is the rim, and a smaller piece of the same shape on it is the face */
 .flat .part[data-plane="corner"] {
+  --face: #38383b;
   border-radius: 0;
-  box-shadow: inset 0 -2px 0 #111;
+  box-shadow: none;
+  background: linear-gradient(#5a5a5e calc(100% - 3px), #111 0);
+}
+.flat .part[data-plane="corner"]::before {
+  content: "";
+  position: absolute;
+  inset: 1px 1px 3px;
+  z-index: -1;
+  background: var(--face);
+  clip-path: inherit;
 }
 .flat.offwhite .part[data-plane="corner"] {
-  box-shadow: inset 0 -2px 0 #aaa, inset 0 0 0 1px #ccc;
+  --face: #f3f2ee;
+  background: linear-gradient(#b9b9b5 calc(100% - 3px), #999 0);
+}
+.flat .part[data-plane="corner"]:not(:disabled):hover {
+  --face: #646462;
+}
+.flat .part[data-plane="corner"][aria-pressed="true"] {
+  --face: #c8141b;
 }
 .flat .part:not(:disabled):hover {
   background: #646462;
@@ -1092,8 +1110,10 @@ footer {
 .history button {
   width: 34px;
 }
-.history button:disabled {
+.history button:is(:disabled, [aria-disabled]) {
   opacity: 0.32;
+  cursor: default;
+  background: none;
 }
 .files {
   gap: 22px;
@@ -1116,6 +1136,10 @@ footer {
   align-items: center;
   gap: 8px;
   overflow-wrap: anywhere;
+}
+.notice > div {
+  display: grid;
+  gap: 2px;
 }
 .notice button {
   flex: none;
@@ -1655,6 +1679,9 @@ details[open] > summary svg {
 .entries svg {
   color: var(--muted);
 }
+.own {
+  justify-self: start;
+}
 .revert {
   align-self: flex-start;
   font-size: 13px;
@@ -1878,6 +1905,21 @@ details[open] > summary svg {
   padding: 0 9px;
 }
 /* The keyboard as a whole */
+.joining {
+  margin-top: 18px;
+  display: grid;
+  gap: 8px;
+}
+.joining h3 {
+  font-size: 15px;
+}
+.joining p {
+  font-size: 12px;
+  line-height: 1.75;
+}
+.joining .capture {
+  margin-top: 4px;
+}
 .firmware {
   margin-top: 18px;
   border: 1px solid var(--line);
@@ -2192,7 +2234,7 @@ progress::-moz-progress-bar {
   color: var(--signal);
   font-weight: 550;
 }
-@media (max-height: 825px) and (min-width: 901px) {
+@media (max-height: 825px) and (min-width: 1024px) {
   :root {
     --foot: 64px;
   }
@@ -2263,7 +2305,8 @@ progress::-moz-progress-bar {
     padding: 16px 14px;
   }
 }
-@media (max-width: 900px) {
+/* Beside the panel the drawing would be too small to press */
+@media (max-width: 1023px) {
   :root {
     --pad: 20px;
     --top: 68px;
@@ -2295,7 +2338,7 @@ progress::-moz-progress-bar {
     height: 68px;
   }
   .board-area {
-    height: 50vw;
+    height: max(400px, 50vw);
   }
   .inspector {
     border-left: 0;
@@ -2328,7 +2371,7 @@ progress::-moz-progress-bar {
     margin: 8px var(--pad) 20px;
   }
 }
-@media (max-width: 650px) {
+@media (max-width: 683px) {
   :root {
     --pad: 16px;
     --top: 60px;

@@ -36,6 +36,7 @@ import {
   transferring,
   updateBlock,
   unshifted,
+  writing,
   type FocusKind,
   type Macro,
   type Mod,
@@ -46,7 +47,7 @@ import {
   type Unit,
 } from "@omnis/core";
 import { keyName, layerNames, type CaseColor, type Selection } from "@omnis/ui/proof";
-import { backend } from "../sources";
+import { demo, keyboard, supported as canConnect } from "../sources";
 import { position, useTester } from "./useTester";
 
 export type Conn = "none" | "trial" | "device";
@@ -195,7 +196,10 @@ const actionsOf = (d: Settings) => [
 ];
 
 export function useStudio() {
-  const t = backend.transport;
+  // The keyboard of the person, instead of the virtual one
+  const [real, setReal] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const t = real ? keyboard : demo;
   const snap = useSyncExternalStore(t.subscribe, t.snapshot);
   const boot = useMemo(initialSyncState, []);
   const [s, dispatch] = useReducer(sync, boot.s);
@@ -215,9 +219,9 @@ export function useStudio() {
   const tester = useTester(s.draft, ui.sel === "tester");
 
   const linked = ui.conn === "device" && snap.device.link !== "未接続";
-  const supported = ui.browser === "auto" ? backend.supported() : ui.browser === "ok";
+  const supported = ui.browser === "auto" ? canConnect() : ui.browser === "ok";
 
-  // Restored edits are rebased when the demo keyboard attaches.
+  // Restored edits are rebased when a keyboard attaches.
   useEffect(() => {
     if (boot.restored) setUI({ conn: "trial", note: boot.restored });
     if (boot.ioError) setUI({ ioError: boot.ioError });
@@ -240,16 +244,37 @@ export function useStudio() {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x) => t.write(x), { timeoutMs: 2500 }).then((e) => live && dispatch(e));
+    void runWrite(w, (x) => t.write(x), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
     return () => {
       live = false;
     };
   }, [s.writing, t]);
 
-  // The keyboard went away
+  // The keyboard went away. A real one comes back by itself, in new firmware
+  // or once the cable is in again.
+  const settled = !writing(snap.update.stage);
   useEffect(() => {
-    if (s.attached && !linked) dispatch({ type: "detach" });
+    if (!s.attached || linked) return;
+    dispatch({ type: "detach" });
+    if (real && settled) setUI({ note: "Omnis との接続が切れました。左手をつなぎ直すと、続きから使えます。" });
   }, [s.attached, linked]);
+
+  // It is there, and nothing is replacing its settings: read them. An update
+  // can lose them; then they are offered again as changes not written yet.
+  useEffect(() => {
+    if (!linked || s.attached || !settled) return;
+    let live = true;
+    void t.read().then((device) => {
+      if (!live) return;
+      const mine = sRef.current.draft;
+      dispatch({ type: "attach", device });
+      if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
+      setUI({ lampAt: Date.now() });
+    });
+    return () => {
+      live = false;
+    };
+  }, [linked, s.attached, settled, t]);
 
   // Keep unwritten edits across a reload. What is saved already (restored
   // on opening, or saved by another tab) is not saved again, so opening a
@@ -307,18 +332,43 @@ export function useStudio() {
     setUI({ conn: "trial", note });
   }, []);
 
-  const connect = useCallback(async () => {
-    await t.connect();
-    const device = await t.read();
-    dispatch({ type: "attach", device });
-    setUI({ conn: "device", lampAt: Date.now() });
-  }, [t]);
+  // Has to come from a click for a real keyboard, unless it may be used
+  // already (`ask`: false). False when it is not there.
+  const connect = useCallback(async (to: "demo" | "real", ask = true) => {
+    const next = to === "real" ? keyboard : demo;
+    setJoining(true);
+    setUI({ ioError: "" });
+    try {
+      if (!(await next.connect(ask))) return false;
+    } catch (e) {
+      setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
+      return false;
+    } finally {
+      setJoining(false);
+    }
+    if (to === "real" && demo.snapshot().device.link !== "未接続") {
+      // What was tried in the demo comes along, and waits to be sent
+      const { draft } = sRef.current;
+      dispatch({ type: "restore", origin: defaults(), draft });
+      const n = diff(defaults(), draft).length;
+      setUI({ ...calm, note: n ? `デモで変えた ${n} 件は、まだ Omnis に書き込んでいません。「変更を反映」を押すと書き込みます。` : "Omnis につながりました。" });
+      await demo.disconnect();
+    }
+    store.set("real", to === "real" ? "on" : null);
+    setReal(to === "real");
+    setUI({ conn: "device" });
+    return true;
+  }, []);
 
   // ?demo=trial / ?demo=connected open the page in that state
   useEffect(() => {
     if (qs.get("demo") === "trial" || qs.get("demo") === "unsupported") {
       if (!boot.restored) startTrial();
-    } else if (backend.kind === "mock") void connect();
+      return;
+    }
+    // The keyboard of the last visit, if it is there
+    const again = store.get("real") && !qs.get("demo") && canConnect();
+    void (async () => (again && (await connect("real", false))) || connect("demo"))();
   }, [boot, startTrial, connect]);
 
   // Every edit made on screen comes through here. Closing the last way into
@@ -387,10 +437,12 @@ export function useStudio() {
       store.set("case", c);
       setUI({ caseColor: c });
     },
-    connect: () => void connect(),
+    connect: () => void connect(real ? "real" : "demo"),
+    connectReal: () => void connect("real"),
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
       const left = pending(sRef.current).length;
+      store.set("real", null);
       await t.disconnect();
       dispatch({ type: "detach", reason: "接続を切りました。" });
       setUI({
@@ -552,8 +604,8 @@ export function useStudio() {
       try {
         await t[what](i);
         // Another computer answers the virtual keyboard after a moment
-        if (t.snapshot().device.profiles[i].state === "ペアリング待ち")
-          setTimeout(() => backend.mock.simulatePaired(["MacBook", "デスクトップ PC", "iPad"][i]), 2200 / speed);
+        if (!real && t.snapshot().device.profiles[i].state === "ペアリング待ち")
+          setTimeout(() => demo.simulatePaired(["MacBook", "デスクトップ PC", "iPad"][i]), 2200 / speed);
       } catch (e) {
         setUI({ ioError: e instanceof Error ? e.message : "接続先を変更できませんでした。" });
       }
@@ -570,9 +622,13 @@ export function useStudio() {
       store.set("physical", on ? null : "off");
       setUI({ physical: on, hint: "" });
     },
-    fwStart() {
-      if (stage === "rollback" || stage === "done") void t.reset();
-      setUI({ fwGo: true });
+    async fwStart() {
+      try {
+        if (stage === "rollback" || stage === "done") await t.reset();
+        if (await t.prepare()) setUI({ fwGo: true });
+      } catch (e) {
+        setUI({ ioError: e instanceof Error ? e.message : "更新を始められませんでした。" });
+      }
     },
     fwCancel() {
       setUI({ fwGo: false });
@@ -732,7 +788,7 @@ export function useStudio() {
     };
   });
 
-  return { ui, s, snap, linked, supported, reduce, act, tester };
+  return { ui, s, snap, real, joining, linked, supported, reduce, act, tester };
 }
 
 export type Studio = ReturnType<typeof useStudio>;

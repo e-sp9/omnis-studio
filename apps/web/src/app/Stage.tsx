@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { anchors, ballOnDrawing, canOpen, facing, keys, occupied, pending, project } from "@omnis/core";
 import { cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
-import { detail, handOverview, handProfile, overview, profile, type Pose } from "../model/camera";
+import { detail, overview, profile, TIGHT, tightOverview, tightProfile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
@@ -19,7 +19,7 @@ const cameras = {
 const targets: Target[] = [...keys.map((k) => k.id), "dial", "ball"];
 // How far a selected key goes in, in mm. A full press hides part of it
 // behind the next column on phones.
-const PRESS = { hand: 0.5, both: 1.65 };
+const PRESS = { tight: 0.5, wide: 1.65 };
 // Direction and speed, on the drum or the ball itself
 function Axis({ st, dial }: { st: Studio; dial: boolean }) {
   const p = st.s.draft.pointer;
@@ -111,7 +111,7 @@ export function Stage({ st }: { st: Studio }) {
   // Keys that are down for this layer to be open
   const held = layer === 0 || testing ? [] : anchors(d, layer).filter((o) => o.how === "held" && o.layer === 0).flatMap((o) => o.ids);
   const locked = layer === 0 ? [] : occupied(d, layer);
-  const [oneHand, setOneHand] = useState(false);
+  const [tight, setTight] = useState(false);
   const [camera, setCamera] = useState<Exclude<Camera, "near">>("top");
   const [failed, setFailed] = useState(false),
     [ready, setReady] = useState(false);
@@ -135,7 +135,7 @@ export function Stage({ st }: { st: Studio }) {
   const [back, setBack] = useState<"left" | "right" | null>(null);
   if (back && back !== corner) setBack(null);
   const near = !flat && corner !== null && back !== corner;
-  const pose = angle ?? (near ? detail(corner === "right") : camera === "profile" ? (oneHand ? handProfile : profile) : oneHand ? handOverview : overview);
+  const pose = angle ?? (near ? detail(corner === "right") : camera === "profile" ? (tight ? tightProfile : profile) : tight ? tightOverview : overview);
   const shown: Camera = near ? "near" : camera;
   const lampOn = snap.update.stage === "done" || Date.now() - ui.lampAt < 2600;
   const params = useRef<Params>(null!);
@@ -145,7 +145,7 @@ export function Stage({ st }: { st: Studio }) {
     selected: chosen,
     held,
     lit: lampOn,
-    press: oneHand ? PRESS.hand : PRESS.both,
+    press: tight ? PRESS.tight : PRESS.wide,
     active: updating ? active : null,
     hover,
   };
@@ -187,7 +187,7 @@ export function Stage({ st }: { st: Studio }) {
   useEffect(() => {
     const root = area.current!;
     const observer = new ResizeObserver(() => {
-      setOneHand(root.clientWidth > root.parentElement!.clientWidth);
+      setTight(root.clientWidth < TIGHT);
       redraw();
     });
     observer.observe(root);

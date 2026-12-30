@@ -183,8 +183,8 @@ export function bindingText(b: Settings["layers"][number][number], mode: Mode) {
 const fingers = ["小指", "薬指", "中指", "人差し指", "人差し指の内側"];
 export function where(k: Key) {
   const side = k.side === "L" ? "左手" : "右手";
-  if (k.id === 30) return `${side} · ドラム手前の上 · 左クリック ${k.width} mm`;
-  if (k.id === 31) return `${side} · ドラム手前の下 · 右クリック ${k.width} mm`;
+  if (k.id === 30) return `${side} · ドラム手前の上 · クリックキー 1u`;
+  if (k.id === 31) return `${side} · ドラム手前の下 · クリックキー 1u`;
   if (k.id === 32) return `${side} · 上段 · 音声入力バー ${k.width} mm`;
   if (k.name === "macro") return `${side} · ドラム奥 · マクロバー · ${k.width} × ${k.depth} mm`;
   if (k.id >= 33)

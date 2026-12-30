@@ -14,24 +14,51 @@ export function profileKeys(st: Pick<Studio, "s">): number[] {
   return id < 0 || nav < 0 ? [] : [nav, id];
 }
 
+// From the demo to the keyboard on the desk
+function Joining({ st }: { st: Studio }) {
+  const { act, linked, real, joining, supported, ui } = st;
+  if (real && linked) return null;
+  return (
+    <section className="joining" aria-label="Omnis をつなぐ">
+      <h3>{real ? "接続が切れています" : "いまはデモです"}</h3>
+      <p>
+        {!supported
+          ? unsupported
+          : real
+            ? "左手を USB-C ケーブルでつなぎ直すと、自動でつながります。変えた内容は画面に残っています。"
+            : "画面の中のキーボードで動いていて、お手元の Omnis には何も書き込みません。つなぐときは、左手を USB-C ケーブルでパソコンにつなぎ、ブラウザが出す一覧から「Omnis」を選んでください。"}
+      </p>
+      {supported && !real && (
+        <>
+          <button className="capture" disabled={joining || ui.fwGo} onClick={act.connectReal}>
+            {joining ? "設定を読み出しています" : "お手元の Omnis をつなぐ"}
+          </button>
+          <p>一覧に Omnis が出ないときは、キーボードのファームウェアが Studio にまだ対応していません。</p>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function DevicePanel({ st }: { st: Studio }) {
-  const { s, ui, act, snap, linked } = st;
+  const { s, ui, act, snap, linked, real } = st;
   const d = s.draft;
   const { left, right, profiles, profile } = snap.device;
-  const levels = [battery(left, d.power.battery, true), battery(right, d.power.battery)];
+  const levels = [battery(left, d.power.battery, true), battery(right, d.power.battery, snap.device.link === "USB")];
   const via = profileKeys(st);
   return (
     <>
       <div className="identity">
         <div>
-          <div className="eyebrow">Omnis REV.0・仮想キーボード</div>
+          <div className="eyebrow">Omnis REV.0{!real && "・仮想キーボード"}</div>
           <h2>本体と接続</h2>
         </div>
         <button className="bare" aria-label="選択を解除" disabled={ui.fwGo} onClick={act.clear}>
           <Icon name="close" />
         </button>
       </div>
-      <Firmware st={st} />
+      <Joining st={st} />
+      {(linked || !real || ui.fwGo || snap.update.stage === "rollback") && <Firmware st={st} />}
       {/* Settings are read out and put back by the update, so they stay as they are */}
       <fieldset disabled={ui.fwGo}>
         <section className="part-of">
@@ -55,10 +82,10 @@ export function DevicePanel({ st }: { st: Studio }) {
                   onClick={() => void act.profile(p.state === "空き" ? "pairProfile" : "selectProfile", i)}
                 >
                   <span>{p.name || (p.state === "空き" ? "未登録" : "新しい接続先")}</span>
-                  <small>
+                  {linked && <small>
                     {p.state === "接続中" && <i className="dot" />}
                     {p.state === "空き" ? "押すとペアリング" : p.state === "ペアリング待ち" ? "相手の設定で「Omnis」を選択" : p.state}
-                  </small>
+                  </small>}
                 </button>
                 {p.state === "登録済み" || p.state === "接続中" ? (
                   <button className="bare" aria-label={`接続先 ${i + 1} の登録を消す`} disabled={!linked || ui.fwGo} onClick={() => void act.profile("clearProfile", i)}>
@@ -112,10 +139,11 @@ export function DevicePanel({ st }: { st: Studio }) {
           </summary>
           <Toggle text="変更をすぐに反映する" on={s.mode === "live"} set={(on) => act.syncMode(on ? "live" : "batch")} />
           <Toggle text="打ったキーを図で選ぶ" on={ui.physical} set={act.physical} />
-          {!st.supported && <p>{unsupported}</p>}
-          <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked ? () => void act.disconnect() : act.connect}>
-            {linked ? "デモ機の接続を解除" : "デモ機を接続"}
-          </button>
+          {(linked || !real) && (
+            <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked ? () => void act.disconnect() : act.connect}>
+              {!linked ? "デモ機を接続" : real ? "Omnis との接続を解除" : "デモ機の接続を解除"}
+            </button>
+          )}
           <a href="/licenses/omnis-rev0.txt" target="_blank" rel="noreferrer">
             3D model © e-sp9 · CC BY-NC-SA 4.0
           </a>

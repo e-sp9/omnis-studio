@@ -98,7 +98,9 @@ export type Stage =
   | "rollback"
   | "manual";
 // Why an update was rolled back
-export type Cause = Block | "cancel" | "transfer" | "crc";
+// ("left": writing the left hand, "transfer": the way to the right one,
+// "start": the new version did not come up)
+export type Cause = Block | "cancel" | "left" | "transfer" | "crc" | "start";
 export type Update = {
   stage: Stage;
   interrupted?: "left" | "right";
@@ -108,8 +110,10 @@ export type Update = {
   slot: "A" | "B";
   version: string;
   target: string;
+  // What was in use before the update
+  previous?: string;
   // The new firmware starts with empty settings: they are read before the
-  // update and written back after it
+  // update and written back after it. False if that did not work.
   restored?: boolean;
 };
 export type Snapshot = { device: Device; settings: Settings; update: Update };
@@ -117,8 +121,9 @@ export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;
   // Has to come from a click: the browser asks which keyboard to use. False
-  // when nothing was chosen.
-  connect(): Promise<boolean>;
+  // when nothing was chosen. Without `ask`, only a keyboard this page was
+  // allowed to use before.
+  connect(ask?: boolean): Promise<boolean>;
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;
   snapshot(): Snapshot;
@@ -349,6 +354,7 @@ export class MockOmnisTransport implements OmnisTransport {
             reason: "",
             slot: u.slot === "A" ? "B" : "A",
             version: u.target,
+            previous: u.version,
             restored: true,
           },
           settings: arrive(this.kept ?? this.state.settings),

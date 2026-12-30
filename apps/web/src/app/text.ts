@@ -51,7 +51,7 @@ export const comboText = (d: Settings, ids: readonly number[], layer: number) =>
 // The four modifiers a computer has, in the order of its keyboard's row
 export const modsFor = (mode: Mode): Mod[] => ["Primary", "Alt", mode === "Mac" ? "Ctrl" : "GUI", "Shift"];
 
-export const unsupported = "このブラウザでは実機に接続できません。WebHID と WebUSB がなくてもデモは使えます。";
+export const unsupported = "このブラウザでは Omnis をつなげません。パソコンの Chrome か Edge で開いてください。デモはこのまま使えます。";
 
 export function writeNotice(s: SyncState, message: string, otherTab = false, ioError = "") {
   if (s.failure) return s.failure.reason;
@@ -116,6 +116,7 @@ export function blockText(code: Block, d: Device) {
     case "same-version":
       return "左右とも最新のバージョンです。";
     case "no-usb":
+      if (d.link === "USB") return "右手が見つかりません。右手の電源を入れ、左手のそばに置いてください。つながると自動で次に進みます。";
       return "左手（ドラムのある側）に USB-C ケーブルをつないでください。つなぐと自動で次に進みます。";
     case "charge-only":
       return "このケーブルではデータを送れません。充電専用のケーブルのようです。データ通信できる USB-C ケーブルに替えてください。";
@@ -136,6 +137,10 @@ export function rollbackText(cause: Cause | undefined): { reason: string; advice
   switch (cause) {
     case "cancel":
       return { reason: "更新をやめました。", advice: "" };
+    case "left":
+      return { reason: "左手への書き込みが途中で切れました。", advice: "USB ケーブルを挿し直してから、もう一度更新してください。" };
+    case "start":
+      return { reason: "新しいバージョンで起動できませんでした。", advice: "USB ケーブルを挿し直してから、もう一度更新してください。" };
     case "transfer":
       return {
         reason: "右手への転送が途中で切れました。",

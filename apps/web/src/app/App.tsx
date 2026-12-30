@@ -13,17 +13,17 @@ import { TesterPanel } from "./Tester";
 // The keyboard as a whole, chosen the same way as a key: its state at a
 // glance, and everything that is not about one key behind it
 function DevicePill({ st }: { st: Studio }) {
-  const { ui, s, snap, act, linked } = st,
+  const { ui, s, snap, act, linked, real } = st,
     d = snap.device,
     u = snap.update;
   const type = s.draft.power.battery;
-  const levels = [battery(d.left, type, true), battery(d.right, type)];
+  const levels = [battery(d.left, type, true), battery(d.right, type, d.link === "USB")];
   const pct = u.stage === "left" ? u.progress / 2 : u.stage === "done" ? 100 : u.stage === "check" || u.stage === "usb" ? 0 : 50 + (u.stage === "right" ? u.progress / 2 : 0);
   return (
     <button className="device" aria-pressed={ui.sel === "device"} disabled={ui.fwGo} onClick={() => act.open("device")}>
       <span>
         <i className={linked ? "connected" : "disconnected"} />
-        {linked ? "デモ接続中" : "未接続"}
+        {st.joining && !linked ? "接続しています" : !linked ? "未接続" : real ? "接続中" : "デモ接続中"}
       </span>
       {linked && (
         <span className="levels">
@@ -122,7 +122,7 @@ function Layers({ st }: { st: Studio }) {
   );
 }
 function Footer({ st }: { st: Studio }) {
-  const { s, ui, act, linked } = st,
+  const { s, ui, act, linked, real } = st,
     changes = pending(s);
   // Written as it is made: nothing to press, nothing to count
   const flowing = writesLive(s) && (!!s.writing || s.queue.length > 0);
@@ -154,15 +154,20 @@ function Footer({ st }: { st: Studio }) {
     const timer = setTimeout(() => act.set({ ioMsg: "", note: "", hint: "" }), 4000);
     return () => clearTimeout(timer);
   }, [ui.ioMsg, ui.note, ui.hint]);
-  const status =
-    writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError) || (!st.supported && unsupported);
+  const status = writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError);
+  // An error stays until it is dealt with, so it does not hide the rest
+  const more = s.failure || ui.ioError ? ui.hint : status;
+  const notes = [status, more || (!st.supported && unsupported)].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
   return (
     <footer>
       <div className="history">
         {(["undo", "redo"] as const).map((a, i) => (
           <button
             key={a}
-            disabled={!s[a].length || ui.fwGo}
+            // It keeps the focus when it runs out, so that one more Enter
+            // does not go to the other button
+            aria-disabled={!s[a].length || undefined}
+            disabled={ui.fwGo}
             aria-label={i ? "やり直す" : "取り消す"}
             title={i ? "やり直す ⌘⇧Z" : "取り消す ⌘Z"}
             onClick={() => act.history(a)}
@@ -194,7 +199,13 @@ function Footer({ st }: { st: Studio }) {
         />
       </div>
       <div className="notice" role="status">
-        {status}
+        {notes.length > 0 && (
+          <div>
+            {notes.map((n) => (
+              <span key={n}>{n}</span>
+            ))}
+          </div>
+        )}
         {ui.ioError && !s.failure && (
           <button aria-label="エラーを閉じる" onClick={() => act.set({ ioError: "" })}>
             <Icon name="close" size={16} />
@@ -252,8 +263,8 @@ function Footer({ st }: { st: Studio }) {
           </span>
         )}
         {(!linked || (changes.length > 0 && !flowing)) && (
-          <button className="primary" disabled={linked && !!s.writing} onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}>
-            {linked ? "変更を反映" : "デモ機を接続"}
+          <button className="primary" disabled={st.joining || (linked && !!s.writing)} onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}>
+            {linked ? "変更を反映" : real ? "Omnis をつなぐ" : "デモ機を接続"}
             <Icon name="arrow" size={19} />
           </button>
         )}
@@ -298,7 +309,7 @@ function Start({ st }: { st: Studio }) {
             <i className="dot" />
             新しいファームウェア v{u.target}
           </span>
-          <small>{sampleRelease.highlights[0].title}</small>
+          {!st.real && <small>{sampleRelease.highlights[0].title}</small>}
           <Icon name="arrow" size={16} />
         </button>
       )}
@@ -319,6 +330,12 @@ function Start({ st }: { st: Studio }) {
           </li>
         ))}
       </ul>
+      {!st.real && st.supported && (
+        <button className="link own" onClick={() => act.open("device")}>
+          お手元の Omnis をつなぐ
+          <Icon name="next" size={14} />
+        </button>
+      )}
     </div>
   );
 }
@@ -357,10 +374,9 @@ export function App() {
     if (!prev) return;
     const { element, region } = prev;
     if (element.isConnected && !element.matches(":disabled") && element.checkVisibility({ visibilityProperty: true })) return;
-    const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus();
+    const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
     const lost = () => document.activeElement === document.body || document.activeElement === element;
-    if (region === "history") focus(".history button:enabled");
-    else if (region === "firmware") focus(".firmware .primary:enabled");
+    if (region === "firmware") focus(".firmware .primary:enabled");
     else if (region === "panel" && !st.ui.fwGo) {
       focus(".inspector .use[data-open=true] .record");
       if (lost()) focus(".inspector .identity .bare");

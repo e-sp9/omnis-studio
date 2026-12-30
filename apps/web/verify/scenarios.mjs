@@ -147,7 +147,7 @@ export const states = {
 export async function cornerPicking(page) {
   for (const mode of ["俯瞰", "立体", "2D"]) {
     await page.locator(".camera").getByText(mode).click();
-    for (const [id, label] of [[30, "左クリック"], [31, "右クリック"], [32, "音声入力バー"], [39, "マクロバー"]]) {
+    for (const [id, label] of [[30, "ドラム手前の上"], [31, "ドラム手前の下"], [32, "音声入力バー"], [39, "マクロバー"]]) {
       if (id === 39) assert.equal(await key(page, id).textContent(), "Macro");
       await key(page, id).click();
       await selected(page, id);

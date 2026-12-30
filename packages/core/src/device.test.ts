@@ -35,6 +35,14 @@ describe("connecting", () => {
     expect(t.snapshot().device.profiles.map((p) => p.state)).toEqual(["接続中", "登録済み", "空き"]);
     expect(t.snapshot().update).toMatchObject({ version: "0.9.0", target: "0.9.0", slot: "A" });
   });
+  it("asks nothing when the page opens by itself", async () => {
+    const board = new FakeKeyboard();
+    const t = new WebOmnisTransport({ hid: board.hid });
+    expect(await t.connect(false)).toBe(false);
+    expect(await t.connect()).toBe(true);
+    await t.disconnect();
+    expect(await t.connect(false)).toBe(true);
+  });
   it("is quiet when the list is closed without choosing", async () => {
     const board = new FakeKeyboard();
     board.chooser = "cancel";
@@ -206,7 +214,7 @@ describe("updating both hands", () => {
     expect((await run(t)).stage).toBe("done");
   });
   it.each([
-    ["the left hand refuses a block", (b: FakeKeyboard) => { b.dfu.stallAt = 9; }, "left", "transfer"],
+    ["the left hand refuses a block", (b: FakeKeyboard) => { b.dfu.stallAt = 9; }, "left", "left"],
     ["the right hand stays silent", (b: FakeKeyboard) => { b.fault = (r) => (r[0] === 0x13 ? "drop" : undefined); }, "right", "transfer"],
     ["a byte arrives changed", (b: FakeKeyboard) => { b.fault = (r) => (r[0] === 0x94 ? "wrong" : undefined); }, "left", "crc"],
   ] as const)("keeps the old version when %s", async (_, break_, interrupted, cause) => {
@@ -240,7 +248,29 @@ describe("updating both hands", () => {
     const { board, t } = await open(undefined, { files });
     board.nextVersion = "0.9.0";
     await t.prepare();
-    expect(await run(t)).toMatchObject({ stage: "rollback", version: "0.9.0", reason: "新しいバージョンで起動できませんでした。" });
+    expect(await run(t)).toMatchObject({ stage: "rollback", version: "0.9.0", cause: "start", restored: true });
+  });
+  it("says when the settings are not back", async () => {
+    const mine = everything();
+    const memory = { get: () => mine, set: () => {} };
+    const { board, t } = await open(new FakeKeyboard(mine), { files, memory });
+    await t.prepare();
+    board.fault = (r) => (r[0] === 0x05 && board.info.version === "0.9.1" ? "drop" : undefined);
+    expect(await run(t)).toMatchObject({ stage: "done", version: "0.9.1", previous: "0.9.0", restored: false });
+    // The next write reads the keyboard again and brings everything over
+    board.fault = null;
+    await t.write(mine);
+    expect((await open(board, { memory })).t.snapshot().settings).toEqual(mine);
+  });
+  it("finds a keyboard that comes back late, and says the settings are not back", async () => {
+    const { board, t } = await open(undefined, { files, restartMs: 150 });
+    const plug = board.plug;
+    board.plug = () => {};
+    await t.prepare();
+    expect(await run(t)).toMatchObject({ stage: "rollback", cause: "start", restored: false });
+    expect(t.snapshot().device.link).toBe("未接続");
+    plug.call(board);
+    await vi.waitFor(() => expect(t.snapshot()).toMatchObject({ device: { link: "USB + BLE" }, update: { version: "0.9.1", restored: false } }));
   });
   it("has nothing to do without a release", async () => {
     const { t } = await open();

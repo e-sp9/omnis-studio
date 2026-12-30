@@ -346,9 +346,9 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
 // Run one write with a time limit. The transport call is the only effect;
 // the result is the event to feed back into `sync`.
 //
-// A write reported as timed out may still reach the keyboard later. With a
-// real keyboard, the caller should read the keyboard back after a failure
-// before writing again (Phase 2; the virtual keyboard never answers late).
+// A write reported as timed out may still reach the keyboard later. A real
+// transport reads the keyboard back before the write after a failed one
+// (device.ts, store).
 export async function runWrite(
   write: Write,
   send: (s: Settings) => Promise<void>,

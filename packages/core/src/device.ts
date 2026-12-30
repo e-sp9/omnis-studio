@@ -4,7 +4,6 @@ import { DFU, Dfu, type UsbApi, type UsbPort } from "./dfu";
 import { COLS, Keyboard, LAYERS, OMNIS, ROWS, speaks, Talk, VIAL, type Held, type HidApi, type HidPort } from "./hid";
 import { defaults, type Settings } from "./settings";
 
-
 // Firmware for both hands, from a published release
 export type FirmwareFiles = { version: string; left: Uint8Array; right: Uint8Array };
 // What this browser wrote last, to tell apart words that share a keycode
@@ -81,12 +80,12 @@ export class WebOmnisTransport implements OmnisTransport {
   }
 
   // Asks which keyboard to use, unless this page may use one already
-  async connect() {
+  async connect(ask = true) {
     const { hid } = this.api;
     if (!hid) throw Error("このブラウザでは実機に接続できません。");
     if (this.link) return true;
     let found = await this.known();
-    if (!whole(found)) found = await hid.requestDevice({ filters: [VIAL, OMNIS] });
+    if (!whole(found)) found = ask ? await hid.requestDevice({ filters: [VIAL, OMNIS] }) : [];
     if (!found.length) return false;
     await this.queue(() => this.open(found));
     return true;
@@ -146,7 +145,7 @@ export class WebOmnisTransport implements OmnisTransport {
     this.publish({
       device,
       settings,
-      update: writing(update.stage) || update.stage === "done" || update.stage === "rollback" ? update : { ...update, slot: info.slot, version: info.version, target: this.options.files?.version ?? info.version },
+      update: writing(update.stage) ? update : { ...update, slot: info.slot, version: info.version, target: this.options.files?.version ?? info.version },
       ...patch,
     });
   }
@@ -250,7 +249,8 @@ export class WebOmnisTransport implements OmnisTransport {
     try {
       if (work) await this.queue(() => this.next(work));
     } catch (e) {
-      if (this.work === work) this.fail(e instanceof Error && e.message ? e.message : "転送が中断しました。", "transfer");
+      if (this.work === work)
+        this.fail(e instanceof Error && e.message ? e.message : "転送が中断しました。", this.restarting ? "start" : this.state.update.stage === "right" ? "transfer" : "left");
     } finally {
       this.advancing = false;
       this.restarting = false;
@@ -317,6 +317,7 @@ export class WebOmnisTransport implements OmnisTransport {
   // one, which goes away and comes back empty
   private async restart(work: Work, keyboard: Keyboard) {
     this.restarting = true;
+    this.step({ restored: false });
     await keyboard.order(services.start, [1]);
     await work.dfu!.finish();
     await work.dfu!.close();
@@ -329,15 +330,18 @@ export class WebOmnisTransport implements OmnisTransport {
       await wait(this.options.restartMs ? 20 : 500);
     }
     const info = await this.link!.keyboard.info();
-    if (info.version !== work.files.version) return this.fail("新しいバージョンで起動できませんでした。", "transfer");
-    if (work.kept) await this.store(work.kept);
+    // Whichever version came back, it gets the settings it had
+    const restored = await this.store(work.kept!).then(() => true, () => false);
+    const previous = this.state.update.version;
+    this.step({ slot: info.slot, version: info.version, restored });
+    if (info.version !== work.files.version) return this.fail("新しいバージョンで起動できませんでした。", "start");
     this.work = null;
-    this.show(info, { update: { ...this.state.update, stage: "done", progress: 100, reason: "", slot: info.slot, version: info.version, restored: !!work.kept } });
+    this.show(info, { update: { ...this.state.update, stage: "done", progress: 100, reason: "", previous } });
   }
   async reset() {
     const { update } = this.state;
     if (writing(update.stage)) return this.fail("更新を中止しました。", "cancel");
     this.work = null;
-    this.step({ stage: "check", progress: 0, reason: "", interrupted: undefined, cause: undefined, restored: undefined });
+    this.step({ stage: "check", progress: 0, reason: "", interrupted: undefined, cause: undefined, previous: undefined, restored: undefined });
   }
 }

@@ -110,13 +110,15 @@ function List({ st, value }: { st: Studio; value: string }) {
           .sort((a, b) => Number(b.toLowerCase().startsWith(clean)) - Number(a.toLowerCase().startsWith(clean)))
       : categories[category][1]
   ).filter(allowed);
-  const focusKey = () => document.querySelector<HTMLButtonElement>('.board-area [tabindex="0"]')?.focus();
+  // An undo can leave a shorter list than the one the cursor was in
+  const cursor = Math.min(index, results.length - 1);
+  const focusKey = () => document.querySelector<HTMLButtonElement>('.board-area [tabindex="0"]')?.focus({ preventScroll: true });
   const assign = (a: string) => {
     act.pick(a);
     if (query || document.activeElement === search.current) {
       setQuery("");
       setIndex(0);
-      if (ui.advance) search.current?.focus();
+      if (ui.advance) search.current?.focus({ preventScroll: true });
       else focusKey();
     }
   };
@@ -149,12 +151,12 @@ function List({ st, value }: { st: Studio; value: string }) {
               setQuery("");
               setIndex(0);
               focusKey();
-            } else if (e.key === "Enter" && results[index]) {
+            } else if (e.key === "Enter" && results[cursor]) {
               e.preventDefault();
-              assign(results[index]);
+              assign(results[cursor]);
             } else if (["ArrowDown", "ArrowUp"].includes(e.key) && results.length) {
               e.preventDefault();
-              const i = (index + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+              const i = (cursor + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
               setIndex(i);
               document.querySelector(`[data-option="${i}"]`)?.scrollIntoView({ block: "nearest" });
             }
@@ -202,7 +204,7 @@ function List({ st, value }: { st: Studio; value: string }) {
           e.preventDefault();
           const columns = getComputedStyle(e.currentTarget).gridTemplateColumns.split(" ").length;
           const step = { ArrowUp: -columns, ArrowDown: columns, ArrowLeft: -1, ArrowRight: 1 }[e.key];
-          if (step) e.currentTarget.querySelector<HTMLButtonElement>(`[data-option="${index + step}"]`)?.focus();
+          if (step) e.currentTarget.querySelector<HTMLButtonElement>(`[data-option="${cursor + step}"]`)?.focus();
         }}
       >
         {results.map((a, i) => (
@@ -211,9 +213,9 @@ function List({ st, value }: { st: Studio; value: string }) {
             title={describe(a, mode)}
             aria-pressed={value === a}
             data-option={i}
-            tabIndex={i === index ? 0 : -1}
+            tabIndex={i === cursor ? 0 : -1}
             onFocus={() => setIndex(i)}
-            className={clean && i === index ? "cursor" : ""}
+            className={clean && i === cursor ? "cursor" : ""}
             onClick={() => assign(a)}
           >
             {word(a, mode)}
