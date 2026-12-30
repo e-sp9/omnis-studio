@@ -8,6 +8,7 @@ export * from "./engine";
 export * from "./guard";
 export * from "./flywheel";
 export * from "./vial";
+export * from "./macros";
 export * from "./custom";
 export * from "./changes";
 export * from "./sync";

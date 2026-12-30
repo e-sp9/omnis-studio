@@ -24,9 +24,12 @@ export class FakeKeyboard {
     protocol: 1, layers: LAYERS, rows: ROWS, cols: COLS, version: "0.9.0", slot: "A", right: true,
     millivolts: [1290, 1240], optical: 1, profile: 0, profiles: [2, 1, 0],
   };
-  // Every report that arrived, and what to do to the next answers
+  // Every report that arrived, those of the Omnis interface alone, and what
+  // to do to the next answers
   log: Uint8Array[] = [];
-  fault: ((report: Uint8Array) => "drop" | "late" | "wrong" | "refuse" | undefined) | null = null;
+  sideLog: Uint8Array[] = [];
+  // ("drop": the answer is lost; "lost": the report itself never arrives)
+  fault: ((report: Uint8Array) => "drop" | "lost" | "late" | "wrong" | "refuse" | undefined) | null = null;
   delayMs = 0;
   // What the browser's list returns: this keyboard, nothing, or another one
   chooser: "omnis" | "cancel" | "stranger" = "omnis";
@@ -69,7 +72,9 @@ export class FakeKeyboard {
         if (!board.plugged || !this.opened) throw Error("gone");
         const report = data.slice();
         board.log.push(report);
+        if (collection === OMNIS) board.sideLog.push(report);
         const fault = board.fault?.(report);
+        if (fault === "lost") return;
         let reply = answer(report.slice());
         if (fault === "wrong" && reply) reply = reply.map((v, i) => (i >= 3 ? v ^ 1 : v));
         if (fault === "refuse") reply = report.slice().fill(REFUSED, 0, 1);
@@ -193,7 +198,8 @@ export class FakeKeyboard {
       next.set(data, at);
       this.records.set(id, next);
     }
-    return r;
+    // Only the first three bytes come back
+    return r.fill(0, 3);
   }
   private stored = () => Uint8Array.from(this.coming.flatMap(({ bytes }) => [...u32(bytes.length), ...u32(crc32(Uint8Array.from(bytes)))]));
 

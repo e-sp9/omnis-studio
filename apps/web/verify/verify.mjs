@@ -23,7 +23,7 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { closeUp, connections, cornerPicking, edit, fileErrors, firmware, importSettings, liveRules, longest, oldFiles, pads, plots, realKeyboard, saved, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { closeUp, connections, cornerPicking, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -337,6 +337,19 @@ try {
       await page.addInitScript({ content: board });
       await open(page, "3d");
       await realKeyboard(page, core);
+    });
+    await check("a real keyboard: places shared by macros and combos, and lost answers", {}, async (page) => {
+      await page.addInitScript({ content: board });
+      await open(page, "3d");
+      await sharedPlaces(page, core);
+    });
+    await check("macro steps after an undo and up to the limit", {}, async (page) => {
+      await open(page, "3d", "?fast=1&demo=trial");
+      await macroSteps(page);
+    });
+    await check("a layer opened for the next key only moves to another key", {}, async (page) => {
+      await open(page, "3d");
+      await onceOpener(page, core);
     });
     await check("Bluetooth destinations and battery type", {}, async (page) => {
       await open(page, "3d");

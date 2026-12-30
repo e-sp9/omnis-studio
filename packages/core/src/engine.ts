@@ -47,6 +47,7 @@ type Press = {
   state: "combo" | "wait" | "on" | "spent";
   action: string;
 };
+type Stroke = { id: number; down: boolean; at: number };
 const none: Binding = { tap: "None", hold: "None" };
 
 // Modifiers as the computer receives them
@@ -59,7 +60,7 @@ export class Engine {
   // Released once; a second press before `until` makes it a double tap
   private twice = new Map<number, { press: Press; until: number }>();
   // Keys that came while a guarded tap/hold was still open
-  private queue: { id: number; down: boolean; at: number }[] = [];
+  private queue: Stroke[] = [];
   private lastPress = -Infinity;
   private motionAt = -Infinity;
   private lastSent: string[] = [];
@@ -123,26 +124,29 @@ export class Engine {
   }
 
   press(id: number, at: number): Fired[] {
-    const out = this.tick(at);
-    if (this.down.has(id) || this.queue.some((e) => e.id === id && e.down)) return out;
-    if (this.guarding()) {
-      this.queue.push({ id, down: true, at });
-      return out;
-    }
-    return [...out, ...this.start(id, at)];
+    return this.take({ id, down: true, at });
   }
   release(id: number, at: number): Fired[] {
-    const out = this.tick(at);
-    const open = this.guarding();
-    if (open && this.queue.some((e) => e.id === id)) {
-      // Another key was pressed and released inside the hold: the guarded key
-      // is a hold, unless both are letters of the same hand
-      this.queue.push({ id, down: false, at });
-      const rolled = open.id < 30 && id < 30 && keys[open.id].side === keys[id].side;
-      out.push(rolled ? this.settle(open, "tap", at) : this.hold(open, at), ...this.drain());
+    return this.take({ id, down: false, at });
+  }
+  private take(e: Stroke): Fired[] {
+    const out = this.tick(e.at);
+    const queued = this.queue.some((q) => q.id === e.id);
+    if (e.down) {
+      if (this.down.has(e.id) || queued) return out;
+      if (!this.guarding()) return [...out, ...this.start(e.id, e.at)];
+      this.queue.push(e);
       return out;
     }
-    return [...out, ...this.finish(id, at)];
+    if (!queued) return [...out, ...this.finish(e.id, e.at)];
+    // Another key was pressed and released inside the hold: the guarded key
+    // is a hold, unless both are letters of the same hand
+    this.queue.push(e);
+    for (let open = this.guarding(); open; open = this.guarding()) {
+      const rolled = open.id < 30 && e.id < 30 && keys[open.id].side === keys[e.id].side;
+      out.push(rolled ? this.settle(open, "tap", e.at) : this.hold(open, e.at));
+    }
+    return [...out, ...this.drain()];
   }
   // Everything is let go, as when the window loses the focus
   reset() {
@@ -158,13 +162,14 @@ export class Engine {
     if (this.s.feel.guard === "標準") return null;
     return [...this.down.values()].find((p) => p.state === "wait") ?? null;
   }
+  // What waited for the guarded key happens now, each at its own time. One of
+  // those keys may be guarded itself: what came after it, its own release
+  // too, is then weighed against it in turn.
   private drain(): Fired[] {
-    const out: Fired[] = [];
-    while (this.queue.length && !this.guarding()) {
-      const e = this.queue.shift()!;
-      out.push(...(e.down ? this.start(e.id, e.at) : this.finish(e.id, e.at)));
-    }
-    return out;
+    if (this.guarding()) return [];
+    const waiting = this.queue;
+    this.queue = [];
+    return waiting.flatMap((e) => this.take(e));
   }
 
   private start(id: number, at: number): Fired[] {

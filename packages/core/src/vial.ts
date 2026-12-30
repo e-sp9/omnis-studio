@@ -202,34 +202,50 @@ function bindingOf(code: number, raw: Raw, mode: Mode, hints: Binding[]): Bindin
   return word === null ? nothing() : (layerActions as readonly string[]).includes(word) ? { tap: "None", hold: word } : { tap: word, hold: "None" };
 }
 
+// Steps are 1, a kind, then a keycode or a wait in one or two bytes, none of
+// them zero. A zero ends a macro.
+const stepSize = (kind: number) => (kind <= 3 ? 3 : 4);
+// The buffer in parts that end after a whole step, for messages of at most
+// `size` bytes: however many of them arrive, what is there can be read.
+export function macroParts(bytes: Uint8Array, size: number): Uint8Array[] {
+  const parts: Uint8Array[] = [];
+  let from = 0;
+  for (let at = 0, next = 0; at < bytes.length; at = next) {
+    next = at + (bytes[at] === 0 ? 1 : stepSize(bytes[at + 1]));
+    if (next - from <= size) continue;
+    parts.push(bytes.subarray(from, at));
+    from = at;
+  }
+  return [...parts, bytes.subarray(from)];
+}
+
 function macrosOf(bytes: Uint8Array, mode: Mode, hint: Settings): (Macro | null)[] {
   let at = 0;
   return Array.from({ length: limits.macros }, (_, slot) => {
+    const zero = bytes.indexOf(0, at);
+    const own = bytes.subarray(at, zero < 0 ? bytes.length : zero);
+    at += own.length + 1;
     const steps: Step[] = [];
-    let known = true;
-    while (at < bytes.length && bytes[at] !== 0) {
-      const [mark, kind, a, b] = bytes.subarray(at, at + 4);
-      const before = hint.macros[slot]?.steps[steps.length];
-      const press = (code: number) => {
-        const word = wordOf(code, mode, before && "press" in before ? before.press : undefined);
-        if (word === null) known = false;
-        else steps.push({ press: word });
-      };
-      if (mark !== 1 || !(kind >= 1 && kind <= 7)) {
-        known = false;
-        at++;
-        continue;
+    for (let i = 0; i < own.length; ) {
+      const [mark, kind, a, b] = own.subarray(i, i + 4);
+      if (mark !== 1) return null;
+      // A write that was cut off can leave part of a step at the end. The
+      // steps before it are whole; sending the macro again brings the rest.
+      if (own.length - i < stepSize(kind)) break;
+      if (kind === 4) steps.push({ wait: within(a - 1 + (b - 1) * 255, 10, 5000) });
+      else {
+        const code = kind === 1 ? a : kind === 5 ? (b === 0xff ? a << 8 : a | (b << 8)) : null;
+        const before = hint.macros[slot]?.steps[steps.length];
+        const word = code === null ? null : wordOf(code, mode, before && "press" in before ? before.press : undefined);
+        if (word === null) return null;
+        steps.push({ press: word });
       }
-      if (kind === 1) press(a);
-      else if (kind === 4) steps.push({ wait: a - 1 + (b - 1) * 255 });
-      else if (kind === 5) press(b === 0xff ? a << 8 : a | (b << 8));
-      else known = false;
-      at += kind <= 3 ? 3 : 4;
+      i += stepSize(kind);
     }
-    at++;
-    return known && steps.length > 0 && steps.length <= limits.steps ? { steps } : null;
+    return steps.length > 0 && steps.length <= limits.steps ? { steps } : null;
   });
 }
+const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 export function decompile(raw: Raw, beside: Beside, hint: Settings = defaults()): Settings {
   const { guard, comboLayers, swaps, ...rest } = beside;
@@ -249,7 +265,6 @@ export function decompile(raw: Raw, beside: Beside, hint: Settings = defaults())
     }
     return null;
   });
-  const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   return settingsSchema.parse({
     version: 2,
     ...rest,

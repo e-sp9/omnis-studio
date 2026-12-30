@@ -1,5 +1,7 @@
+import { macroAction, macroSlot } from "./actions";
 import { keys } from "./layout";
-import { limits, type Settings } from "./settings";
+import { mapActions, playedSlots, slotsIn } from "./macros";
+import { limits, type Binding, type Combo, type Settings, type Swap } from "./settings";
 
 // The smallest pieces a write is made of. Everything one key does travels
 // together, and so does the way the trackball faces (its angle and which axes
@@ -130,10 +132,118 @@ export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
   }
 }
 
+// Settings to rebase onto that have no room for what was added
+const full = (what: string, count: number) =>
+  Error(`キーボードの${what}が ${count} 個すべて使われているため、追加した${what}を入れられません。キーボードには書き込んでいません。追加した${what}を減らしてから、もう一度つないでください。`);
+
+// The entries of a list whose numbers were given out on each side on its own.
+// `about` says what an entry is for: the change finds the entry for the same
+// thing, wherever it is, and a new one takes a slot that is free.
+function placed<T>(was: (T | null)[], now: (T | null)[], there: (T | null)[], changed: (i: number) => boolean, about: (v: T) => string, what: string) {
+  const left = [...there];
+  const next = [...there];
+  const added: [number, T][] = [];
+  const take = (v: T | null, i: number) => {
+    if (!v) return -1;
+    const fits = (w: T | null) => !!w && about(w) === about(v);
+    const at = fits(left[i]) ? i : left.findIndex(fits);
+    if (at >= 0) left[at] = next[at] = null;
+    return at;
+  };
+  for (const [i, v] of now.entries()) {
+    if (!changed(i)) continue;
+    const [old, same] = [take(was[i], i), take(v, i)];
+    const at = old < 0 ? same : old;
+    if (v && at >= 0) next[at] = v;
+    else if (v) added.push([i, v]);
+  }
+  for (const [i, v] of added) {
+    const at = next[i] === null ? i : next.indexOf(null);
+    if (at < 0) throw full(what, next.length);
+    next[at] = v;
+  }
+  return next;
+}
+
 // Edits made against `origin` (the difference origin -> draft), placed on
 // top of `onto`. Used when a keyboard is connected after trying the editor
 // without one: what the person changed is kept, everything else comes from
 // the keyboard.
-export function rebase(origin: Settings, draft: Settings, onto: Settings) {
-  return diff(origin, draft).reduce((s, u) => applyUnit(s, draft, u), onto);
+//
+// "Macro:1" on the screen and on the keyboard may be two different macros. A
+// key counts as changed when its steps were, and goes on playing the steps it
+// had on screen. They keep their slot, unless a key that was not changed plays
+// that slot on the keyboard; then they move to a free one. Throws when there
+// is none, so that no macro is ever replaced for a key nobody touched.
+export function rebase(origin: Settings, draft: Settings, onto: Settings): Settings {
+  const edits = diff(origin, draft);
+  if (!edits.length) return onto;
+  const edited = new Set(edits.map(unitKey));
+  const moved = (slot: number) => edited.has(unitKey({ kind: "macro", slot }));
+  const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some(moved);
+  // Until every slot is known, macros of the screen are told apart by a mark
+  const mark = "screen:";
+  const own = <T extends Binding | Combo | Swap>(v: T) => mapActions(v, (a) => (macroSlot(a) === null ? a : mark + a));
+  const wanted = new Set(draft.macros.flatMap((m, i) => (m && moved(i) ? [i] : [])));
+  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", was: (T | null)[], now: (T | null)[], there: (T | null)[], about: (v: T) => string, what: string) => {
+    const changed = now.map((v, slot) => edited.has(unitKey({ kind, slot })) || replays(v));
+    now.forEach((v, i) => changed[i] && slotsIn(v).forEach((slot) => wanted.add(slot)));
+    return placed(was, now.map((v) => v && own(v)), there, (i) => changed[i], about, what);
+  };
+  const next: Settings = {
+    ...edits.filter((u) => !["key", "macro", "combo", "swap"].includes(u.kind)).reduce((s, u) => applyUnit(s, draft, u), onto),
+    layers: draft.layers.map((row, layer) =>
+      row.map((b, id) => {
+        if (!edited.has(unitKey({ kind: "key", layer, id })) && !replays(b)) return onto.layers[layer][id];
+        slotsIn(b).forEach((slot) => wanted.add(slot));
+        return own(b);
+      }),
+    ),
+    combos: listed("combo", origin.combos, draft.combos, onto.combos, (c) => `${c.layer}:${[...c.keys].sort()}`, "同時押し"),
+    swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, (w) => `${w.mod}:${w.key}`, "キーの置き換え"),
+  };
+  // Played by what was not changed
+  const kept = playedSlots(next);
+  const macros = [...onto.macros];
+  for (const [i, m] of draft.macros.entries())
+    if (!m && moved(i) && !kept.has(i) && same(onto.macros[i], origin.macros[i])) macros[i] = null;
+  const place = new Map<number, number>();
+  for (const i of wanted) if (!kept.has(i) || (!moved(i) && same(onto.macros[i], draft.macros[i]))) place.set(i, i);
+  for (const i of wanted) {
+    if (place.has(i)) continue;
+    const taken = new Set([...kept, ...place.values()]);
+    const free = (empty: boolean) => macros.findIndex((m, at) => !taken.has(at) && !(empty && m));
+    // An empty slot, or else one that nothing plays any more
+    const at = free(true) < 0 ? free(false) : free(true);
+    if (at < 0) throw full("連続手順", limits.macros);
+    place.set(i, at);
+  }
+  for (const [i, at] of place) macros[at] = draft.macros[i];
+  const settle = <T extends Binding | Combo | Swap>(v: T) =>
+    mapActions(v, (a) => (a.startsWith(mark) ? macroAction(place.get(macroSlot(a.slice(mark.length))!)!) : a));
+  return {
+    ...next,
+    macros,
+    layers: next.layers.map((row) => row.map(settle)),
+    combos: next.combos.map((c) => c && settle(c)),
+    swaps: next.swaps.map((w) => w && settle(w)),
+  };
+}
+
+// What a write of these units also rewrites on the keyboard, and may leave
+// missing when it is cut off: all macros are one buffer, a combo is kept by
+// the keycodes of its keys, and the mode is in every keycode. `from` without
+// what `draft` still has of that, so that it counts as an edit to bring back.
+export function atRisk(from: Settings, draft: Settings, units: readonly Unit[]): Settings {
+  if (!units.length) return from;
+  const all = units.some((u) => u.kind === "mode");
+  const typed = (c: Combo) => units.some((u) => u.kind === "key" && u.layer === c.layer && c.keys.includes(u.id));
+  const without = <T>(was: (T | null)[], now: (T | null)[], gone: (v: T) => boolean) =>
+    was.map((v, i) => (v && gone(v) && same(v, now[i]) ? null : v));
+  const steps = all || units.some((u) => u.kind === "macro");
+  return {
+    ...from,
+    macros: without(from.macros, draft.macros, () => steps),
+    combos: without(from.combos, draft.combos, (c) => all || typed(c)),
+  };
 }

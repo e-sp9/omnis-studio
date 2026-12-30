@@ -348,19 +348,29 @@ export async function importSettings(page, core, settings) {
   await status(page, "設定を読み込みました");
 }
 
+// What `window.board` holds, against the settings it should have
+async function holds(page, core, want) {
+  const c = core.compile(want);
+  const board = await page.evaluate(
+    (drum) => ({ keymap: window.board.keymap, combos: window.board.combos, macros: [...window.board.macros], drum: [...window.board.records.get(drum)] }),
+    core.blocks.drum,
+  );
+  c.keymap.forEach((row, l) => row.forEach((code, id) => assert.equal(board.keymap[l][core.matrix[id][0]][core.matrix[id][1]], code, `layer ${l}, key ${id}`)));
+  assert.deepEqual(board.combos, c.combos);
+  assert.deepEqual(board.macros.slice(0, c.macros.length), [...c.macros]);
+  assert.deepEqual(board.drum.slice(0, 4), [...core.encodeBlocks(want).drum].slice(0, 4));
+}
+const joinBoard = async (page) => {
+  await page.locator(".joining").getByRole("button", { name: "お手元の Omnis をつなぐ" }).click();
+};
+
 // The keyboard on the desk: the browser's list, edits written to it, and a
 // cable pulled out in the middle. `window.board` is what the page plugs in.
 export async function realKeyboard(page, core) {
   const board = (f, arg) => page.evaluate(f, arg);
-  const same = async (want) => {
-    const c = core.compile(want);
-    const keymap = await board(() => window.board.keymap);
-    c.keymap.forEach((row, l) => row.forEach((code, id) => assert.equal(keymap[l][core.matrix[id][0]][core.matrix[id][1]], code, `layer ${l}, key ${id}`)));
-    const drum = await board((at) => [...window.board.records.get(at)], core.blocks.drum);
-    assert.deepEqual(drum.slice(0, 4), [...core.encodeBlocks(want).drum].slice(0, 4));
-  };
+  const same = (want) => holds(page, core, want);
   const state = (text) => page.locator(".device").filter({ hasText: text }).waitFor();
-  const join = () => page.locator(".joining").getByRole("button", { name: "お手元の Omnis をつなぐ" }).click();
+  const join = () => joinBoard(page);
   const want = core.defaults();
   // Tried in the demo first
   await key(page, 13).click();
@@ -442,6 +452,175 @@ export async function realKeyboard(page, core) {
   await more(page);
   await button(page, "Omnis との接続を解除").click();
   await page.locator(".joining").getByText("いまはデモです").waitFor();
+}
+
+// Changes that only fit together, macros that share their places with those on
+// the keyboard, and a cable or an answer lost in the middle of a macro
+export async function sharedPlaces(page, core) {
+  const board = (f, arg) => page.evaluate(f, arg);
+  const real = () => page.locator(".device").filter({ hasText: "接続中" }).filter({ hasNotText: "デモ" }).waitFor();
+  const write = () => page.locator(".commit .primary").click();
+  const put = (s) => {
+    const { keymap, macros } = core.compile(s);
+    return board(
+      ({ keymap, macros, matrix }) => {
+        keymap.forEach((row, l) => row.forEach((code, id) => (window.board.keymap[l][matrix[id][0]][matrix[id][1]] = code)));
+        window.board.macros.fill(0).set(macros);
+      },
+      { keymap, macros: [...macros], matrix: core.matrix },
+    );
+  };
+  const playing = (s, id, slot, ...steps) => {
+    s.layers[0][id].tap = core.macroAction(slot);
+    s.macros[slot] = { steps: steps.map((press) => ({ press })) };
+    return s;
+  };
+
+  // The macro bar gets steps in the demo. On the keyboard all 16 places are
+  // taken: it says so, writes nothing and stays in the demo's place.
+  await key(page, 39).click();
+  await press(page, "a");
+  await button(page, "＋ 連続手順").click();
+  await press(page, "b");
+  await saved(page);
+  const full = core.defaults();
+  for (let i = 0; i < 16; i++) playing(full, i < 13 ? i : i + 4, i, "Z");
+  await put(full);
+  await page.locator(".device").click();
+  await joinBoard(page);
+  await status(page, "連続手順が 16 個すべて使われているため");
+  await holds(page, core, full);
+  await page.getByRole("button", { name: "エラーを閉じる" }).click();
+  await legendIs(page, 39, "手順1");
+
+  // With only Q's there, both stay
+  const want = playing(core.defaults(), 0, 0, "Z");
+  await put(want);
+  await joinBoard(page);
+  await real();
+  await pending(page, 2);
+  await holds(page, core, want);
+  playing(want, 39, 1, "A", "B");
+  await write();
+  await saved(page);
+  await holds(page, core, want);
+  await legendIs(page, 0, "手順1");
+  await legendIs(page, 39, "手順2");
+
+  // F and J trade places, although together they are a combo
+  [want.layers[0][13].tap, want.layers[0][16].tap] = ["J", "F"];
+  await upload(page, core.settingsFile(want));
+  await pending(page, 2);
+  await write();
+  await saved(page);
+  await holds(page, core, want);
+
+  // No more answers after the first piece of a macro whose 28th byte is
+  // inside a wait. Sent again, it is whole.
+  want.macros[1] = {
+    steps: [...[..."ABCDE"].map((k) => ({ press: `Primary+${k}` })), { press: "F" }, { wait: 100 }, { press: "H" }, { wait: 50 }],
+  };
+  await upload(page, core.settingsFile(want));
+  const lose = () =>
+    board(() => {
+      let pieces = 0;
+      window.board.fault = (r) => (r[0] === 0x0f && pieces++ > 0 ? "lost" : undefined);
+    });
+  await lose();
+  await write();
+  await status(page, "時間切れ");
+  await pending(page, 1);
+  await board(() => (window.board.fault = null));
+  await write();
+  await saved(page);
+  await holds(page, core, want);
+  // And with the cable out in between, the keyboard is still found again
+  want.macros[1].steps.reverse();
+  await upload(page, core.settingsFile(want));
+  await lose();
+  await write();
+  await status(page, "時間切れ");
+  await board(() => {
+    window.board.unplug();
+    window.board.fault = null;
+    window.board.plug();
+  });
+  await real();
+  await page.locator(".commit .primary").waitFor();
+  await write();
+  await saved(page);
+  await holds(page, core, want);
+}
+
+// Steps of the macro bar after an undo, and as many as there can be
+export async function macroSteps(page) {
+  const steps = async () => JSON.parse(await download(page)).macros?.[0]?.steps ?? null;
+  const again = async () => {
+    await page.reload();
+    await page.locator('.board-area[data-loading="false"]').waitFor();
+  };
+  const fresh = async () => {
+    await key(page, 39).click();
+    await press(page, "a");
+    await button(page, "＋ 連続手順").click();
+  };
+  const pressed = (...keys) => keys.map((press) => ({ press }));
+  await fresh();
+  await press(page, "b");
+  await press(page, "b");
+  await page.getByRole("button", { name: "取り消す" }).click();
+  await page.locator('.record[aria-pressed="false"]').click();
+  await press(page, "c");
+  await press(page, "d");
+  assert.deepEqual(await steps(), pressed("A", "B", "C", "D"));
+  // Undone past the first step: the next stroke is the first one
+  for (let i = 0; i < 5; i++) await page.getByRole("button", { name: "取り消す" }).click();
+  await legendIs(page, 39, "Macro");
+  await again();
+  assert.equal(await steps(), null);
+  assert.equal(await page.locator(".cap").count(), 40);
+
+  await fresh();
+  for (let i = 0; i < 11; i++) await press(page, "b");
+  const twelve = pressed("A", ...Array(11).fill("B"));
+  assert.deepEqual(await steps(), twelve);
+  for (const name of ["＋ 待ち時間", "＋ 次のキー"]) {
+    assert.equal(await button(page, name).isDisabled(), true, name);
+    assert.equal(await button(page, name).getAttribute("title"), "1 つの手順は 12 個までです。");
+  }
+  // One more stroke says why it is not added
+  await press(page, "c");
+  await status(page, "1 つの手順は 12 個までです。");
+  await again();
+  assert.deepEqual(await steps(), twelve);
+}
+
+// The only way into a layer is for the next key only, and it moves
+export async function onceOpener(page, core) {
+  const want = core.defaults();
+  want.layers[0][0].tap = "Once:Numbers";
+  want.layers[0][34].hold = "None";
+  await importSettings(page, core, want);
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  await page.locator(".notice").filter({ hasText: "設定を読み込みました" }).waitFor({ state: "detached" });
+  await key(page, 0).click();
+  await press(page, "m");
+  await page.locator(".guard").waitFor();
+  await button(page, "別のキーに移してから変更する").click();
+  await key(page, 1).click();
+  await status(page, "Numbers を開くキーを「W」に移しました。長押しすると、次の 1 打だけ開きます。");
+  want.layers[0][0].tap = "M";
+  want.layers[0][1].hold = "Once:Numbers";
+  assert.equal(await download(page), core.settingsFile(want));
+  assert.deepEqual(core.lostLayers(core.defaults(), want), []);
+  // It does open it
+  await page.locator(".test").click();
+  await page.keyboard.down("KeyW");
+  await page.locator('.tabs [aria-pressed="true"]').filter({ hasText: "Numbers" }).waitFor();
+  await page.keyboard.up("KeyW");
+  await press(page, "KeyQ");
+  await page.locator(".log li:first-child .sent").filter({ hasText: "1" }).waitFor();
 }
 
 // One pass over all seven areas, starting from the keys on the drawing. The
@@ -790,6 +969,16 @@ export async function tester(page, core) {
   await page.locator(".log li:first-child .sent").filter({ hasText: "1" }).waitFor();
   await page.keyboard.up("Space");
   await page.locator('.tabs [aria-pressed="true"]').filter({ hasText: "Base" }).waitFor();
+  // Let go while Ctrl is down, it is let go of all the same
+  await page.keyboard.down("Space");
+  await page.locator('.tabs [aria-pressed="true"]').filter({ hasText: "Numbers" }).waitFor();
+  await page.keyboard.down("Control");
+  await page.keyboard.up("Space");
+  await page.keyboard.up("Control");
+  await page.locator('.tabs [aria-pressed="true"]').filter({ hasText: "Base" }).waitFor();
+  assert.equal(await page.locator(".hud .key.is-down").count(), 0);
+  await press(page, "KeyQ");
+  await page.locator(".log li:first-child .sent").filter({ hasText: "Q" }).waitFor();
   // From the screen, without a keyboard
   await page.getByRole("button", { name: "Mic を長押し" }).click();
   await kind("hold");

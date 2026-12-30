@@ -49,6 +49,57 @@ describe("tap and hold", () => {
   });
 });
 
+describe("keys that came while a guarded key was open (PR #24 review, Minor 2)", () => {
+  const strong = (s: Settings) => void (s.feel.guard = "強め");
+  it("lets go of them at the time they were let go of", () => {
+    // Space held, Enter tapped inside it, both up long before 330 ms
+    const e = set(strong);
+    const fired = [...e.press(S, 0), ...e.press(N, 30), ...e.release(N, 80), ...e.release(S, 90), ...e.tick(400), ...e.tick(5000)];
+    expect(fired.map((f) => [f.kind, f.action, f.at])).toEqual([["layer", "Numbers", 80], ["tap", "Enter", 80]]);
+    expect([e.held, e.layer, e.next()]).toEqual([[], 0, null]);
+  });
+  it("still holds what is really held", () => {
+    // Enter stays down: 300 ms after its own press it opens Symbols
+    const e = set(strong);
+    const fired = [...e.press(S, 0), ...e.press(N, 30), ...e.press(0, 60), ...e.release(0, 90), ...e.tick(400)];
+    expect(fired.map((f) => [f.kind, f.action])).toEqual([["layer", "Numbers"], ["layer", "Symbols"], ["tap", "!"]]);
+    expect(e.held).toEqual([S, N]);
+    e.release(S, 500);
+    e.release(N, 510);
+    expect([e.held, e.layer]).toEqual([[], 0]);
+  });
+  it("never holds a key that is up, whatever is typed", () => {
+    let seed = 11;
+    const random = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    // Thumbs, home row holds of both hands, the F+J combo, a double tap
+    const ids = [S, N, 33, 37, 10, 11, 13, 16, 17, 0];
+    for (const guard of ["標準", "強め"] as const)
+      for (let round = 0; round < 300; round++) {
+        const e = set((s) => {
+          s.feel.guard = guard;
+          s.layers[0][10].hold = "Shift";
+          s.layers[0][17] = { tap: "K", hold: "Ctrl", double: "Esc" };
+        });
+        const down = new Set<number>();
+        const script: string[] = [];
+        let at = 0;
+        for (let n = 0; n < 30; n++) {
+          at += random(120);
+          const id = ids[random(ids.length)];
+          const up = down.has(id);
+          if (!up && down.size > 3) continue;
+          script.push(`${up ? "-" : "+"}${id}@${at}`);
+          if (up) down.delete(id), e.release(id, at);
+          else down.add(id), e.press(id, at);
+          for (const h of e.held) expect(down, script.join(" ")).toContain(h);
+        }
+        for (const id of down) script.push(`-${id}@${++at}`), e.release(id, at);
+        e.tick(at + 1000);
+        expect([e.held, e.layer, e.next()], script.join(" ")).toEqual([[], e.once ? e.layer : 0, null]);
+      }
+  });
+});
+
 describe("double tap, and tap then hold", () => {
   const multi = (s: Settings) => (s.layers[0][39] = { tap: "Esc", hold: "Nav", double: "Primary+Space", again: "Shift" });
   it("tells the four apart, and shows the wait for a single tap", () => {

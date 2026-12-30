@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  compile,
   defaults,
   diff,
   initialSync,
@@ -234,6 +235,53 @@ describe("batch writing", () => {
     const id = s.writing!.id;
     s = sync(s, { type: "detach" });
     expect(sync(s, { type: "written", id, at: 1 })).toBe(s);
+  });
+});
+
+describe("changes that are only valid together (PR #24 review, Major 5)", () => {
+  // F and J are a combo: with the same key twice there is nothing to press
+  const swapped = (s = defaults()) => assign(assign(s, 0, 13, "J"), 0, 16, "F");
+  it("writes the two keys at once, and a third one on its own", () => {
+    let s = attached("batch");
+    s = run(s, { type: "edit", draft: assign(swapped(), 0, 0, "Esc"), bulk: true }, { type: "commit" });
+    expect(s.writing!.units.map(unitKey)).toEqual(["key:0:0"]);
+    s = ok(s);
+    expect(s.writing!.units.map(unitKey)).toEqual(["key:0:13", "key:0:16"]);
+    expect(compile(s.writing!.target).problems).toEqual([]);
+    expect(s.commit).toEqual({ total: 3, done: 1 });
+    s = ok(s);
+    expect([keys(s), s.commit, s.failure]).toEqual([[], null, null]);
+    expect(s.last!.units.map(unitKey)).toEqual(["key:0:0", "key:0:13", "key:0:16"]);
+  });
+  it("keeps both unwritten when that write fails, and both come back with a discard", () => {
+    const begin = () => run(attached("batch"), { type: "edit", draft: swapped(), bulk: true }, { type: "commit" });
+    expect(keys(fail(begin()))).toEqual(["key:0:13", "key:0:16"]);
+    expect(fail(begin()).failure).toMatchObject({ written: 0, total: 2 });
+    let s = sync(begin(), { type: "discard" });
+    s = ok(s);
+    expect(s.writing!.units.map(unitKey)).toEqual(["key:0:13", "key:0:16"]);
+    s = ok(s);
+    expect([keys(s), s.device]).toEqual([[], defaults()]);
+  });
+  it("undoes it in one write as well, in live mode too", () => {
+    let s = sync(attached(), { type: "edit", draft: swapped(), bulk: true });
+    s = ok(sync(s, { type: "commit" }));
+    expect(s.device).toEqual(swapped());
+    s = run(s, { type: "undo" }, { type: "commit" });
+    expect(s.writing!.units).toHaveLength(2);
+    expect(ok(s).device).toEqual(defaults());
+  });
+  it("refuses a whole that is not valid before anything is written", () => {
+    // Q is fine by itself, two F's in one combo are not
+    let s = run(attached("batch"), { type: "edit", draft: assign(assign(defaults(), 0, 0, "Esc"), 0, 16, "F"), bulk: true }, { type: "commit" });
+    expect(s.writing).toBeNull();
+    expect(s.commit).toBeNull();
+    expect(s.failure).toMatchObject({ reason: compile(s.draft).problems[0], written: 0, total: 2 });
+    expect(keys(s)).toEqual(["key:0:0", "key:0:16"]);
+    // Finishing the swap makes it valid
+    s = run(s, { type: "edit", draft: assign(s.draft, 0, 13, "J") }, { type: "commit" });
+    while (s.writing) s = ok(s);
+    expect([keys(s), s.failure]).toEqual([[], null]);
   });
 });
 

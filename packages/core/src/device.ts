@@ -1,7 +1,7 @@
 import { blockText, crc32, faults, initial, links, rollback, updateBlock, writing, PROFILES, type Cause, type Device, type OmnisTransport, type Profile, type Snapshot, type Update } from "./transport";
 import { PROTOCOL, profileOrders, services, u32, type Info } from "./custom";
 import { DFU, Dfu, type UsbApi, type UsbPort } from "./dfu";
-import { COLS, Keyboard, LAYERS, OMNIS, ROWS, speaks, Talk, VIAL, type Held, type HidApi, type HidPort } from "./hid";
+import { COLS, Keyboard, LAYERS, OMNIS, ROWS, sideMarker, speaks, Talk, VIAL, vialMarker, type Held, type HidApi, type HidPort } from "./hid";
 import { defaults, type Settings } from "./settings";
 
 // Firmware for both hands, from a published release
@@ -106,7 +106,7 @@ export class WebOmnisTransport implements OmnisTransport {
     const vial = all.find((p) => speaks(p, VIAL));
     const side = vial && all.find((p) => speaks(p, OMNIS) && sameDevice(p, vial));
     if (!vial || !side) throw Error(text.unready);
-    const talks = [...new Set([vial, side])].map((p) => new Talk(p, this.options.timeoutMs));
+    const talks = [...new Set([vial, side])].map((p) => new Talk(p, p === vial ? vialMarker : sideMarker, this.options.timeoutMs));
     const keyboard = new Keyboard(talks[0], talks.at(-1)!);
     const link: Link = { ports: [...new Set([vial, side])], talks, keyboard };
     try {

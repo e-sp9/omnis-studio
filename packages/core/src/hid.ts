@@ -2,8 +2,8 @@ import {
   blocks, CHUNK, decodeBlocks, decodeInfo, decodeStores, encodeBlocks, fromReports, INFO, READ, REFUSED, REPORT, services, STORES, toReports,
   type BlockName, type Info,
 } from "./custom";
-import { defaults, limits, type Settings } from "./settings";
-import { compile, decompile, matrix, setting, type Compiled } from "./vial";
+import { defaults, limits, type Combo, type Settings } from "./settings";
+import { compile, decompile, macroParts, matrix, setting, type Compiled } from "./vial";
 
 // The parts of WebHID used here, so that a test can stand in for them
 export interface HidPort {
@@ -35,15 +35,33 @@ const DIFFERENT = "書き込んだ内容を読み戻したところ、一致し�
 const REFUSAL = "キーボードがこの設定を受け付けませんでした。";
 const UNREADABLE = "キーボードの設定に、Studio で読み取れない値がありました。ファームウェアのバージョンが Studio に合っているか確かめてください。";
 
+// A question whose answer cannot be taken for any other: what to ask the nth
+// time, and whether a reply answers it
+export type Marker = (n: number) => { ask: number[]; answers: (reply: Uint8Array) => boolean };
+// Vial's version request returns the bytes it does not use, so a number in
+// them comes back
+export const vialMarker: Marker = (n) => {
+  const mark = [n & 255, 0x4f, 0x6d, 0x6e];
+  return { ask: [0x01, 0, 0, ...mark], answers: (r) => r[0] === 0x01 && equal(r.subarray(3, 7), mark) };
+};
+// The Omnis reports return only which bytes of a block they carry. One byte
+// of the keyboard's state is asked for, at another place every time; nothing
+// else reads a single byte of it, and reading changes nothing.
+export const sideMarker: Marker = (n) => {
+  const ask = [services.info | READ, n % INFO, 1];
+  return { ask, answers: (r) => equal(r.subarray(0, 3), ask) };
+};
+
 // One interface: one report out, one report back, never two at a time
 export class Talk {
   private take: ((reply: Uint8Array | Error) => void) | null = null;
   private late = false;
   private gone = false;
-  private nonce = 0;
+  private marks = 0;
   private onReport = (e: { data: DataView }) => this.take?.(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength).slice());
   constructor(
     readonly port: HidPort,
+    private marker: Marker,
     private timeoutMs = 1000,
   ) {}
   async open() {
@@ -78,13 +96,14 @@ export class Talk {
       this.port.sendReport(0, report).catch(() => end(Error(GONE)));
     });
   }
-  // An answer that came too late must not be taken for the next one. Vial's
-  // answers do not all say what they answer, but the version request returns
-  // the bytes it does not use, so a number in them marks where to go on.
+  // An answer that came too late must not be taken for the next one, and not
+  // every answer says what it answers. After a silence a question of its own
+  // is asked first: answers come in order, so once its answer is there,
+  // nothing older can follow.
   async ask(bytes: readonly number[] | Uint8Array, mine: (reply: Uint8Array) => boolean = () => true) {
     if (this.late) {
-      const mark = [++this.nonce & 255, 0x4f, 0x6d, 0x6e];
-      await this.exchange([0x01, 0, 0, ...mark], (r) => r[0] === 0x01 && mark.every((v, i) => r[3 + i] === v));
+      const { ask, answers } = this.marker(++this.marks);
+      await this.exchange(ask, answers);
       this.late = false;
     }
     return this.exchange(bytes, mine);
@@ -146,12 +165,14 @@ export class Keyboard {
     return all;
   }
   private async setMacros(bytes: Uint8Array) {
-    // The first piece clears the whole buffer
+    // The first piece clears the whole buffer, so what follows the last one
+    // that arrived is zero: the end of a macro
     const all = bytes.length ? bytes : new Uint8Array(1);
-    for (let at = 0; at < all.length; at += 28) {
-      const part = all.subarray(at, at + 28);
+    let at = 0;
+    for (const part of macroParts(all, 28)) {
       const reply = await this.vial.ask([0x0f, at >> 8, at & 255, part.length, ...part]);
       if (reply[0] === REFUSED) throw Error(REFUSAL);
+      at += part.length;
     }
     same(all, await this.macros(all.length));
   }
@@ -212,7 +233,9 @@ export class Keyboard {
   }
 
   // Sends what differs, in an order that never leaves a key pointing at
-  // something that is not there yet
+  // something that is not there yet. The keyboard knows the keys of a combo
+  // by their keycodes: one whose keys change is taken out first and put back
+  // last, so that no other keys set it off, however far this gets.
   async save(from: Held, settings: Settings): Promise<Held> {
     const next = compile(settings, from.morse);
     if (next.problems.length) throw Error(next.problems[0]);
@@ -224,9 +247,13 @@ export class Keyboard {
         await this.setEntry(0x01, i, entry);
         morse[i] = entry;
       }
+    const changes = ({ layer, keys }: Combo) => keys.some((id) => next.keymap[layer][id] !== now.keymap[layer][id]);
+    const combos = [...now.combos];
+    for (const [i, c] of from.settings.combos.entries())
+      if (c && changes(c)) await this.setEntry(0x03, i, (combos[i] = [0, 0, 0, 0, 0]));
     for (const [layer, row] of next.keymap.entries())
       for (const [id, code] of row.entries()) if (code !== now.keymap[layer][id]) await this.setKey(layer, id, code);
-    for (const [i, entry] of next.combos.entries()) if (!equal(entry, now.combos[i])) await this.setEntry(0x03, i, entry);
+    for (const [i, entry] of next.combos.entries()) if (!equal(entry, combos[i])) await this.setEntry(0x03, i, entry);
     await this.setBehavior(now.behavior, next.behavior);
     const [before, after] = [encodeBlocks(from.settings), encodeBlocks(settings)];
     for (const name of Object.keys(after) as BlockName[]) if (!equal(before[name], after[name])) await this.setBlock(name, after[name]);

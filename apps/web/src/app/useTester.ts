@@ -26,6 +26,39 @@ export function position(code: string): number | null {
   return at < 0 ? null : at;
 }
 
+// Follows the keys of the keyboard in use for the tester, in `down`: from the
+// code of each key it took to the Omnis key it stands for. A shortcut stays
+// with the browser, and so do keys for the page (`busy`), but only from the
+// press on: what was taken is always let go of, whatever is held by then.
+export type Stroke = Pick<KeyboardEvent, "type" | "code" | "key" | "metaKey" | "ctrlKey" | "repeat">;
+export function follow(down: Map<string, number>, e: Stroke, busy = false) {
+  const id = position(e.code);
+  const result = { taken: false, press: null as number | null, release: [] as number[] };
+  const lift = (code: string) => {
+    const was = down.get(code);
+    if (was === undefined) return;
+    down.delete(code);
+    // Two keys can stand for the same one
+    if (![...down.values()].includes(was)) result.release.push(was);
+  };
+  if (e.type === "keyup") {
+    result.taken = down.has(e.code);
+    lift(e.code);
+    // macOS keeps the release of other keys to itself while Cmd is down
+    if (/^Meta/.test(e.key)) for (const code of [...down.keys()]) if (!/^(Shift|Control|Alt|Meta)/.test(code)) lift(code);
+    return result;
+  }
+  if (e.repeat && down.has(e.code)) return { ...result, taken: true };
+  const shortcut = (e.metaKey && !/^Meta/.test(e.key)) || (e.ctrlKey && e.key !== "Control");
+  if (id === null || shortcut || busy) return result;
+  if (e.repeat) return { ...result, taken: true };
+  // Its release never came
+  lift(e.code);
+  if (![...down.values()].includes(id)) result.press = id;
+  down.set(e.code, id);
+  return { ...result, taken: true };
+}
+
 // Runs the settings on screen as the keyboard would. It works without a
 // keyboard: presses come from the keyboard in use or from the drawing.
 export function useTester(settings: Settings, on: boolean) {
@@ -33,9 +66,11 @@ export function useTester(settings: Settings, on: boolean) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = useRef(0);
   const clock = useRef(0);
+  const down = useRef(new Map<string, number>());
   const [play, setPlay] = useState(still);
   useEffect(() => {
     engine.current = on ? new Engine(settings) : null;
+    down.current.clear();
     setPlay((p) => (on ? { ...still, log: p.log } : still));
     return () => clearTimeout(timer.current);
   }, [settings, on]);
@@ -64,7 +99,15 @@ export function useTester(settings: Settings, on: boolean) {
     return {
       press,
       release,
+      // A key event of the page: whether it was for the tester
+      type(e: KeyboardEvent, busy: boolean) {
+        const { taken, press: id, release: ids } = follow(down.current, e, busy);
+        for (const up of ids) release(up, e.timeStamp);
+        if (id !== null) press(id, e.timeStamp);
+        return taken;
+      },
       reset() {
+        down.current.clear();
         engine.current?.reset();
         show([]);
       },

@@ -9,36 +9,44 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  anchors,
+  basis,
   canOpen,
   captureKey,
   chord,
   defaults,
   diff,
+  freeMacro,
   hidUsage,
   initialSync,
+  keepsLayers,
   keys,
   limits,
   lostLayers,
   macroAction,
+  macroProblem,
   macroSlot,
+  macroSteps,
   moveOpener,
   notRecording,
   openers,
   parseChord,
   pending,
   pickKey,
+  playedSlots,
+  putStep,
   restoreDraft,
   runWrite,
   saveDraft,
   sameDraft,
   settingsFile,
+  stepAt,
   sync,
   transferring,
   updateBlock,
   unshifted,
   writing,
   type FocusKind,
-  type Macro,
   type Mod,
   type Recording,
   type Settings,
@@ -48,7 +56,7 @@ import {
 } from "@omnis/core";
 import { keyName, layerNames, type CaseColor, type Selection } from "@omnis/ui";
 import { demo, keyboard, supported as canConnect } from "../sources";
-import { position, useTester } from "./useTester";
+import { useTester } from "./useTester";
 
 export type Conn = "none" | "trial" | "device";
 // Everything starts from what is selected on the canvas; the panel follows
@@ -71,9 +79,10 @@ export type UI = {
   link: { keys: number[]; at: number | null } | null;
   // Clicks on the canvas choose keys for the combo, or a new way into a layer
   linking: boolean;
-  move: { target: number; from: number; change: Change | null } | null;
+  // (`from`: the key that opens it now, if one key does)
+  move: { target: number; from: number | null; change: Change | null } | null;
   // An edit that would close the last way into a layer, waiting for an answer
-  guard: { lost: number[]; from: number; change: Change } | null;
+  guard: { lost: number[]; from: number | null; change: Change } | null;
   lastKey: number;
   advance: boolean;
   capture: boolean;
@@ -185,15 +194,18 @@ export function slotValue(d: Settings, u: Pick<UI, "sel" | "slot" | "layer" | "s
   }
   return b[u.slot] ?? "None";
 }
-export const macroSteps = (d: Settings, action: string): Macro["steps"] => d.macros[macroSlot(action) ?? -1]?.steps ?? [];
+// The screen keeps places in the settings: a step, a combo. An undo, a discard
+// or another keyboard can take away what was there, so they are looked up in
+// the settings of the moment, and a place that is gone is one to add at.
+export function placed(ui: UI, d: Settings): UI {
+  const tap = typeof ui.sel === "number" ? d.layers[ui.layer][ui.sel].tap : "None";
+  const step = ui.slot === "step" ? stepAt(macroSteps(d, tap), ui.step) : ui.step;
+  const link = ui.link && ui.link.at !== null && !d.combos[ui.link.at] ? { ...ui.link, at: null } : ui.link;
+  return step === ui.step && link === ui.link ? ui : { ...ui, step, link };
+}
 // What a macro step can press: one stroke, not a layer or another macro
 export const strokes = (a: string) =>
   Object.hasOwn(hidUsage, a) || Object.hasOwn(unshifted, a) || !!parseChord(a)?.key || ["Lang", "Toggle", "Left", "Middle", "Right"].includes(a);
-const actionsOf = (d: Settings) => [
-  ...d.layers.flatMap((l) => l.flatMap((b) => [b.tap, b.hold, b.double, b.again])),
-  ...d.combos.map((c) => c?.out),
-  ...d.swaps.map((w) => w?.out),
-];
 
 export function useStudio() {
   // The keyboard of the person, instead of the virtual one
@@ -203,11 +215,12 @@ export function useStudio() {
   const snap = useSyncExternalStore(t.subscribe, t.snapshot);
   const boot = useMemo(initialSyncState, []);
   const [s, dispatch] = useReducer(sync, boot.s);
-  const [ui, setUI] = useReducer(
+  const [kept, setUI] = useReducer(
     (u: UI, p: Partial<UI>) => ({ ...u, ...p, lastKey: typeof p.sel === "number" ? p.sel : u.lastKey }),
     undefined,
     initialUI,
   );
+  const ui = useMemo(() => placed(kept, s.draft), [kept, s.draft]);
   const [reduce, setReduce] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const uiRef = useRef(ui);
@@ -276,14 +289,25 @@ export function useStudio() {
     };
   }, [linked, s.attached, settled, t]);
 
+  // It has no room for what was added here. Nothing was written: let go of
+  // it, and everything on screen stays as it was.
+  useEffect(() => {
+    if (!s.refused) return;
+    store.set("real", null);
+    void t.disconnect();
+    setReal(false);
+    setUI({ conn: "trial", note: "", ioError: s.refused.reason });
+  }, [s.refused]);
+
   // Keep unwritten edits across a reload. What is saved already (restored
   // on opening, or saved by another tab) is not saved again, so opening a
   // second tab does not look like a change to the first.
   useEffect(() => {
-    if (!sameDraft(store.get("draft"), s.device, s.draft)) store.set("draft", saveDraft(s.device, s.draft));
+    const from = basis(s);
+    if (!sameDraft(store.get("draft"), from, s.draft)) store.set("draft", saveDraft(from, s.draft));
     // This tab's changes are the saved ones again
     if (uiRef.current.otherTab) setUI({ otherTab: false });
-  }, [s.device, s.draft]);
+  }, [s.device, s.draft, s.shaken]);
 
   // Another tab saved different unwritten edits; the last tab to save wins,
   // so say so instead of letting one tab silently replace the other
@@ -291,7 +315,7 @@ export function useStudio() {
     const on = (e: StorageEvent) => {
       if (e.key !== KEY + "draft") return;
       const st = sRef.current;
-      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft);
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, basis(st), st.draft);
       if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
@@ -378,11 +402,13 @@ export function useStudio() {
     const before = sRef.current.draft;
     const next = structuredClone(before);
     change(next);
-    const [used, left] = [actionsOf(before), actionsOf(next)];
-    next.macros = next.macros.map((m, i) => (used.includes(macroAction(i)) && !left.includes(macroAction(i)) ? null : m));
+    const [used, left] = [playedSlots(before), playedSlots(next)];
+    next.macros = next.macros.map((m, i) => (used.has(i) && !left.has(i) ? null : m));
+    const problem = macroProblem(before, next);
+    if (problem) return setUI({ hint: problem, capture: false });
     const lost = lostLayers(before, next);
     if (lost.length && !sure) {
-      const from = openers(before).find((o) => o.target === lost[0])?.ids[0] ?? 0;
+      const from = anchors(before, lost[0])[0]?.ids[0] ?? null;
       setUI({ guard: { lost, from, change }, capture: false, hint: "" });
       return;
     }
@@ -464,15 +490,22 @@ export function useStudio() {
         const { target, from, change } = u.move;
         if (id === from) return setUI({ move: null, sel: id });
         const d = sRef.current.draft;
-        if (!canOpen(d, target, id))
+        const open = canOpen(d, target, id);
+        if (!open && (d.layers[0][id].again !== undefined || d.layers.some((row) => row[id].hold !== "None")))
           return setUI({ hint: `「${keyName(d, id)}」には長押しの割り当てがあります。長押しが空いているキーを選んでください。` });
-        const moved = moveOpener(d, target, from, id);
+        // What the keyboard would do in the end is what counts
+        const moved = moveOpener(d, target, from, id, change);
+        if (!open || !keepsLayers(d, moved, target, id))
+          return setUI({ hint: `「${keyName(d, id)}」に移すと、開けなくなるレイヤーがあります。別のキーを選んでください。` });
+        const once = openers(moved).some((o) => o.target === target && o.how === "next" && o.ids.join() === String(id));
         return apply(
-          (n) => {
-            n.layers = structuredClone(moved.layers);
-            change?.(n);
+          (n) => Object.assign(n, moved),
+          {
+            ...calm,
+            sel: change && from !== null ? from : id,
+            slot: u.slot === "out" ? "tap" : u.slot,
+            note: `${layerNames[target]} を開くキーを「${keyName(d, id)}」に移しました。${once ? "長押しすると、次の 1 打だけ開きます。" : ""}`,
           },
-          { ...calm, sel: change ? from : id, note: `${layerNames[target]} を開くキーを「${keyName(d, id)}」に移しました。` },
           true,
         );
       }
@@ -551,20 +584,17 @@ export function useStudio() {
       }
       if (u.slot === "step") {
         if (!strokes(v)) return setUI({ hint: "手順には、文字・記号・ショートカットだけを入れられます。", capture: false });
-        const own = macroSlot(tap);
-        const at = own ?? d.macros.findIndex((m) => !m);
+        const at = macroSlot(tap) ?? freeMacro(d);
         if (at < 0) return setUI({ hint: `手順を登録できるのは ${limits.macros} 個までです。`, capture: false });
-        const more = u.step >= macroSteps(d, tap).length;
-        if (more && u.step >= limits.steps) return setUI({ hint: `1 つの手順は ${limits.steps} 個までです。`, capture: false });
+        const steps = macroSteps(d, tap);
+        const more = stepAt(steps, u.step) === steps.length;
         return apply(
           (n) => {
-            const steps = [...(own === null ? [] : macroSteps(n, tap))];
-            steps[u.step] = { press: v };
-            n.macros[at] = { steps };
+            n.macros[at] = { steps: putStep(steps, u.step, v) };
             n.layers[u.layer][id].tap = macroAction(at);
           },
           // Adding goes on until Esc; changing one step is a single key
-          { ...done, step: more ? u.step + 1 : u.step, capture: more && u.capture },
+          { ...done, step: more ? steps.length + 1 : u.step, capture: more && u.capture },
         );
       }
       const slot = u.slot;
@@ -697,13 +727,9 @@ export function useStudio() {
     // The tester takes the keys Omnis has. Shortcuts stay with the browser.
     function test(e: KeyboardEvent) {
       if (uiRef.current.sel !== "tester") return false;
-      const id = position(e.code);
-      const shortcut = (e.metaKey && !/^Meta/.test(e.key)) || (e.ctrlKey && e.key !== "Control");
       const pressing = focusKind() === "keyboard" && (e.key === " " || e.key === "Enter");
-      if (id === null || shortcut || (e.type === "keydown" && (pressing || focusKind() === "text"))) return false;
+      if (!tester.type(e, pressing || focusKind() === "text")) return false;
       e.preventDefault();
-      if (e.type === "keyup") tester.release(id, e.timeStamp);
-      else if (!e.repeat) tester.press(id, e.timeStamp);
       return true;
     }
     function onKeyUp(e: KeyboardEvent) {

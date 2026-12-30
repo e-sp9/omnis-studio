@@ -78,22 +78,42 @@ export function occupied(s: Settings, target: number): number[] {
   return list.length === 1 && list[0].how === "held" ? list[0].ids : [];
 }
 
-// Give the way into a layer to another key, on every layer where the first
-// one has it
-export function moveOpener(s: Settings, target: number, from: number, to: number): Settings {
-  const action = layerActions[target];
+// An edit that takes the way into a layer from one key, with another key put
+// in its place: on every layer where the first one opened it, and in the same
+// way, held or for the next key only. The edit comes first, so that nothing in
+// it can undo the move. A way in that no key had (both thumbs together, or a
+// key of another layer) becomes a long press on Base.
+export function moveOpener(s: Settings, target: number, from: number | null, to: number, change?: ((s: Settings) => void) | null): Settings {
   const next = structuredClone(s);
-  for (const row of next.layers) {
-    if (row[from].hold !== action && row[from].tap !== action) continue;
-    if (row[from].hold === action) row[from].hold = "None";
-    else row[from].tap = "None";
+  change?.(next);
+  const opens = (action: string | undefined) => opened(action)?.target === target;
+  const give = (layer: number, how: Opener["how"]) =>
+    (next.layers[layer][to].hold = how === "held" ? layerActions[target] : `Once:${layerActions[target]}`);
+  let given = false;
+  s.layers.forEach((row, layer) => {
+    const mine = openers(s, layer).filter((o) => o.target === target && from !== null && o.ids.includes(from));
+    if (!mine.length) return;
+    const b = next.layers[layer][from!];
+    if (opens(b.tap)) b.tap = "None";
+    if (opens(b.hold)) b.hold = "None";
+    if (opens(b.double)) delete b.double;
+    if (opens(b.again)) delete b.again;
+    next.combos = next.combos.map((c) => (c && c.layer === layer && c.keys.includes(from!) && opens(c.out) ? null : c));
     // Alone on its key it needs no waiting
-    row[to] = { ...row[to], hold: action };
-  }
+    give(layer, mine.some((o) => o.how === "held") ? "held" : "next");
+    given = true;
+  });
+  if (!given) give(0, "held");
   return next;
 }
-// Keys that can take it over without losing anything
+// Whether the move worked: the layer opens from its new key, and no other
+// layer lost its own way in
+export const keepsLayers = (before: Settings, after: Settings, target: number, to: number) =>
+  after.layers.some((_, layer) => openers(after, layer).some((o) => o.target === target && o.ids.join() === String(to))) &&
+  !lostLayers(before, after).length;
+// Keys that can take it over without losing anything. A key that opens
+// another layer with a plain press could no longer do so with a long press.
 export function canOpen(s: Settings, target: number, id: number): boolean {
-  const action = layerActions[target];
-  return s.layers.every((row) => row[id].hold === "None" || row[id].hold === action) && s.layers[0][id].again === undefined;
+  const own = (action: string) => action === "None" || opened(action)?.target === target;
+  return s.layers.every((row) => own(row[id].hold) && (opened(row[id].tap)?.how !== "held" || own(row[id].tap))) && s.layers[0][id].again === undefined;
 }

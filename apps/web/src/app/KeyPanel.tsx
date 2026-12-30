@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import {
-  anchors, both, defaults, guards, hidUsage, keys, layerActions, layerOf, macroSlot, occupied, onceTarget, unshifted,
-  type Mod, type Mode,
+  anchors, both, defaults, dropMacro, guards, hidUsage, keys, layerActions, layerOf, macroProblem, macroSlot, macroSteps, occupied, onceTarget, unshifted,
+  type Mod, type Mode, type Step,
 } from "@omnis/core";
 import { comboText, describe, keyName, keyText, layerKind, layerNames, modLabel, short, where } from "@omnis/ui";
-import { macroSteps, type Slot, type Studio } from "./useStudio";
+import type { Slot, Studio } from "./useStudio";
 import { Badges, Segments, Slider, Toggle } from "./Controls";
 import { Recorder, word } from "./Recorder";
 import { Icon } from "./Marks";
@@ -52,17 +52,21 @@ function Steps({ st, tap }: { st: Studio; tap: string }) {
   const slot = macroSlot(tap);
   const steps = macroSteps(s.draft, tap);
   const change = (f: (list: typeof steps) => void, step = ui.step) => {
-    if (slot === null || typeof ui.sel !== "number") return;
-    const id = ui.sel;
+    if (slot === null) return;
     act.apply(
       (d) => {
         const list = d.macros[slot]!.steps;
         f(list);
-        if (!list.some((x) => "press" in x)) d.layers[ui.layer][id].tap = "None";
+        if (!list.some((x) => "press" in x)) dropMacro(d, slot);
       },
       { step: Math.max(0, step), capture: false },
     );
   };
+  // Why one more step does not fit, by the same rule the edit goes through
+  const full = (step: Step) =>
+    macroProblem(s.draft, { ...s.draft, macros: s.draft.macros.map((m, i) => (i === slot ? { steps: [...steps, step] } : m)) }) ?? undefined;
+  const wait: Step = { wait: 100 };
+  const [noKey, noWait] = [full({ press: "A" }), full(wait)];
   return (
     <>
       <ol className="steps" aria-label="手順">
@@ -92,10 +96,19 @@ function Steps({ st, tap }: { st: Studio; tap: string }) {
         ))}
       </ol>
       <div className="adds">
-        <button aria-pressed={ui.slot === "step" && ui.step >= steps.length} onClick={() => act.slot("step", { step: steps.length })}>
+        <button
+          aria-pressed={ui.slot === "step" && ui.step >= steps.length}
+          disabled={!!noKey}
+          title={noKey}
+          onClick={() => act.slot("step", { step: steps.length })}
+        >
           ＋ 次のキー
         </button>
-        <button disabled={!steps.length || "wait" in steps[steps.length - 1]} onClick={() => change((l) => l.push({ wait: 100 }), steps.length + 1)}>
+        <button
+          disabled={!steps.length || "wait" in steps[steps.length - 1] || !!noWait}
+          title={noWait}
+          onClick={() => change((l) => l.push(wait), steps.length + 1)}
+        >
           ＋ 待ち時間
         </button>
       </div>
@@ -458,6 +471,8 @@ export function ComboPanel({ st }: { st: Studio }) {
       </div>
       {ui.guard ? (
         <Guard st={st} />
+      ) : ui.move ? (
+        <Moving st={st} />
       ) : !ready ? (
         <p>図で、一緒に押すキーをもう 1 つ選んでください。</p>
       ) : (
