@@ -274,9 +274,9 @@ describe("changes that are only valid together (PR #24 review, Major 5)", () => 
 });
 
 describe("macros that were cut off (PR #24 review, Major 6)", () => {
-  // 34 bytes. The first 28 end inside the wait: ..., 1, 4 | 101, 1
+  // 34 bytes with the end. The first 28 stop inside the wait: ..., 1, 4 | 101, 1
   const steps: Step[] = [
-    ...Array.from({ length: 5 }, (_, i): Step => ({ press: `Primary+${"ABCDE"[i]}` })), { press: "F" }, { press: "G" }, { wait: 100 }, { press: "H" }, { wait: 50 },
+    ...Array.from({ length: 5 }, (_, i): Step => ({ press: `Primary+${"ABCDE"[i]}` })), { press: "F" }, { press: "G" }, { wait: 100 }, { press: "H" },
   ];
   const wanted = change((s) => {
     s.macros[0] = { steps };
@@ -291,7 +291,7 @@ describe("macros that were cut off (PR #24 review, Major 6)", () => {
   });
   it("is the case that was reported", () => {
     expect([...bytes.subarray(26, 30)]).toEqual([1, 4, 101, 1]);
-    expect(bytes.indexOf(0)).toBe(37);
+    expect(bytes.indexOf(0) + 1).toBe(34);
   });
   // The first piece arrives, then nothing more is answered
   const silent = (board: FakeKeyboard) => {
@@ -359,12 +359,12 @@ describe("macros that were cut off (PR #24 review, Major 6)", () => {
   it("sends pieces that end after a whole step", async () => {
     const parts = macroParts(bytes, 28);
     expect(parts.flatMap((p) => [...p])).toEqual([...bytes]);
-    expect(parts.map((p) => p.length)).toEqual([26, 16]);
+    expect(parts.map((p) => p.length)).toEqual([26, 12]);
     // Whatever part arrived, the keyboard has whole steps and then zeros
     const { board, t } = await open();
     board.log = [];
     await t.write(wanted);
-    expect(board.log.filter((r) => r[0] === 0x0f).map((r) => [r[2], r[3]])).toEqual([[0, 26], [26, 16]]);
+    expect(board.log.filter((r) => r[0] === 0x0f).map((r) => [r[2], r[3]])).toEqual([[0, 26], [26, 12]]);
   });
 });
 
