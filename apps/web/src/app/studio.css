@@ -480,12 +480,20 @@ main {
   color: white;
 }
 .board-area .part.long {
-  font-size: clamp(9px, 1.04cqw, 15px);
+  font-size: clamp(11px, 1.04cqw, 15px);
+}
+.legend b {
+  display: block;
+  font-weight: inherit;
+  text-align: center;
+}
+.board-area .part.two {
+  line-height: 1.12;
 }
 .board-area .part[data-key="30"],
 .board-area .part[data-key="31"],
 .board-area .part[data-key="32"] {
-  font-size: clamp(10px, 1.18cqw, 15px);
+  font-size: clamp(11px, 1.18cqw, 15px);
 }
 .board-area .cap:focus-visible {
   outline: none;
@@ -534,6 +542,9 @@ main {
 }
 .board-area .cap.long[aria-pressed="true"] .legend::after {
   top: calc(50% + 0.75em);
+}
+.board-area .cap.two[aria-pressed="true"] .legend::after {
+  top: calc(50% + 1.3em);
 }
 .dirty:not([aria-pressed="true"]):after {
   content: "";
@@ -2288,6 +2299,10 @@ progress::-moz-progress-bar {
     background: var(--surface);
     border-top: 1px solid var(--line);
   }
+  /* It lies over the page, so the page ends above it */
+  .studio:has(.notice:not(:empty)) .inspector {
+    padding-bottom: 88px;
+  }
   .hud {
     width: auto;
     margin: 8px var(--pad) 20px;
@@ -2450,6 +2465,30 @@ progress::-moz-progress-bar {
   }
   .hud :is(.h, .hl) {
     display: none;
+  }
+}
+/* The smallest phones: the views get a row of their own */
+@media (max-width: 379px) {
+  .viewbar {
+    height: auto;
+    grid-template-columns: 1fr 1fr;
+    padding-bottom: 8px;
+  }
+  .camera {
+    grid-column: span 2;
+    grid-row: 1;
+    justify-content: center;
+  }
+  .layers button {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .tabs {
+    gap: 4px;
+  }
+  /* "New" says enough without the number */
+  .device .version:has(em) {
+    font-size: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

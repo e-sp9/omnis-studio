@@ -1,6 +1,6 @@
 import { ballOnDrawing, dial, keys, layerActions, project, projectCorner, type Key, type Settings } from "@omnis/core";
 import { Reticle } from "./Reticle";
-import { bindingText, legend, short } from "./labels";
+import { bindingText, capLines, cut, ems, legend, short } from "./labels";
 
 export type Selection = number | "dial" | "ball";
 export type CaseColor = "offwhite" | "charcoal";
@@ -67,17 +67,8 @@ type Props = {
   low?: { left: boolean; right: boolean };
 };
 
-// Rough width of a legend, in ems
-const ems = (text: string) => [...text].reduce((sum, c) => sum + (c > "\u2e7f" || "⌘⇧⌥⌃⌫↵".includes(c) ? 1 : 0.6), 0);
-
 // Small print stays large enough to read, and ends in … when it is too long
 const SMALL = { most: 3.4, least: 3.13 };
-function cut(text: string, room: number) {
-  if (ems(text) <= room) return text;
-  const c = [...text];
-  while (c.length && ems(c.join("") + "…") > room) c.pop();
-  return c.join("") + "…";
-}
 
 // What else a key does, in small print under its name
 function extra(b: Settings["layers"][number][number], mode: Settings["mode"]) {
@@ -101,14 +92,16 @@ export function Board({ settings: s, layer, caseColor, down = [], held = [], low
       h = corner ? k.depth : k.depth - 1;
     const clip = corner ? cornerClip(k) + " fill-box" : undefined;
     const main = b.tap === "None" ? b.hold : b.tap;
-    const name = main !== "None" ? short(main, s.mode) : k.name === "macro" ? "Macro" : "";
-    // Two lines fit under the name; a macro bar has room for three
+    const name = main !== "None" ? capLines(main, s.mode) : k.name === "macro" ? ["Macro"] : [];
+    // Three lines fit on a key; a macro bar has room for more
     const all = extra(b, s.mode);
-    const small = (all.length > 2 && h < 20 ? [all[0], all[1] + "…"] : all).map((t) => cut(t, (w - 1) / SMALL.least));
-    const size = Math.min([...name].length === 1 && small.length < 2 ? 6.4 : 4.6, (w - 3) / Math.max(ems(name), 1));
+    const room = h < 20 ? 3 - Math.max(name.length, 1) : all.length;
+    const small = all.slice(0, room).map((t, i) => cut(i === room - 1 && all.length > room ? t + "…" : t, (w - 1) / SMALL.least));
+    const size = Math.min(name.length === 1 && [...name[0]].length === 1 && small.length < 2 ? 6.4 : 4.6, ...name.map((t) => (w - 3) / Math.max(ems(t), 1)));
     // The name and the lines under it, together in the middle of the key
     const line = 4;
-    const top = -0.4 - (size + small.length * line) / 2;
+    const under = size * Math.max(name.length, 1);
+    const top = -0.4 - (under + small.length * line) / 2;
     // The light sits under Space and Enter
     const light = k.id === 34 ? low?.left : k.id === 38 ? low?.right : undefined;
     return (
@@ -123,13 +116,15 @@ export function Board({ settings: s, layer, caseColor, down = [], held = [], low
         <rect className="rim" clipPath={clip} x={-w / 2} y={-h / 2} width={w} height={h} rx={corner ? 0 : 1.5} />
         <rect className="face" clipPath={clip} x={-w / 2 + 0.3} y={-h / 2 + 0.3} width={w - 0.6} height={h - 1.3} rx={corner ? 0 : 1.3} />
         <g transform={angle ? `rotate(${-angle})` : undefined}>
-          {name && (
-            <text className="t" fontSize={size.toFixed(2)} y={(top + size * 0.86).toFixed(2)}>
-              {name}
-            </text>
-          )}
+          <g className="t" fontSize={size.toFixed(2)}>
+            {name.map((t, i) => (
+              <text key={i} y={(top + size * (i + 0.86)).toFixed(2)}>
+                {t}
+              </text>
+            ))}
+          </g>
           {small.map((t, i) => (
-            <text key={t} className="h" fontSize={Math.min(SMALL.most, (w - 1) / ems(t)).toFixed(2)} y={(top + size + line * (i + 0.85)).toFixed(2)}>
+            <text key={t} className="h" fontSize={Math.min(SMALL.most, (w - 1) / ems(t)).toFixed(2)} y={(top + under + line * (i + 0.85)).toFixed(2)}>
               {t}
             </text>
           ))}

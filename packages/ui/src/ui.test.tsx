@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actions, defaults, face, keys, project } from "@omnis/core";
-import { arrange, Board, chordParts, comboLabel, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, Dots, layerKind, Links, Reticle, triLink, where } from "./index";
+import { actions, chord, defaults, face, keys, project, type Mod } from "@omnis/core";
+import { arrange, Board, capLines, chordParts, comboLabel, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, Dots, ems, layerKind, Links, Reticle, triLink, where } from "./index";
 
 const s = defaults();
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);
@@ -33,6 +33,24 @@ describe("the keyboard laid flat", () => {
     // A square key has room for two lines
     edited.layers[0][10] = edited.layers[0][39];
     expect(cap(edited, 10)).toEqual(["Esc", "04 Nav", "2回 Tab…"]);
+  });
+  it("puts any shortcut on a key in two lines at most", () => {
+    expect([capLines("Primary+Shift+4", "Mac"), capLines("Primary+Space", "Mac")]).toEqual([["⌘⇧4"], ["⌘␣"]]);
+    expect(["Primary+C", "Primary+Shift+PgDn", "Primary+Alt+Shift+4", "Primary+Space", "Primary+Alt", "Once:Shift"].map((a) => capLines(a, "Windows").join("|"))).toEqual(
+      ["Ctrl|C", "Ctrl⇧|PgDn", "Ctrl…|4", "Ctrl|Space", "Ctrl|Alt", "次⇧"],
+    );
+    const mods = ["Primary", "Ctrl", "Alt", "Shift", "GUI"] as const satisfies readonly Mod[];
+    for (const mode of ["Mac", "Windows"] as const)
+      for (let set = 1; set < 32; set++)
+        for (const key of [null, "Space", "PgDn", "F12", "Bksp", ";"]) {
+          const lines = capLines(chord(mods.filter((_, i) => set & (1 << i)), key), mode);
+          expect(lines.length).toBeLessThanOrEqual(2);
+          for (const line of lines) expect(ems(line)).toBeLessThanOrEqual(3.4);
+        }
+    const edited = defaults();
+    edited.mode = "Windows";
+    edited.layers[0][10] = { tap: "Primary+Shift+PgDn", hold: "Shift", double: "Tab" };
+    expect(cap(edited, 10)).toEqual(["Ctrl⇧", "PgDn", "⇧…"]);
   });
   it("marks the homing keys, and the keys that are down or held for the layer", () => {
     const homing = markup.split("data-key=").slice(1).filter((b) => b.includes("data-homing"));

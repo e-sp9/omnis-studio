@@ -1,4 +1,4 @@
-import { TIGHT, type Pose } from "./camera";
+import { PHONE, TIGHT, type Pose } from "./camera";
 import modelUrl from "./rev0.bin?url";
 import { clip, picking } from "./picking";
 import { dial, keys, macroOffset } from "@omnis/core";
@@ -169,7 +169,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
     const close = Math.abs(pose.pan);
     // At the detail angle each shell spans 124 × 99 mm, including the top
     // row behind the slope. Leave a margin on narrow screens too.
-    const detailScale = Math.min(width / 132, height / 108);
+    // On a phone that is no larger than the whole keyboard was: there the
+    // 61 mm surround fills the picture.
+    const detailScale = width < PHONE ? Math.min(width / 84, height / 76) : Math.min(width / 132, height / 108);
     // Without much room the two 115 mm shells stand side by side with only
     // their shadows between them, so that every key stays large enough.
     const boardScale = tight ? Math.min(width / 234, height / 126) : Math.min(width / 274, height / 147);

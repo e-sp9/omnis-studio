@@ -7,11 +7,12 @@ import { DevicePanel } from "./Device";
 import { PointerPanel } from "./Pointer";
 import { TesterPanel } from "./Tester";
 import { position } from "./useTester";
+import { comboText, keyText, short } from "@omnis/ui";
 import { changeText } from "./text";
 import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
-vi.mock("../sources", () => ({ backend: { kind: "mock" } }));
+vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
 
 function studio(draft: Settings, ui: Partial<Studio["ui"]> = {}): Studio {
   return {
@@ -63,6 +64,41 @@ describe("the words on the panels", () => {
     for (const mode of ["Mac", "Windows"] as const) for (const a of actions) expect(Array.from(short(a, mode)).length).toBeLessThanOrEqual(mode === "Mac" ? 9 : 16);
     expect(short("Primary+Shift+4", "Mac")).toBe("⌘⇧4");
     expect(short("Lang", "Mac")).toBe("あA");
+  });
+});
+
+describe("the way to the keyboard on the desk", () => {
+  const panel = (p: Partial<Studio>) => {
+    const st = { ...studio(defaults(), { sel: "device" }), real: false, joining: false, ...p } as Studio;
+    return renderToStaticMarkup(<DevicePanel st={st} />);
+  };
+  const latest = { settings: defaults(), device: { ...initial, link: "USB" as const }, update: { stage: "check" as const, version: "0.9.0", target: "0.9.0", progress: 0, reason: "", slot: "A" as const } };
+  it("starts in the demo, which says so, and says what to choose", () => {
+    const html = panel({});
+    expect(html).toContain("いまはデモです");
+    expect(html).toContain("「Omnis」を選んでください");
+    expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+    expect(panel({ joining: true })).toMatch(/disabled="">設定を読み出しています/);
+  });
+  it("names a browser that can, instead of a button that cannot work", () => {
+    const html = panel({ supported: false });
+    expect(html).toContain("パソコンの Chrome か Edge で開いてください");
+    expect(html).not.toContain("お手元の Omnis をつなぐ</button>");
+  });
+  it("says what to do when the cable is out, and that nothing is lost", () => {
+    const html = panel({ real: true, linked: false, snap: { ...latest, device: { ...initial, link: "未接続" } } });
+    expect(html).toContain("接続が切れています");
+    expect(html).toContain("変えた内容は画面に残っています");
+    expect(html).not.toContain("デモ");
+    // No level, and no destination to switch to
+    expect(html.match(/<b>—<\/b>/g)).toHaveLength(2);
+  });
+  it("shows nothing of the demo with a real keyboard, and makes up no level for a hand out of reach", () => {
+    const html = panel({ real: true, snap: { ...latest, device: { ...latest.device, right: 0 } } });
+    expect(html).not.toMatch(/デモ|仮想/);
+    expect(html).toContain("公開中の更新はありません");
+    expect(html.match(/<b>—<\/b>/g)).toHaveLength(1);
+    expect(html).toContain("Omnis との接続を解除");
   });
 });
 

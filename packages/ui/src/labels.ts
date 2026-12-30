@@ -104,7 +104,27 @@ const compact: Record<string, string> = {
 // The few characters that fit on a keycap
 export function short(action: string, mode: Mode) {
   if (mode === "Windows" && ["Alt", "Primary", "GUI"].includes(action)) return legend(action, mode);
-  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "手順").replace("Shift+", "⇧").replace("Bksp", "⌫").replace("Enter", "↵").replaceAll("+", mode === "Windows" ? "" : "+");
+  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "手順").replace("Shift", "⇧").replace("Bksp", "⌫").replace("Enter", "↵").replace(/(?<=.)Space$/, "␣");
+}
+
+// Rough width of a legend, in ems
+export const ems = (text: string) => [...text].reduce((sum, c) => sum + (c > "\u2e7f" || "⌘⇧⌥⌃⌫↵".includes(c) ? 1 : 0.6), 0);
+export function cut(text: string, room: number) {
+  if (ems(text) <= room) return text;
+  const c = [...text];
+  while (c.length && ems(c.join("") + "…") > room) c.pop();
+  return c.join("") + "…";
+}
+// The same on the keycap itself. A shortcut too wide for one line has its
+// modifiers above its key; more of them than fit end in …, and the panel has
+// the whole of it.
+export function capLines(action: string, mode: Mode): string[] {
+  const c = parseChord(action);
+  if (!c) return [short(action, mode)];
+  const mods = c.mods.map((m) => (m === "Shift" ? "⇧" : modLabel(m, mode)));
+  const below = c.key ? [short(c.key, mode)] : mods.splice(Math.ceil(mods.length / 2));
+  const one = [...mods, ...below].join("").replace("Space", "␣");
+  return ems(one) < 2.7 ? [one] : [mods, below].map((line) => cut(line.join(""), 3.4));
 }
 export const keyText = (d: Settings, layer: number, id: number) => {
   const b = d.layers[layer][id];

@@ -451,6 +451,8 @@ export function useStudio() {
         note: left ? `接続を切りました。未反映の変更 ${left} 件は画面に残っています。` : "",
       });
       void t.reset();
+      // Back where it began, with both ways to connect on offer
+      setReal(false);
     },
     // `ready`: the next key pressed is assigned. Choosing by typing or with
     // the arrow keys only moves the selection.

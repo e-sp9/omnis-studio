@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { defaults, initial, initialSync, sync, writesLive, type Snapshot, type SyncState } from "@omnis/core";
 import { randomRun } from "../../../../packages/core/src/sync-random";
 import { Firmware } from "./Firmware";
-import { writeNotice } from "./text";
+import { rollbackText, writeNotice } from "./text";
 import type { Studio } from "./useStudio";
 
-vi.mock("../sources", () => ({ backend: { kind: "mock" } }));
+vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
 
 describe("pending edits in the footer", () => {
   it("keeps the failure visible until the failed key is restored", () => {
@@ -75,6 +75,13 @@ describe("firmware inspector", () => {
     expect(failed).toContain("右手への転送が途中で切れました");
     expect(failed).toContain("もう一度更新する");
     expect(render({}, { stage: "done", version: "0.9.1" })).toContain("左右とも最新です");
+  });
+  it("says what stopped an update and what to do, for every cause", () => {
+    const causes = ["cancel", "left", "start", "transfer", "crc", "no-usb", "charge-only", "battery", "optical", undefined] as const;
+    const reasons = causes.map((c) => rollbackText(c));
+    expect(new Set(reasons.map((r) => r.reason)).size).toBe(causes.length);
+    for (const { reason, advice } of reasons) expect(reason + advice).toMatch(/^[^A-Z]*(USB[^A-Z]*)*$/);
+    expect(rollbackText("start").advice).toContain("USB ケーブルを挿し直してから");
   });
   it("prioritizes reconnecting over the cached version and still offers a reset", () => {
     const html = render({ link: "未接続" }, { stage: "check", version: "0.9.1" });

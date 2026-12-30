@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { styled } from "./visual.mjs";
 
 export const key = (page, n) => page.locator(`.board-area [data-key="${n}"]`);
 export const layer = (page, n) => page.locator(".tabs button").nth(n);
@@ -143,22 +144,48 @@ export const states = {
   },
 };
 
-// Click through the depth-tested surfaces, including the keys around the drum.
+const view = (page, name) => page.locator(".camera").getByText(name, { exact: true }).click();
+const near = (page, part) => page.locator(`.board-area[data-detail="${part}"][data-settled="true"]`).waitFor();
+// From a corner to all the keys, where there is a camera
+const stepBack = async (page) => {
+  if (await page.locator(".board-area[data-detail]").count()) await view(page, "俯瞰");
+};
+const whole = (page) => page.locator(".board-area:not([data-detail])").waitFor();
+const corner = [[30, "ドラム手前の上"], [31, "ドラム手前の下"], [32, "音声入力バー"], [39, "マクロバー"]];
+
+// Click through the depth-tested surfaces, including the keys around the
+// drum: in each view of the whole keyboard, then brought close.
 export async function cornerPicking(page) {
+  const pick = async (id, label) => {
+    if (id === 39) assert.equal(await key(page, id).textContent(), "Macro");
+    await key(page, id).click();
+    await selected(page, id);
+    assert.ok((await page.locator(".identity h2").textContent()).includes(label));
+    await press(page, "Escape");
+  };
+  const part = async (name) => {
+    await page.locator(`[data-part="${name}"]`).click();
+    await page.locator(`.inspector[data-of="${name}"]`).waitFor();
+  };
   for (const mode of ["俯瞰", "立体", "2D"]) {
-    await page.locator(".camera").getByText(mode).click();
-    for (const [id, label] of [[30, "ドラム手前の上"], [31, "ドラム手前の下"], [32, "音声入力バー"], [39, "マクロバー"]]) {
-      if (id === 39) assert.equal(await key(page, id).textContent(), "Macro");
-      await key(page, id).click();
-      await selected(page, id);
-      assert.ok((await page.locator(".identity h2").textContent()).includes(label));
-      await press(page, "Escape");
+    for (const [id, label] of corner) {
+      // Choosing the first one brings the corner close; step back again
+      await view(page, mode);
+      await whole(page);
+      await pick(id, label);
     }
-    for (const part of ["dial", "ball"]) {
-      await page.locator(`[data-part="${part}"]`).click();
-      await page.locator(`.inspector[data-of="${part}"]`).waitFor();
-    }
+    await part("dial");
+    await view(page, mode);
+    await whole(page);
+    await part("ball");
+    await view(page, mode);
   }
+  await part("dial");
+  await view(page, "部位拡大");
+  await near(page, "dial");
+  for (const [id, label] of corner) await pick(id, label);
+  await part("dial");
+  await near(page, "dial");
   await key(page, 39).click();
   await press(page, "x");
   await legendIs(page, 39, "X");
@@ -166,6 +193,254 @@ export async function cornerPicking(page) {
   assert.deepEqual(JSON.parse(await download(page)).layers[0][39], { tap: "X", hold: "None" });
   await page.getByRole("button", { name: "取り消す" }).click();
   await legendIs(page, 39, "Macro");
+}
+
+// Where the drum or the ball really is on the canvas, in page pixels. A
+// chosen drum is the only red thing on the model. The ball is what changes
+// when its glass (material 2) is painted plain (3) for one picture.
+async function painted(page, part) {
+  // What is in view: on a phone, one hand of the two
+  const box = await page.locator(".board-scroll").boundingBox();
+  const shot = async () =>
+    (await styled(page, ".legends, .overlay { visibility: hidden !important }", () => page.screenshot({ clip: box, animations: "disabled" }))).toString("base64");
+  const point = (type) => page.locator(`[data-part="${part}"]`).dispatchEvent(type, { bubbles: true });
+  const shots = [await shot()];
+  if (part === "ball") {
+    await page.evaluate(() => (window.plainBall = true));
+    await point("pointerover"); // draws again
+    shots.push(await shot());
+    await page.evaluate(() => (window.plainBall = false));
+    await point("pointerout");
+  }
+  const at = await page.evaluate(async (shots) => {
+    let width;
+    const [a, b] = await Promise.all(
+      shots.map(async (b64) => {
+        const img = await createImageBitmap(new Blob([Uint8Array.fromBase64(b64)], { type: "image/png" }));
+        const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        width = img.width;
+        return ctx.getImageData(0, 0, img.width, img.height).data;
+      }),
+    );
+    const [xs, ys] = [[], []];
+    for (let i = 0; i < a.length; i += 4)
+      if (b ? Math.abs(a[i] - b[i]) > 1 : a[i] > 70 && a[i] > 2.2 * a[i + 1] && a[i] > 2.2 * a[i + 2]) {
+        xs.push((i / 4) % width);
+        ys.push(Math.floor(i / 4 / width));
+      }
+    // The outermost few pixels can be a reflection in the case
+    const ends = (list) => (list.sort((a, b) => a - b), [list[Math.floor(list.length * 0.002)], list[Math.floor(list.length * 0.998)]]);
+    return { count: xs.length, x: ends(xs), y: ends(ys) };
+  }, shots);
+  assert.ok(at.count > 300, `${part} is on the canvas: ${at.count} px`);
+  return { x: box.x + (at.x[0] + at.x[1]) / 2, y: box.y + (at.y[0] + at.y[1]) / 2, width: at.x[1] - at.x[0], height: at.y[1] - at.y[0] };
+}
+
+// The drum and the ball come close at once, and every other view is one
+// click away. What is drawn over them stays on them.
+export async function closeUp(page) {
+  const names = () => page.locator(".camera button").allInnerTexts();
+  const pressed = () => page.locator(".camera [aria-pressed=true]").innerText();
+  assert.deepEqual(await names(), ["俯瞰", "立体", "2D"]);
+  await page.evaluate(() => {
+    const { uniform1f } = WebGLRenderingContext.prototype;
+    WebGLRenderingContext.prototype.uniform1f = function (at, v) {
+      return uniform1f.call(this, at, window.plainBall && v === 2 ? 3 : v);
+    };
+  });
+  // The lights under the thumbs are red too, for 2.6 s after connecting
+  await page.waitForTimeout(2800);
+  for (const [part, button] of [["dial", "first"], ["ball", "last"]]) {
+    // No flight of the camera: the frame after the click is the final one
+    const [at, later] = await page.locator(".accessories button")[button]().evaluate(async (el, part) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const place = () => JSON.stringify(document.querySelector(`[data-part="${part}"]`).getBoundingClientRect());
+      el.click();
+      await frame();
+      await frame();
+      const first = place();
+      await new Promise((done) => setTimeout(done, 600));
+      return [first, place()];
+    }, part);
+    assert.equal(at, later);
+    await near(page, part);
+    assert.deepEqual(await names(), ["部位拡大", "俯瞰", "立体", "2D"]);
+    assert.equal(await pressed(), "部位拡大");
+    const over = async () => {
+      const mark = await page.locator(`[data-part="${part}"] .axis`).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width };
+      });
+      const real = await painted(page, part);
+      const [dx, dy] = [mark.x - real.x, mark.y - real.y];
+      const size = Math.max(real.width, real.height);
+      assert.ok(Math.hypot(dx, dy) < size * 0.05, `${part}: the mark is ${Math.hypot(dx, dy).toFixed(1)} px off on a part of ${size} px`);
+      return { size, share: mark.width / real.width };
+    };
+    const { size: large, share } = await over();
+    if (part === "ball") assert.ok(share > 0.9 && share < 1, `the reticle fills the ball without leaving it: ${share.toFixed(2)}`);
+    for (const [name, ready] of [["俯瞰", "3d"], ["立体", "3d"], ["2D", "2d"]]) {
+      await view(page, name);
+      await whole(page);
+      await page.locator(`.board-area[data-ready="${ready}"]`).waitFor();
+      assert.equal(await pressed(), name);
+      // Still the same part, tuned in the same panel
+      await page.locator(`.inspector[data-of="${part}"]`).waitFor();
+      if (ready === "3d") assert.ok((await over()).size < large * 0.95, "the close-up is larger");
+      await view(page, "部位拡大");
+      await near(page, part);
+    }
+    await over();
+  }
+  // Turned by hand, then back with the keyboard: the focus has a place to be
+  await press(page, "Escape");
+  await page.locator(".start").waitFor();
+  const box = await page.locator(".board-area").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height - 60, { steps: 4 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "視点を戻す" }).press("Enter");
+  await page.locator(".camera [aria-pressed=true]:focus").waitFor();
+}
+
+// The plots say in numbers what the pads do
+export async function plots(page) {
+  const plot = (n) => page.locator(".plot").nth(n);
+  const reads = (n, text) => plot(n).locator("output").filter({ hasText: text }).waitFor();
+  const curve = (n) => plot(n).locator(".curve").getAttribute("d");
+  await page.locator(".accessories button").first().click();
+  assert.equal(await page.locator(".plot").count(), 2);
+  assert.match(await plot(0).locator("output").innerText(), /^1 回弾くと \d+ 行、\d+\.\d 秒進みます$/);
+  const lines = async () => Number(/\d+(?= 行)/.exec(await plot(0).locator("output").innerText())[0]);
+  const [usual, shape] = [await lines(), await curve(1)];
+  await slider(page, "滑る長さ").press("End");
+  assert.ok((await lines()) > usual, "a longer coast goes further");
+  assert.notEqual(await curve(1), shape);
+  // Pointing at the slow end: one line for each notch
+  await plot(0).locator("svg").hover({ position: { x: 6, y: 30 } });
+  await reads(0, "6 段回すと 6 行（1 段 1 行）");
+  await page.mouse.move(0, 0);
+  await page.getByRole("switch", { name: "弾くと慣性で回り続ける" }).click();
+  assert.equal(await page.locator(".plot").count(), 1);
+  await page.locator(".accessories button").last().click();
+  await reads(0, "10 mm 転がすと 472 点");
+  await reads(1, "10 mm 転がすと 7 行");
+  await slider(page, "ポインタの速さ").press("End");
+  await reads(0, "10 mm 転がすと 1,417 点");
+  await plot(0).locator(".usual").waitFor();
+  await slider(page, "スクロールの速さ").press("End");
+  await reads(1, "10 mm 転がすと 88 行");
+}
+
+// Settings with a long shortcut on every key that only has a tap
+export function longest(core, mode) {
+  const s = core.defaults();
+  s.mode = mode;
+  const long = ["Primary+Alt+Shift+PgDn", "Primary+Shift+Home", "Alt+Shift+GUI+Bksp", "Primary+Alt+Shift+GUI+4", "Primary+Space", "Ctrl+Alt+Shift+F12", "Primary+Alt", "Once:Shift", "Lang", "Profile"];
+  s.layers[0].filter((b) => b.hold === "None").forEach((b, i) => (b.tap = long[i % long.length]));
+  return s;
+}
+export async function importSettings(page, core, settings) {
+  await upload(page, core.settingsFile(settings));
+  await status(page, "設定を読み込みました");
+}
+
+// The keyboard on the desk: the browser's list, edits written to it, and a
+// cable pulled out in the middle. `window.board` is what the page plugs in.
+export async function realKeyboard(page, core) {
+  const board = (f, arg) => page.evaluate(f, arg);
+  const same = async (want) => {
+    const c = core.compile(want);
+    const keymap = await board(() => window.board.keymap);
+    c.keymap.forEach((row, l) => row.forEach((code, id) => assert.equal(keymap[l][core.matrix[id][0]][core.matrix[id][1]], code, `layer ${l}, key ${id}`)));
+    const drum = await board((at) => [...window.board.records.get(at)], core.blocks.drum);
+    assert.deepEqual(drum.slice(0, 4), [...core.encodeBlocks(want).drum].slice(0, 4));
+  };
+  const state = (text) => page.locator(".device").filter({ hasText: text }).waitFor();
+  const join = () => page.locator(".joining").getByRole("button", { name: "お手元の Omnis をつなぐ" }).click();
+  const want = core.defaults();
+  // Tried in the demo first
+  await key(page, 13).click();
+  await press(page, "x");
+  await saved(page);
+  want.layers[0][13].tap = "X";
+  await button(page, "選択を解除").click();
+  await button(page, "お手元の Omnis をつなぐ").click();
+  // Closing the browser's list, or choosing something else, changes nothing
+  await board(() => (window.board.chooser = "cancel"));
+  await join();
+  await page.locator(".joining").getByText("いまはデモです").waitFor();
+  await board(() => (window.board.chooser = "stranger"));
+  await join();
+  await status(page, "選んだ機器は Omnis ではありません");
+  await state("デモ接続中");
+  await page.getByRole("button", { name: "エラーを閉じる" }).click();
+  await board(() => (window.board.chooser = "omnis"));
+  await join();
+  await state("接続中");
+  await page.locator(".device", { hasText: "デモ" }).waitFor({ state: "detached" });
+  await page.getByText("公開中の更新はありません").waitFor();
+  // The edit from the demo waits to be sent
+  await status(page, "デモで変えた 1 件は、まだ Omnis に書き込んでいません");
+  await pending(page, 1);
+  await same(core.defaults());
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  await same(want);
+  // From here on each edit is written as it is made
+  await key(page, 14).click();
+  await press(page, "Meta+Shift+Digit4");
+  await saved(page);
+  want.layers[0][14].tap = "Primary+Shift+4";
+  await page.locator(".accessories button").first().click();
+  await page.getByRole("switch", { name: "回す向きを反対にする" }).click();
+  await saved(page);
+  want.drum.reverse = true;
+  await same(want);
+  await stepBack(page);
+  // One that reads back as something else is said so, and stays on screen
+  await board(() => (window.board.fault = (r) => (r[0] === 0x04 ? "wrong" : undefined)));
+  await key(page, 15).click();
+  await press(page, "y");
+  await status(page, "一致しませんでした");
+  await pending(page, 1);
+  await board(() => (window.board.fault = null));
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  want.layers[0][15].tap = "Y";
+  await same(want);
+  // The cable comes out. What is changed meanwhile waits, then it goes on.
+  await board(() => window.board.unplug());
+  await state("未接続");
+  await status(page, "Omnis との接続が切れました");
+  await key(page, 16).click();
+  await press(page, "z");
+  await legendIs(page, 16, "Z");
+  await page.locator(".device").click();
+  await page.locator(".joining").getByText("接続が切れています").waitFor();
+  await same(want);
+  await board(() => {
+    window.board.info.right = false;
+    window.board.plug();
+  });
+  await state("接続中");
+  // The right hand is out of reach: no level is made up for it
+  await page.locator(".device .levels > span", { hasText: "R—" }).waitFor();
+  await pending(page, 1);
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  want.layers[0][16].tap = "Z";
+  await same(want);
+  // Next visit it is found without asking
+  await board(() => sessionStorage.setItem("permitted", "yes"));
+  await page.reload();
+  await page.locator(".device").filter({ hasText: "接続中" }).filter({ hasNotText: "デモ" }).waitFor();
+  await page.locator(".device").click();
+  await more(page);
+  await button(page, "Omnis との接続を解除").click();
+  await page.locator(".joining").getByText("いまはデモです").waitFor();
 }
 
 // One pass over all seven areas, starting from the keys on the drawing. The
@@ -217,6 +492,7 @@ export async function edit(page, core, desktop) {
   want.macros[0] = { steps: [{ press: "Primary+C" }, { press: "Enter" }, { wait: 100 }] };
 
   // Two keys at the same time, chosen on the drawing
+  await stepBack(page);
   await key(page, 11).click();
   await key(page, 12).click({ modifiers: ["Shift"] });
   await list(page);
@@ -246,6 +522,7 @@ export async function edit(page, core, desktop) {
   await page.locator(".way .record").filter({ hasText: "M" }).waitFor();
   base[32].double = "M";
   // Another key while Shift is held
+  await stepBack(page);
   await layer(page, 3).click();
   await key(page, 22).click();
   await more(page);
@@ -291,15 +568,18 @@ export async function edit(page, core, desktop) {
   want.dial = { normal: "音量", shift: "縦スクロール", nav: "横スクロール" };
   await page.getByRole("group", { name: "調整するもの" }).getByText("右ボール").click();
   await slider(page, "ポインタの速さ").press("ArrowRight");
-  await slider(page, "軸の角度").press("End");
+  await slider(page, "向きの微調整").press("End");
   await slider(page, "スクロールの速さ").press("End");
   await page.getByRole("switch", { name: "上下を反対にする" }).click();
-  want.pointer = { ...want.pointer, gain: 1050, cos: -10000, sin: 0 };
+  // An eighth of a turn. The sensor sits a quarter turn round in the case, so
+  // straight ahead for the thumb is swapped axes for the sensor.
+  assert.deepEqual([want.pointer.cos, want.pointer.sin, want.pointer.swap], [10000, 0, true]);
+  want.pointer = { ...want.pointer, gain: 1050, cos: 7071, sin: 7071 };
   want.scroll = { step: 16, invert_x: false, invert_y: true };
   await more(page);
   await page.getByRole("switch", { name: "縦と横を入れ替える" }).click();
   await slider(page, "自動クリックが有効な時間").press("ArrowLeft");
-  want.pointer.swap = true;
+  Object.assign(want.pointer, { swap: false, invert_x: true, invert_y: false });
   want.pointer.autoClickMs = 450;
 
   // The keyboard as a whole
@@ -324,7 +604,7 @@ export async function edit(page, core, desktop) {
   const steps = async (name) => {
     const b = page.getByRole("button", { name });
     let n = 0;
-    for (; await b.isEnabled(); n++) await b.click();
+    for (; (await b.getAttribute("aria-disabled")) !== "true"; n++) await b.click();
     await saved(page);
     return n;
   };

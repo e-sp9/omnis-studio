@@ -1,57 +1,58 @@
 import assert from "node:assert/strict";
 import { still } from "./visual.mjs";
 
-// Measure CSS boxes, including controls below the fold and on the other hand.
-// layout() separately scrolls each target into view and hit-tests its centre.
+// Measure every control, including those below the fold and on the other
+// hand. layout() separately scrolls each target into view and hit-tests its
+// centre. A key on the drawing is tilted and clipped: its box can be large
+// with little of it left to press. So a part counts for the largest solid
+// square, up to 24 px, in what really answers the pointer.
 export function targetSizes() {
+  const board = document.querySelector(".board-scroll");
+  const before = [board.scrollLeft, scrollY];
   const controls = [...document.querySelectorAll("button, input, select, summary, a[href]")].filter(
     (el) =>
       !el.matches(":disabled") &&
       el.checkVisibility({ visibilityProperty: true }) &&
       getComputedStyle(el).pointerEvents !== "none",
   );
-  const sizes = controls.map((el) => {
-    const { width, height } = el.getBoundingClientRect();
-    return { name: el.getAttribute("aria-label") || el.textContent.trim(), width, height };
-  });
-  const keys = controls.filter((el) => el.matches(".cap"));
-  return {
-    count: sizes.length,
-    keys: keys.length,
-    minimum: Math.min(...sizes.flatMap(({ width, height }) => [width, height])),
-    keyMinimum: keys.length ? Math.min(...keys.map((key) => Math.min(key.offsetHeight, key.offsetWidth))) : null,
-    legendMinimum: keys.length
-      ? Math.min(...keys.map((key) => parseFloat(getComputedStyle(key.querySelector(".legend")).fontSize)))
-      : null,
-    small: sizes.filter(({ width, height }) => width < 24 || height < 24),
-  };
-}
-
-// A clipped or tilted key can have a large CSS box but little usable area.
-// Find a solid 24 px square in each actual hit mask, one row at a time.
-export function mobileHits() {
-  const board = document.querySelector(".board-scroll");
-  const before = board.scrollLeft;
-  function fits(el) {
-    el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  function square(el) {
+    // To the middle: the footer floats over the lower edge of a long page
+    el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     const r = el.getBoundingClientRect();
-    const previous = new Uint16Array(Math.ceil(r.width) + 1);
+    const row = new Uint16Array(Math.ceil(r.width) + 1);
+    let most = 0;
     for (let y = 0; y < Math.floor(r.height); y++) {
       let diagonal = 0;
       for (let x = 1; x <= Math.floor(r.width); x++) {
-        const above = previous[x];
+        const above = row[x];
         const hit = document.elementFromPoint(r.left + x - 0.5, r.top + y + 0.5);
-        previous[x] = el.contains(hit) ? 1 + Math.min(diagonal, above, previous[x - 1]) : 0;
-        if (previous[x] >= 24) return true;
+        row[x] = el.contains(hit) ? 1 + Math.min(diagonal, above, row[x - 1]) : 0;
+        if (row[x] >= 24) return 24;
+        most = Math.max(most, row[x]);
         diagonal = above;
       }
     }
-    return false;
+    return most;
   }
-  const parts = [...board.querySelectorAll(".part")].filter((el) => el.checkVisibility());
-  const small = parts.filter((el) => !fits(el)).map((el) => el.dataset.part);
-  board.scrollLeft = before;
-  return { count: parts.length, small };
+  const sizes = controls.map((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    const name = el.getAttribute("aria-label") || el.textContent.trim();
+    if (!el.matches(".part")) return { name, width, height };
+    const side = square(el);
+    return { name, width: side, height: side };
+  });
+  board.scrollLeft = before[0];
+  scrollTo(0, before[1]);
+  const keys = controls.filter((el) => el.matches(".cap"));
+  const legends = keys.map((key) => key.querySelector(".legend")).filter((el) => el.textContent);
+  return {
+    count: sizes.length,
+    parts: controls.filter((el) => el.matches(".part")).length,
+    keys: keys.length,
+    minimum: Math.min(...sizes.flatMap(({ width, height }) => [width, height])),
+    legendMinimum: legends.length ? Math.min(...legends.map((el) => parseFloat(getComputedStyle(el).fontSize))) : null,
+    small: sizes.filter(({ width, height }) => width < 24 || height < 24),
+  };
 }
 
 // Read the applied colours, widths and adjacent surfaces after keyboard focus.
@@ -217,13 +218,17 @@ export async function keyboard(page, gate) {
   await press("Enter");
   await focus(page, key(11));
   await page.locator(key(11)).filter({ hasText: "⌫" }).waitFor();
-  // History: the button that has nothing left to do passes the focus on
-  await activate(page, ".history button:first-child");
-  await activate(page, ".history button:first-child");
-  await focus(page, ".history button:last-child");
-  await press("Enter");
-  await press("Enter");
-  await focus(page, ".history button:first-child");
+  // History: the button that has nothing left to do keeps the focus, so that
+  // one Enter too many does not take the way back
+  const history = async (nth, step) => {
+    await activate(page, `.history button:${nth}`);
+    for (let i = 0; i < 3; i++) await press("Enter");
+    await focus(page, `.history button:${nth}`);
+    assert.equal(await page.locator(`.history button:${nth}`).getAttribute("aria-disabled"), "true");
+    await page.locator(key(11)).filter({ hasText: step }).waitFor();
+  };
+  await history("first-child", "S");
+  await history("last-child", "⌫");
   // The question before a layer closes
   await page.locator(key(34)).press("Enter");
   await press("Escape");

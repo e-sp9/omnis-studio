@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { anchors, ballOnDrawing, canOpen, keys, occupied, pending, project } from "@omnis/core";
-import { cornerClip, cornerPath, dialAt, legend, neighbour, Reticle, short, where } from "@omnis/ui";
+import { capLines, cornerClip, cornerPath, dialAt, ems, legend, neighbour, Reticle, where } from "@omnis/ui";
 import { detail, overview, profile, TIGHT, tightOverview, tightProfile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
@@ -264,7 +264,8 @@ export function Stage({ st }: { st: Studio }) {
                     ? binding.hold
                     : binding.tap);
               const unassignedMacro = key?.name === "macro" && binding?.tap === "None" && binding.hold === "None";
-              const text = kept ? `0${layer + 1}` : unassignedMacro ? "Macro" : action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
+              const lines = kept ? [`0${layer + 1}`] : unassignedMacro ? ["Macro"] : action === "Space" && id !== 34 ? ["␣"] : action ? capLines(action, s.draft.mode) : [];
+              const text = lines.join("");
               // Setting a long press: names without one step back
               const quiet = hold && binding?.hold === "None" && id !== sel;
               const dirty = changes.some((u) =>
@@ -277,7 +278,7 @@ export function Stage({ st }: { st: Studio }) {
               return (
                 <button
                   key={id}
-                  className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 && !/^F1\d$/.test(text) ? "long" : ""} ${quiet ? "quiet" : ""} ${kept ? "kept" : ""} ${ui.move && !free ? "taken" : ""}`}
+                  className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${(text.length > 2 && !/^F1\d$/.test(text)) || ems(text) > 1.85 ? "long" : ""} ${lines.length > 1 ? "two" : ""} ${quiet ? "quiet" : ""} ${kept ? "kept" : ""} ${ui.move && !free ? "taken" : ""}`}
                   data-part={id}
                   data-key={key?.id}
                   data-plane={key?.plane}
@@ -320,7 +321,9 @@ export function Stage({ st }: { st: Studio }) {
                 >
                   {key ? (
                     <span className="legend" style={flat ? { rotate: `${-project(key).angle}deg` } : undefined}>
-                      {text}
+                      {lines.map((line, i) => (
+                        <b key={i}>{line}</b>
+                      ))}
                     </span>
                   ) : null}
                   {!key && (sel === "dial" || sel === "ball" || flat) && <Axis st={st} dial={id === "dial"} />}

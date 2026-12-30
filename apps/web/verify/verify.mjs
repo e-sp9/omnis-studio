@@ -2,9 +2,10 @@
 // production headers. Chromium headless only; nothing opens on screen.
 //
 //   pnpm --filter @omnis/web build
-//   node apps/web/verify/verify.mjs [--quick] [--out DIR]
+//   node apps/web/verify/verify.mjs [--quick] [--software] [--out DIR]
 //
 // --quick      header, CSP, console and a short walk through the main screens
+// --software   draw the model without the GPU, as a machine without one does
 // --out        where screenshots and report.json go
 //              (default: $OMNIS_SCRATCH/verify, else a temp folder)
 // --url        check a deployed site instead of serving dist locally
@@ -21,9 +22,10 @@ import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
-import { checkIndicators, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { connections, cornerPicking, edit, fileErrors, firmware, liveRules, oldFiles, pads, saved, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
-import { checkBlocked, checkInsights, isInsightsRequest } from "./insights.mjs";
+import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
+import { closeUp, connections, cornerPicking, edit, fileErrors, firmware, importSettings, liveRules, longest, oldFiles, pads, plots, realKeyboard, saved, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { fakeKeyboard } from "./keyboard.mjs";
+import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -127,9 +129,27 @@ try {
   report.headers = headerChecks;
 
   // Use Metal on macOS so the full STL meshes don't compete with other CPU jobs in SwiftShader.
-  browser = await chromium.launch({ headless: true, args: process.platform === "darwin" ? ["--enable-gpu"] : [] });
-  if (!opt("--url")) {
-    await check("Cloudflare Insights scripts and both RUM POSTs", {}, (page) => checkInsights(page, URL0));
+  // --software goes without it, down to the renderer a machine without a GPU has.
+  const software = flag("--software");
+  browser = await chromium.launch({
+    headless: true,
+    args: software ? ["--disable-gpu", "--enable-unsafe-swiftshader"] : process.platform === "darwin" ? ["--enable-gpu"] : [],
+  });
+  const blank = await browser.newPage();
+  report.renderer = await blank.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    return gl?.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? "none";
+  });
+  await blank.close();
+  gate(software ? "the model is drawn without the GPU" : "the model can be drawn", software ? report.renderer.includes("SwiftShader") : report.renderer !== "none", {
+    renderer: report.renderer,
+  });
+  if (opt("--url")) {
+    await check("Cloudflare Insights: the tag from the edge loads and reports to this site", {}, async (page) => {
+      log(JSON.stringify(await checkDeployedInsights(page, URL0)));
+    });
+  } else {
+    await check("Cloudflare Insights: both kinds of tag report to this site", {}, (page) => checkInsights(page, URL0));
     const violations = await checkBlocked(browser, URL0);
     gate("CSP blocks untrusted scripts and connections", true, { violations });
   }
@@ -181,6 +201,36 @@ try {
       }
     }
   }
+  // The widths in between: every view with the longest names on the keys, and
+  // both corners brought close
+  for (const [width, height] of quick
+    ? []
+    : [
+        [1280, 800],
+        [1023, 700],
+        [844, 390],
+        [768, 1024],
+        [684, 900],
+        [651, 900],
+        [360, 740],
+        [320, 640],
+      ]) {
+    await check(`${width}x${height} long names and close-ups`, { viewport: { width, height } }, async (page) => {
+      await open(page, "3d");
+      for (const mode of ["Windows", "Mac"]) {
+        await importSettings(page, core, longest(core, mode));
+        for (const [name, view] of [["top", "俯瞰"], ["profile", "立体"], ["flat", "2D"]]) {
+          await page.locator(".camera").getByText(view).click();
+          await measure(page, `${mode}-${name}`, 40);
+        }
+      }
+      for (const part of ["dial", "ball"]) {
+        await page.locator(`.accessories button`)[part === "dial" ? "first" : "last"]().click();
+        await page.locator(".camera").getByText("部位拡大").click();
+        await measure(page, `close-${part}`);
+      }
+    });
+  }
   await check("all seven areas, undo, redo, export and import", {}, async (page) => {
     await open(page, "3d");
     await edit(page, core, desktop);
@@ -196,6 +246,10 @@ try {
       await check(`${viewport.width} picks both clicks, voice bar, macro bar and drum`, { viewport }, async (page) => {
         await open(page, "3d");
         await cornerPicking(page);
+      });
+      await check(`${viewport.width} drum and ball come close and step back`, { viewport }, async (page) => {
+        await open(page, "3d");
+        await closeUp(page);
       });
       await check(`${viewport.width} arrows reach all 42 targets and return`, { viewport }, async (page) => {
         await open(page, "3d");
@@ -274,6 +328,16 @@ try {
       await open(page, "3d");
       await pads(page);
     });
+    await check("response plots agree with the settings", {}, async (page) => {
+      await open(page, "3d");
+      await plots(page);
+    });
+    const board = await fakeKeyboard();
+    await check("a real keyboard over WebHID", {}, async (page) => {
+      await page.addInitScript({ content: board });
+      await open(page, "3d");
+      await realKeyboard(page, core);
+    });
     await check("Bluetooth destinations and battery type", {}, async (page) => {
       await open(page, "3d");
       await connections(page);
@@ -315,13 +379,13 @@ try {
         delete Navigator.prototype.usb;
       });
       await open(page, "3d");
-      await page.locator("footer [role=status]").filter({ hasText: "WebHID と WebUSB" }).waitFor();
+      await page.locator("footer [role=status]").filter({ hasText: "このブラウザでは Omnis をつなげません" }).waitFor();
+      // The demo goes on; there is only no way to a real keyboard
+      await page.locator(".device").filter({ hasText: "デモ接続中" }).waitFor();
       await inspect(page, "unsupported", 40);
       await page.locator(".device").click();
-      await page
-        .locator(".firmware")
-        .getByText(/WebHID と WebUSB/)
-        .waitFor();
+      await page.locator(".joining").getByText("パソコンの Chrome か Edge で開いてください").waitFor();
+      assert.equal(await page.getByRole("button", { name: "お手元の Omnis をつなぐ" }).count(), 0);
     });
     await check("unwritten changes across tabs", {}, async (page) => {
       await open(page, "3d");
@@ -434,7 +498,8 @@ async function noMotion(page) {
   assert.deepEqual(moving, { timed: [], active: 0, flat: true });
 }
 
-async function inspect(page, state, legends = null) {
+// Nothing cut off, on top of something else or too small to press or to read
+async function measure(page, state, legends = null) {
   const { width, height } = page.viewportSize();
   const id = `${width}x${height}-${state}`;
   await page.mouse.move(0, 0);
@@ -449,12 +514,21 @@ async function inspect(page, state, legends = null) {
   const screen = (report.screens[id] = { geometry });
   gate(id + " layout", geometry.controls > 0 && !geometry.issues.length, geometry);
   const sizes = await page.evaluate(targetSizes);
-  gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && (legends === null || sizes.keys === legends) &&
-    (width !== 390 || sizes.legendMinimum === null || sizes.legendMinimum >= 11), sizes);
-  if (width === 390 && ["start", "profile", "flat"].includes(state)) {
-    const hits = await page.evaluate(mobileHits);
-    gate(id + " visible hit masks contain 24 x 24 CSS px", hits.count === 42 && !hits.small.length, hits);
-  }
+  gate(
+    id + " targets >= 24 x 24 CSS px, legends >= 11 px",
+    sizes.count > 0 &&
+      !sizes.small.length &&
+      (legends === null || (sizes.keys === legends && sizes.parts === legends + 2)) &&
+      (sizes.legendMinimum === null || sizes.legendMinimum >= 11),
+    sizes,
+  );
+  await page.screenshot({ path: path.join(OUT, id + ".png") });
+  return { id, screen };
+}
+
+async function inspect(page, state, legends = null) {
+  const { width } = page.viewportSize();
+  const { id, screen } = await measure(page, state, legends);
   if (quick) return;
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
   screen.axe = await page.evaluate(async () => {
@@ -462,7 +536,6 @@ async function inspect(page, state, legends = null) {
     return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target) }));
   });
   gate(id + " axe", !screen.axe.some((v) => ["critical", "serious"].includes(v.impact)), { issues: screen.axe });
-  await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
   if (legends === 40 && width === 390) {
     await page.locator(".hands button:last-child").click();
