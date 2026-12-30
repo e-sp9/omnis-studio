@@ -29,6 +29,7 @@ export const DFU: UsbFilter = { classCode: 0xfe, subclassCode: 1, protocolCode: 
 const request = { download: 1, status: 3, clear: 4, abort: 6 } as const;
 const state = { idle: 2, sync: 3, busy: 4, ready: 5, manifestSync: 6, manifest: 7 } as const;
 const REFUSED = "左手がファームウェアを受け付けませんでした。";
+const STUCK = "左手への書き込みが進まなくなりました。";
 
 const dfuInterface = (port: UsbPort) =>
   port.configuration?.interfaces.find((i) =>
@@ -42,15 +43,16 @@ export class Dfu {
     private index: number,
     // The most bytes one block may have
     readonly size: number,
+    private timeoutMs: number,
   ) {}
 
-  static async open(port: UsbPort) {
+  static async open(port: UsbPort, timeoutMs = 10000) {
     if (!port.opened) await port.open();
     if (!port.configuration) await port.selectConfiguration(1);
     const index = dfuInterface(port);
     if (index === undefined) throw Error(REFUSED);
     await port.claimInterface(index);
-    const dfu = new Dfu(port, index, await transferSize(port));
+    const dfu = new Dfu(port, index, await transferSize(port), timeoutMs);
     // Whatever an earlier attempt left behind
     await dfu.abort();
     return dfu;
@@ -67,7 +69,9 @@ export class Dfu {
     const sent = await this.send(request.download, this.block, data);
     // A block that is not taken stalls; the status says why
     let now = await this.status();
+    const until = Date.now() + this.timeoutMs;
     while (now.state === state.busy || now.state === state.sync) {
+      if (Date.now() >= until) throw Error(STUCK);
       await new Promise((r) => setTimeout(r, now.wait));
       now = await this.status();
     }

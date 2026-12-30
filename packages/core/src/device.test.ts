@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { macroAction } from "./actions";
+import { blocks } from "./custom";
 import { defaults, face, type Settings } from "./settings";
 import { WebOmnisTransport, type FirmwareFiles } from "./device";
+import { Dfu } from "./dfu";
 import { everything } from "./everything";
 import { FakeKeyboard } from "./fake-keyboard";
 import { crc32 } from "./transport";
@@ -58,6 +60,13 @@ describe("connecting", () => {
     old.info = { ...old.info, protocol: 2 };
     await expect(new WebOmnisTransport({ hid: old.hid }).connect()).rejects.toThrow("まだ対応していません");
     await expect(new WebOmnisTransport({}).connect()).rejects.toThrow("このブラウザ");
+  });
+  it("lets go of a keyboard that holds a value Studio has no word for", async () => {
+    const board = new FakeKeyboard();
+    board.records.set(blocks.mode, Uint8Array.of(9, 0));
+    const t = new WebOmnisTransport({ hid: board.hid });
+    await expect(t.connect()).rejects.toThrow("読み取れない値");
+    expect(t.snapshot().device.link).toBe("未接続");
   });
   it("notices that the right hand does not answer", async () => {
     const board = new FakeKeyboard();
@@ -271,6 +280,12 @@ describe("updating both hands", () => {
     expect(t.snapshot().device.link).toBe("未接続");
     plug.call(board);
     await vi.waitFor(() => expect(t.snapshot()).toMatchObject({ device: { link: "USB + BLE" }, update: { version: "0.9.1", restored: false } }));
+  });
+  it("gives up on a left hand that never finishes a block", async () => {
+    const port = await new FakeKeyboard().usb.requestDevice({ filters: [] });
+    const dfu = await Dfu.open(port, 50);
+    port.controlTransferIn = async () => ({ status: "ok", data: new DataView(Uint8Array.of(0, 5, 0, 0, 4, 0).buffer) });
+    await expect(dfu.write(Uint8Array.of(1))).rejects.toThrow("進まなく");
   });
   it("has nothing to do without a release", async () => {
     const { t } = await open();

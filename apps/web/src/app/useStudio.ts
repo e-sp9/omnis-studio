@@ -702,8 +702,8 @@ export function useStudio() {
       const pressing = focusKind() === "keyboard" && (e.key === " " || e.key === "Enter");
       if (id === null || shortcut || (e.type === "keydown" && (pressing || focusKind() === "text"))) return false;
       e.preventDefault();
-      if (e.type === "keyup") tester.release(id);
-      else if (!e.repeat) tester.press(id);
+      if (e.type === "keyup") tester.release(id, e.timeStamp);
+      else if (!e.repeat) tester.press(id, e.timeStamp);
       return true;
     }
     function onKeyUp(e: KeyboardEvent) {

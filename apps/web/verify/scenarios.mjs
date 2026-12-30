@@ -136,14 +136,15 @@ export const states = {
   tester: async (page) => {
     await page.locator(".test").click();
     for (const code of ["KeyA", "KeyS"]) await press(page, code);
-    await page.keyboard.down("KeyF");
-    await page.keyboard.down("KeyJ");
+    await together(page, "KeyF", "KeyJ");
     await page.locator(".log li[data-kind=combo]").waitFor();
     await page.keyboard.up("KeyF");
     await page.keyboard.up("KeyJ");
   },
 };
 
+// Both on their way before the page has drawn the first
+const together = (page, ...codes) => Promise.all(codes.map((code) => page.keyboard.down(code)));
 const view = (page, name) => page.locator(".camera").getByText(name, { exact: true }).click();
 const near = (page, part) => page.locator(`.board-area[data-detail="${part}"][data-settled="true"]`).waitFor();
 // From a corner to all the keys, where there is a camera
@@ -775,8 +776,7 @@ export async function tester(page, core) {
   await press(page, "KeyQ");
   await kind("tap");
   assert.match(await log(0).textContent(), /Q.*押した/);
-  await page.keyboard.down("KeyF");
-  await page.keyboard.down("KeyJ");
+  await together(page, "KeyF", "KeyJ");
   await kind("combo");
   assert.equal(await page.locator(".hud .key.is-down").count(), 2);
   assert.equal(await page.locator('.cap[aria-pressed="true"]').count(), 2);

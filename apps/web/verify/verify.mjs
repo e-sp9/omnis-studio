@@ -411,7 +411,8 @@ async function check(name, { noWebGL, ...options }, run) {
     serviceWorkers: "block",
     ...options,
   });
-  context.setDefaultTimeout(10000);
+  // Drawing without a GPU keeps the page busy for seconds at a time
+  context.setDefaultTimeout(flag("--software") ? 60000 : 10000);
   const events = { consoleErrors: [], cspWarnings: [], pageErrors: [], violations: [], external: [], failed: [], models: [] };
   report.runtime[name] = events;
   context.on("console", (m) => {
@@ -451,7 +452,7 @@ async function check(name, { noWebGL, ...options }, run) {
     gate(name, true);
   } catch (error) {
     gate(name, false, { error: String(error), stack: error.stack });
-    await page.screenshot({ path: path.join(OUT, name + "-failure.png") });
+    await page.screenshot({ path: path.join(OUT, name + "-failure.png") }).catch(() => {});
     console.error(error);
   } finally {
     await context.close();

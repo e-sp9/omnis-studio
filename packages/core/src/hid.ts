@@ -33,6 +33,7 @@ export const GONE = "キーボードとの接続が切れました。";
 const SILENT = "キーボードから応答がありませんでした（時間切れ）。";
 const DIFFERENT = "書き込んだ内容を読み戻したところ、一致しませんでした。もう一度反映してください。";
 const REFUSAL = "キーボードがこの設定を受け付けませんでした。";
+const UNREADABLE = "キーボードの設定に、Studio で読み取れない値がありました。ファームウェアのバージョンが Studio に合っているか確かめてください。";
 
 // One interface: one report out, one report back, never two at a time
 export class Talk {
@@ -203,8 +204,11 @@ export class Keyboard {
     const records = {} as Record<BlockName, Uint8Array>;
     for (const [name, data] of Object.entries(encodeBlocks(defaults())) as [BlockName, Uint8Array][])
       records[name] = await this.record(blocks[name], data.length);
-    const settings = decompile({ keymap, morse, combos, macros, comboMs, holdMs }, decodeBlocks(records), hint);
-    return { settings, morse };
+    try {
+      return { settings: decompile({ keymap, morse, combos, macros, comboMs, holdMs }, decodeBlocks(records), hint), morse };
+    } catch {
+      throw Error(UNREADABLE);
+    }
   }
 
   // Sends what differs, in an order that never leaves a key pointing at

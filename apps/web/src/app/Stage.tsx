@@ -302,10 +302,10 @@ export function Stage({ st }: { st: Studio }) {
                     if (!testing || !key) return;
                     // Keep the press with this key even if the pointer slides off
                     e.currentTarget.setPointerCapture(e.pointerId);
-                    tester.press(key.id);
+                    tester.press(key.id, e.timeStamp);
                   }}
-                  onPointerUp={() => key && testing && tester.release(key.id)}
-                  onPointerCancel={() => key && testing && tester.release(key.id)}
+                  onPointerUp={(e) => key && testing && tester.release(key.id, e.timeStamp)}
+                  onPointerCancel={(e) => key && testing && tester.release(key.id, e.timeStamp)}
                   onPointerLeave={() => setHover(null)}
                   onClick={(e) => {
                     if (!testing) select(id, { ready: true, together: e.shiftKey });

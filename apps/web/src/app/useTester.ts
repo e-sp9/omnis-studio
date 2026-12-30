@@ -32,6 +32,7 @@ export function useTester(settings: Settings, on: boolean) {
   const engine = useRef<Engine | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = useRef(0);
+  const clock = useRef(0);
   const [play, setPlay] = useState(still);
   useEffect(() => {
     engine.current = on ? new Engine(settings) : null;
@@ -54,10 +55,12 @@ export function useTester(settings: Settings, on: boolean) {
       clearTimeout(timer.current);
       const next = e.next();
       if (next !== null)
-        timer.current = setTimeout(() => show(e.tick(performance.now())), Math.max(0, next - performance.now()) + 1);
+        timer.current = setTimeout(() => show(e.tick(at())), Math.max(0, next - performance.now()) + 1);
     }
-    const press = (id: number) => show(engine.current?.press(id, performance.now()) ?? []);
-    const release = (id: number) => show(engine.current?.release(id, performance.now()) ?? []);
+    // What counts is when a key was pressed, not when a busy page got to it
+    const at = (time = performance.now()) => (clock.current = Math.max(clock.current, time));
+    const press = (id: number, time?: number) => show(engine.current?.press(id, at(time)) ?? []);
+    const release = (id: number, time?: number) => show(engine.current?.release(id, at(time)) ?? []);
     return {
       press,
       release,
@@ -70,9 +73,9 @@ export function useTester(settings: Settings, on: boolean) {
       async run(steps: { ids: readonly number[]; ms: number }[]) {
         const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
         for (const { ids, ms } of steps) {
-          ids.forEach(press);
+          for (const id of ids) press(id);
           await wait(ms);
-          ids.forEach(release);
+          for (const id of ids) release(id);
           await wait(110);
         }
       },
