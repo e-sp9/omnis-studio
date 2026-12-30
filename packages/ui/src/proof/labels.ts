@@ -1,4 +1,4 @@
-import { anchors, keys, layerActions, macroSlot, onceTarget, parseChord, shortcuts, type Key, type Mod, type Mode, type Settings } from "@omnis/core";
+import { anchors, facing, keys, layerActions, macroSlot, onceTarget, parseChord, shortcuts, type Key, type Mod, type Mode, type Settings } from "@omnis/core";
 
 // Words the PROOF screens use for layers, assignments and key positions.
 export const layerNames = ["Base", "Numbers", "Symbols", "Nav"] as const;
@@ -218,5 +218,5 @@ export function layerKind(s: Settings, layer: number) {
   return glue([...through, ...words, held.length ? "を押している間" : "を押したあとの 1 打だけ"]);
 }
 
-// Trackball correction angle in whole degrees
-export const ballAngle = (p: Settings["pointer"]) => Math.round((Math.atan2(p.sin, p.cos) * 180) / Math.PI);
+// How far the pointer is turned from straight, in whole degrees
+export const ballAngle = (p: Settings["pointer"]) => Math.round(facing(p).angle) + 0;

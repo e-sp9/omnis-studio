@@ -92,14 +92,7 @@ export function changeText(u: Unit, before: Settings, after: Settings) {
     case "dial":
       return `ドラム（${{ normal: "そのまま回す", shift: "左手の親指キーを押しながら", nav: "右手の親指キーを押しながら" }[u.slot]}）: ${before.dial[u.slot]} → ${after.dial[u.slot]}`;
     case "pointer":
-      return {
-        angle: "トラックボールの向き",
-        gain: "ポインタの速さ",
-        autoClickMs: "自動クリック",
-        swap: "縦と横の入れ替え",
-        invert_x: "左右の向き",
-        invert_y: "上下の向き",
-      }[u.field];
+      return { facing: "トラックボールの向き", gain: "ポインタの速さ", autoClickMs: "自動クリック" }[u.field];
     case "feel":
       return u.field === "guard"
         ? from("誤った長押しを防ぐ強さ", before.feel.guard, after.feel.guard)

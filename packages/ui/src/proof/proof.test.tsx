@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actions, defaults, keys, project } from "@omnis/core";
+import { actions, defaults, face, keys, project } from "@omnis/core";
 import { Board, chordParts, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, layerKind, where } from "./index";
 
 const s = defaults();
@@ -122,7 +122,7 @@ describe("shared with the desktop HUD", () => {
     expect(layerKind(two, 3)).toBe("Esc か親指キーを押している間");
     two.layers[0][38].hold = "Numbers";
     expect(layerKind(two, 1)).toBe("Space か Enter を押している間");
-    expect(ballAngle(s.pointer)).toBe(35);
-    expect(ballAngle({ ...s.pointer, cos: 0, sin: -10000 })).toBe(-90);
+    expect(ballAngle(s.pointer)).toBe(0);
+    expect(ballAngle({ ...s.pointer, ...face({ angle: -20, swap: false, invert_x: true, invert_y: false }) })).toBe(-20);
   });
 });

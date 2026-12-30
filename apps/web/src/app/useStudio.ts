@@ -308,7 +308,7 @@ export function useStudio() {
   }, []);
 
   const connect = useCallback(async () => {
-    await t.connect("USB + BLE");
+    await t.connect();
     const device = await t.read();
     dispatch({ type: "attach", device });
     setUI({ conn: "device", lampAt: Date.now() });

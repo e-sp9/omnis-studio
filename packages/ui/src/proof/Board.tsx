@@ -268,7 +268,8 @@ export function Board({
     );
   }
 
-  const [dx, dy] = rotation(s.pointer)(100, 0);
+  // Rolled to the right, which the sensor sees along its other axis
+  const [dx, dy] = rotation(s.pointer)(0, 100);
   const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
   const dsel = live && selected === "dial",
     bsel = live && selected === "ball";

@@ -166,9 +166,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
 
     const oneHand = width > area.parentElement!.clientWidth;
     const close = Math.abs(pose.pan);
-    // At the detail angle the left shell spans 124 × 99 mm, including
-    // the top row behind the slope. Leave a margin on narrow screens too.
-    const detailScale = pose.pan > 0 ? Math.min(width / 132, height / 108) : Math.min(width, height) / 93;
+    // At the detail angle each shell spans 124 × 99 mm, including the top
+    // row behind the slope. Leave a margin on narrow screens too.
+    const detailScale = Math.min(width / 132, height / 108);
     // A 380 px half of the scrollable board fits the 115 mm shell, with
     // room for the case shadow and the 35° face towards the split.
     const boardScale = oneHand ? Math.min(width / 244, height / 130) : Math.min(width / 274, height / 147);
@@ -214,7 +214,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
         const aim = side === "left" ? frame.pos : bezel.pos;
         const centre = rotate(aim[0] - sign * 54, aim[1] + 4, aim[2] - 43);
         o[0] -= sign * (oneHand ? 59 : 65) * (1 - pose.pan * sign) + centre[0] * close;
-        o[1] -= oneHand ? 2 : (centre[1] + (side === "left" ? 2 : 0)) * close;
+        o[1] -= oneHand ? 2 : (centre[1] + 2) * close;
         const target = kind === "key" ? id : kind === "ball" || kind === "dial" ? kind : null;
         const focus = target !== null && selected.includes(target);
         const down = kind === "key" && (focus || held.includes(id));

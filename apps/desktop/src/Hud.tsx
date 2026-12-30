@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { battery, shortcuts, type Settings } from "@omnis/core";
+import { battery, facing, shortcuts, type Settings } from "@omnis/core";
 import { activators, ballAngle, Board, keyName, layerKind, layerNames, legend } from "@omnis/ui/proof";
 import { backend } from "./backend";
 import { applied } from "./keymap";
@@ -58,7 +58,8 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
   const st = k.settings;
   const usb = s.link === "USB + BLE";
   const p = st.pointer;
-  const flips = [p.swap && "縦横入替", p.invert_x && "左右逆", p.invert_y && "上下逆"].filter(Boolean);
+  const way = facing(p);
+  const flips = [way.swap && "縦横入替", way.invert_x && "左右逆", way.invert_y && "上下逆"].filter(Boolean);
   const combo = together(st, layer);
   const ball = `${ballAngle(p)}° · ×${(p.gain / 1000).toFixed(2)} · 自動クリック ${p.autoClickMs ? `${p.autoClickMs} ms` : "なし"}${flips.length ? ` · ${flips.join("・")}` : ""}`;
   return (

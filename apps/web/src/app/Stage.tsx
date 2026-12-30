@@ -1,25 +1,32 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { anchors, ballOnDrawing, canOpen, keys, occupied, pending, project } from "@omnis/core";
-import { ballAngle, cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
-import { handOverview, handProfile, overview, profile, type Pose } from "../model/camera";
+import { flushSync } from "react-dom";
+import { anchors, ballOnDrawing, canOpen, facing, keys, occupied, pending, project } from "@omnis/core";
+import { cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
+import { detail, handOverview, handProfile, overview, profile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
 import { Overlay } from "./Overlay";
 import { Hud } from "./Tester";
 import { short } from "./text";
-type Camera = "top" | "profile" | "flat";
+type Camera = "near" | "top" | "profile" | "flat";
+const cameras = {
+  near: ["near", "部位拡大"],
+  top: ["top", "俯瞰"],
+  profile: ["cube", "立体"],
+  flat: ["grid", "2D"],
+} as const satisfies Record<Camera, readonly [string, string]>;
 const targets: Target[] = [...keys.map((k) => k.id), "dial", "ball"];
 // How far a selected key goes in, in mm. A full press hides part of it
 // behind the next column on phones.
 const PRESS = { hand: 0.5, both: 1.65 };
 // Direction and speed, on the drum or the ball itself
 function Axis({ st, dial }: { st: Studio; dial: boolean }) {
-  const p = st.s.draft.pointer,
-    angle = ballAngle(p) - 35;
+  const p = st.s.draft.pointer;
+  const { angle, swap, invert_x, invert_y } = facing(p);
   const length = 46 + Math.round(p.gain / 120);
-  const horizontal = p.invert_x ? -1 : 1,
-    vertical = p.invert_y ? -1 : 1;
+  const horizontal = invert_x ? -1 : 1,
+    vertical = invert_y ? -1 : 1;
   return (
     <svg
       className="axis"
@@ -57,7 +64,7 @@ function Axis({ st, dial }: { st: Studio; dial: boolean }) {
               <path
                 key={i}
                 transform={`translate(${x} ${y}) scale(${horizontal} ${vertical}) rotate(${-angle})`}
-                d={p.swap !== !!i ? "M-3 -4L0 0 3 -4M0 0V4" : "M-3 -4 3 4M3 -4-3 4"}
+                d={swap !== !!i ? "M-3 -4L0 0 3 -4M0 0V4" : "M-3 -4 3 4M3 -4-3 4"}
                 strokeWidth="1.5"
               />
             ))}
@@ -105,7 +112,7 @@ export function Stage({ st }: { st: Studio }) {
   const held = layer === 0 || testing ? [] : anchors(d, layer).filter((o) => o.how === "held" && o.layer === 0).flatMap((o) => o.ids);
   const locked = layer === 0 ? [] : occupied(d, layer);
   const [oneHand, setOneHand] = useState(false);
-  const [camera, setCamera] = useState<Camera>("top");
+  const [camera, setCamera] = useState<Exclude<Camera, "near">>("top");
   const [failed, setFailed] = useState(false),
     [ready, setReady] = useState(false);
   const [hover, setHover] = useState<Target | null>(null);
@@ -119,9 +126,17 @@ export function Stage({ st }: { st: Studio }) {
   const view = useRef<Awaited<ReturnType<typeof import("../model/renderer").renderer>> | null>(null);
   const drag = useRef<{ x: number; y: number; base: Pose; moved: boolean } | null>(null);
   const flat = !ready || failed || camera === "flat" || reduce;
-  // The view never moves by itself: choosing a part leaves everything where
-  // the hand expects it
-  const pose = angle ?? (camera === "profile" ? (oneHand ? handProfile : profile) : oneHand ? handOverview : overview);
+  // The corner of each hand has controls that are tuned rather than assigned.
+  // Choosing one brings it close at once; the keys around it stay where the
+  // hand expects them. Whoever steps back stays back until another corner is
+  // chosen, and 2D stays 2D.
+  const corner =
+    updating || testing || ui.linking || ui.move ? null : sel === "ball" ? "right" : sel === "dial" || (typeof sel === "number" && keys[sel].plane === "corner") ? "left" : null;
+  const [back, setBack] = useState<"left" | "right" | null>(null);
+  if (back && back !== corner) setBack(null);
+  const near = !flat && corner !== null && back !== corner;
+  const pose = angle ?? (near ? detail(corner === "right") : camera === "profile" ? (oneHand ? handProfile : profile) : oneHand ? handOverview : overview);
+  const shown: Camera = near ? "near" : camera;
   const lampOn = snap.update.stage === "done" || Date.now() - ui.lampAt < 2600;
   const params = useRef<Params>(null!);
   params.current = {
@@ -191,7 +206,7 @@ export function Stage({ st }: { st: Studio }) {
     setCursor(id);
     act.select(id, options);
   };
-  const inspect = !flat && !!angle;
+  const inspect = !flat && (near || !!angle);
   useEffect(() => {
     // Only when it moves: a held arrow outruns updates that change nothing
     if (sel !== null && sel !== cursor) setCursor(sel);
@@ -207,8 +222,17 @@ export function Stage({ st }: { st: Studio }) {
     }
   }, [at, flat, inspect, testing]);
   const choose = (c: Camera) => {
-    setCamera(c);
-    if (angle) setAngle(null);
+    setBack(c === "near" ? null : corner);
+    if (c !== "near") setCamera(c);
+    else if (camera === "flat") setCamera("top");
+    setAngle(null);
+  };
+  const views = useRef<HTMLDivElement>(null);
+  // The button goes away with the turned view: the keyboard goes on from the
+  // view it came back to
+  const straighten = () => {
+    flushSync(() => setAngle(null));
+    views.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
   };
   return (
     <>
@@ -216,11 +240,12 @@ export function Stage({ st }: { st: Studio }) {
         <div
           ref={area}
           className={`board-area ${flat ? "flat" : ""} ${inspect ? "inspect" : ""} ${updating ? "updating" : ""} ${ui.caseColor}`}
+          data-detail={near ? (corner === "left" ? "dial" : "ball") : undefined}
           data-mode={testing ? "test" : ui.move ? "move" : ui.linking ? "link" : undefined}
           data-ready={flat ? "2d" : "3d"}
           data-loading={!ready && !failed && !reduce}
           onDoubleClick={() => {
-            if (angle) choose("top");
+            if (angle) setAngle(null);
           }}
           onPointerDown={(e) => {
             if (
@@ -245,7 +270,7 @@ export function Stage({ st }: { st: Studio }) {
             const bound = (a: number, min: number, max: number) => Math.max(min, Math.min(a, max));
             setAngle({
               ...g.base,
-              pitch: bound(g.base.pitch + dy * 0.21, 5, 72),
+              pitch: bound(g.base.pitch + dy * 0.21, near ? 48 : 5, near ? 88 : 72),
               yaw: bound(g.base.yaw + dx * 0.15, -24, 24),
             });
           }}
@@ -392,18 +417,18 @@ export function Stage({ st }: { st: Studio }) {
         {!ready || failed || reduce ? (
           <span>2D</span>
         ) : (
-          <div className="camera">
-            {(["top", "profile", "flat"] as const).map((c) => (
-              <button key={c} aria-pressed={!angle && camera === c} onClick={() => choose(c)}>
-                <Icon name={c === "top" ? "top" : c === "profile" ? "cube" : "grid"} size={16} />
-                {c === "top" ? "俯瞰" : c === "profile" ? "立体" : "2D"}
+          <div className="camera" role="group" aria-label="キーボードの見せ方" ref={views}>
+            {(corner ? (["near", "top", "profile", "flat"] as const) : (["top", "profile", "flat"] as const)).map((c) => (
+              <button key={c} aria-pressed={shown === c} onClick={() => choose(c)}>
+                <Icon name={cameras[c][0]} size={16} />
+                {cameras[c][1]}
               </button>
             ))}
           </div>
         )}
         <div className="accessories">
           {angle ? (
-            <button onClick={() => choose("top")}>
+            <button onClick={straighten}>
               <Icon name="rotate" />
               視点を戻す
             </button>

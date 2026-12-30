@@ -1,44 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BASE_CPI, ballScroll, defaults, dialActions, drumDirections, flick, Flywheel, rotation, TICK, type Settings } from "@omnis/core";
-import { ballAngle } from "@omnis/ui/proof";
+import { ballScroll, dialActions, drumDirections, face, facing, Flywheel, rotation, TILT, type Facing, type Settings } from "@omnis/core";
+import { BallPlots, DrumPlots } from "./Plots";
 import { Segments, Slider, Toggle } from "./Controls";
 import { Icon } from "./Marks";
 import type { Studio } from "./useStudio";
 
 const SPIN = 18;
-// Speed of the coast after one flick, and how far it runs
-function Coast({ drum }: { drum: Settings["drum"] }) {
-  const run = useMemo(() => flick(drum), [drum]);
-  const [w, h] = [300, 74];
-  // 1.6 s across, 3 steps per tick up
-  const x = (i: number) => 14 + (i * TICK * (w - 24)) / 1600;
-  const y = (v: number) => h - 12 - (v * (h - 26)) / 3;
-  const line = run.speeds.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join("");
-  return (
-    <figure className="coast">
-      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`1 回弾くと ${run.steps} 行、${(run.ms / 1000).toFixed(1)} 秒進みます`}>
-        <path className="axis-line" d={`M14 ${h - 12}H${w - 8}`} />
-        {[400, 800, 1200, 1600].map((ms) => (
-          <path key={ms} className="axis-line" d={`M${x(ms / TICK)} ${h - 15}v3`} />
-        ))}
-        {line && <path className="area" d={`${line}L${x(run.speeds.length - 1)} ${h - 12}L14 ${h - 12}Z`} />}
-        {line && <path className="curve" d={line} />}
-      </svg>
-      <figcaption>
-        {run.speeds.length ? (
-          <>
-            1 回弾くと <b>{run.steps}</b> 行、<b>{(run.ms / 1000).toFixed(1)}</b> 秒進みます
-          </>
-        ) : drum.inertia ? (
-          "この強さでは、弾いても慣性が付きません"
-        ) : (
-          "回した分だけ進みます"
-        )}
-      </figcaption>
-    </figure>
-  );
-}
-
 // Lines that scroll by whole steps, the way a page does
 function DrumPad({ drum }: { drum: Settings["drum"] }) {
   const pad = useRef<HTMLDivElement>(null);
@@ -104,21 +71,19 @@ function DrumPad({ drum }: { drum: Settings["drum"] }) {
   );
 }
 
-const straight = defaults().pointer;
 function BallPad({ pointer, scroll }: { pointer: Settings["pointer"]; scroll: Settings["scroll"] }) {
   const last = useRef({ x: 0, y: 0 });
   const [nav, setNav] = useState(false);
   const [dot, setDot] = useState({ x: 50, y: 50 });
   const [page, setPage] = useState({ x: 0, y: 0 });
   const [trail, setTrail] = useState<string[]>([]);
-  // The mouse already points straight. Turning it back by the default angle
-  // gives what the sensor would have seen, so the pad shows only what the
-  // settings change.
+  // The mouse already points straight. The sensor sits a quarter turn round
+  // in the case, so this is what it would have seen of the same motion.
   const move = useMemo(() => {
-    const undo = rotation({ ...straight, sin: -straight.sin });
-    const redo = rotation(pointer);
+    const turn = rotation(pointer);
     const roll = ballScroll(scroll);
-    return { point: (x: number, y: number) => redo(...(undo(x, y) as [number, number])), roll };
+    const point = (x: number, y: number) => turn(-y, x) as [number, number];
+    return { point, roll: (x: number, y: number) => roll(...point(x, y)) };
   }, [pointer, scroll]);
   return (
     <div className="try">
@@ -138,7 +103,7 @@ function BallPad({ pointer, scroll }: { pointer: Settings["pointer"]; scroll: Se
           last.current = { x: e.clientX, y: e.clientY };
           if (nav) {
             const { wheel, pan } = move.roll(dx * 4, dy * 4);
-            if (wheel || pan) setPage((p) => ({ x: p.x - pan * 12, y: p.y + wheel * 12 }));
+            if (wheel || pan) setPage((p) => ({ x: p.x - pan * 14, y: p.y + wheel * 14 }));
             return;
           }
           const [x, y] = move.point(dx, dy);
@@ -167,29 +132,12 @@ function BallPad({ pointer, scroll }: { pointer: Settings["pointer"]; scroll: Se
   );
 }
 
-function Compass({ p }: { p: Settings["pointer"] }) {
-  const angle = ballAngle(p);
-  const length = 26 + p.gain / 75;
-  const [fx, fy] = [p.invert_x ? -1 : 1, p.invert_y ? -1 : 1];
-  return (
-    <svg className="compass" viewBox="-80 -80 160 160" role="img" aria-label={`軸の角度 ${angle} 度、感度 ${(p.gain / 1000).toFixed(2)} 倍`}>
-      <circle r="72" />
-      {Array.from({ length: 24 }, (_, i) => (
-        <path key={i} d={`M0 ${i % 6 ? -68 : -64}V-72`} transform={`rotate(${i * 15})`} />
-      ))}
-      <path className="ref" d="M-60 0H60M0 -60V60" />
-      <g transform={`rotate(${angle - 35}) scale(${fx} ${fy})`}>
-        <path className="now" d={`M0 0H${length}l-6 -4m6 4l-6 4M0 0V${-length}l-4 6m4 -6l4 6`} />
-      </g>
-      <circle className="hub" r="4" />
-    </svg>
-  );
-}
-
 export function PointerPanel({ st }: { st: Studio }) {
   const { act, s, ui } = st;
   const { pointer: p, drum, scroll, dial } = s.draft;
   const isBall = ui.sel === "ball";
+  const way = facing(p);
+  const turn = (change: Partial<Facing>, group?: string) => act.edit((d) => Object.assign(d.pointer, face({ ...facing(d.pointer), ...change })), group);
   return (
     <>
       <div className="identity">
@@ -209,15 +157,7 @@ export function PointerPanel({ st }: { st: Studio }) {
       {isBall ? (
         <>
           <BallPad pointer={p} scroll={scroll} />
-          <div className="aim">
-            <Compass p={p} />
-            <div>
-              <b>{Math.round((BASE_CPI * p.gain) / 1000)}</b>
-              <small>CPI 相当</small>
-              <b>{ballAngle(p)}°</b>
-              <small>軸の角度（既定 35°）</small>
-            </div>
-          </div>
+          <BallPlots pointer={p} scroll={scroll} />
           <Slider
             label="ポインタの速さ"
             min={100}
@@ -229,19 +169,15 @@ export function PointerPanel({ st }: { st: Studio }) {
             edit={(v, g) => act.edit((d) => (d.pointer.gain = v), g)}
           />
           <Slider
-            label="軸の角度"
-            min={-180}
-            max={180}
-            value={ballAngle(p)}
-            show={`${ballAngle(p)}°`}
-            edit={(v, g) =>
-              act.edit((d) => {
-                const theta = (Math.PI * v) / 180;
-                d.pointer.cos = Math.round(Math.cos(theta) * 1e4);
-                d.pointer.sin = Math.round(Math.sin(theta) * 1e4);
-              }, g)
-            }
+            label="向きの微調整"
+            min={-TILT}
+            max={TILT}
+            value={Math.round(way.angle)}
+            show={`${Math.round(way.angle)}°`}
+            ends={["左に傾ける", "右に傾ける"]}
+            edit={(angle, g) => turn({ angle }, g)}
           />
+          <p className="why">まっすぐ転がしたのにカーソルが斜めに動くときに、少しずつ動かして合わせます。</p>
           <div className="switches">
             <h2>Nav を押している間のスクロール</h2>
             <Slider
@@ -267,8 +203,8 @@ export function PointerPanel({ st }: { st: Studio }) {
               <Toggle
                 key={k}
                 text={["縦と横を入れ替える", "左右を反転", "上下を反転"][i]}
-                on={p[k]}
-                set={(v) => act.edit((d) => (d.pointer[k] = v))}
+                on={way[k]}
+                set={(v) => turn({ [k]: v })}
               />
             ))}
             <Slider
@@ -286,7 +222,7 @@ export function PointerPanel({ st }: { st: Studio }) {
       ) : (
         <>
           <DrumPad drum={drum} />
-          <Coast drum={drum} />
+          <DrumPlots drum={drum} />
           <Toggle text="弾くと慣性で回り続ける" on={drum.inertia} set={(v) => act.edit((d) => (d.drum.inertia = v))} />
           {drum.inertia && (
             <>
