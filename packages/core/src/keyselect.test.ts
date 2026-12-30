@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionOf, captureKey, defaults, pickKey, type PickContext } from "./index";
+import { actionOf, captureKey, defaults, notRecording, pickKey, type PickContext, type Recording } from "./index";
 
 const s = defaults();
 const ctx = (patch: Partial<PickContext> = {}): PickContext => ({
@@ -85,64 +85,63 @@ describe("choosing a key by pressing it", () => {
 
 describe("pressing a key to assign it", () => {
   type Ev = Parameters<typeof captureKey>[0];
+  const m = { metaKey: true }, c = { ctrlKey: true }, a = { altKey: true }, h = { shiftKey: true };
   const down = (key: string, mods: Partial<Ev> = {}): Ev => ({ type: "keydown", key, ...mods });
   const up = (key: string, mods: Partial<Ev> = {}): Ev => ({ type: "keyup", key, ...mods });
   // Feed events in order, the way a browser sends them; collect each result
-  const run = (events: Ev[]) => {
-    let alone: string | null = null;
+  const run = (events: Ev[], mode: "Mac" | "Windows" = "Mac", kept: Recording["kept"] = []) => {
+    let rec: Recording = { ...notRecording, kept };
     return events.map((e) => {
-      const c = captureKey(e, alone);
-      alone = c.alone;
-      return c.kind === "assign" ? c.action : c.kind;
+      const r = captureKey(e, rec, mode);
+      rec = r.rec;
+      return r.kind === "assign" ? r.action : r.kind === "wait" && rec.kept.length && !rec.down.length ? rec.kept.join("+") + "+" : r.kind;
     });
   };
   it.each([
-    [{ key: "r", metaKey: true }, "pass"],
-    [{ key: "r", ctrlKey: true }, "pass"],
-    [{ key: "q", altKey: true }, "pass"],
+    [{ key: "z", metaKey: true }, "pass"],
+    [{ key: "z", metaKey: true, shiftKey: true }, "pass"],
+    [{ key: "y", ctrlKey: true }, "pass"],
+    [{ key: "Tab" }, "pass"],
     [{ key: "a", isComposing: true }, "pass"],
     [{ key: "Process", keyCode: 229 }, "pass"],
     [{ key: "a", repeat: true }, "pass"],
+    [{ key: "AudioVolumeUp" }, "pass"],
     [{ key: "Escape" }, "cancel"],
-  ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey({ type: "keydown", ...input }, null)).toMatchObject({ kind }));
+  ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey({ type: "keydown", ...input }, notRecording, "Mac")).toMatchObject({ kind }));
   it("assigns plain keys", () => {
-    expect(run([down("q")])).toEqual(["Q"]);
-    expect(run([down("Tab")])).toEqual(["Tab"]);
-    expect(run([down(" ")])).toEqual(["Space"]);
+    expect(["q", " ", "ArrowUp", "F5", "Backspace", "7", ";"].map((k) => run([down(k)])[0])).toEqual(["Q", "Space", "↑", "F5", "Bksp", "7", ";"]);
   });
-  it("passes shortcuts through in the order a browser sends them", () => {
-    // Cmd+R, Ctrl+C, Option+Q, Cmd+Shift+R: no key down is taken, nothing is assigned
-    expect(run([down("Meta", { metaKey: true }), down("r", { metaKey: true }), up("r", { metaKey: true }), up("Meta")])).toEqual(["pass", "pass", "pass", "pass"]);
-    expect(run([down("Control", { ctrlKey: true }), down("c", { ctrlKey: true }), up("c", { ctrlKey: true }), up("Control")])).toEqual(["pass", "pass", "pass", "pass"]);
-    expect(run([down("Alt", { altKey: true }), down("œ", { altKey: true }), up("œ", { altKey: true }), up("Alt")])).toEqual(["pass", "pass", "pass", "pass"]);
-    expect(
-      run([
-        down("Meta", { metaKey: true }),
-        down("Shift", { metaKey: true, shiftKey: true }),
-        down("r", { metaKey: true, shiftKey: true }),
-        up("Shift", { metaKey: true }),
-        up("Meta"),
-      ]),
-    ).toEqual(["pass", "pass", "pass", "pass", "pass"]);
+  it("takes a whole shortcut in one press", () => {
+    expect(run([down("Meta", m), down("Shift", { ...m, ...h }), down("$", { ...m, ...h, code: "Digit4" }), up("Shift", m), up("Meta")])).toEqual(["wait", "wait", "Primary+Shift+4", "pass", "pass"]);
+    expect(run([down("Control", c), down("c", c), up("c", c), up("Control")])).toEqual(["wait", "Ctrl+C", "pass", "pass"]);
+    expect(run([down("Control", c), down("c", c)], "Windows")).toEqual(["wait", "Primary+C"]);
+    expect(run([down("Meta", m), down("e", m)], "Windows")).toEqual(["wait", "GUI+E"]);
+    expect(run([down("Alt", a), down("¡", { ...a, code: "Digit1" })])).toEqual(["wait", "Alt+1"]);
+    expect(run([down("Alt", a), down("å", { ...a, code: "KeyA" })])).toEqual(["wait", "Alt+A"]);
+    expect(run([down("Meta", m), down("ArrowLeft", m)])).toEqual(["wait", "Primary+←"]);
   });
-  it("assigns the character Shift types, never Shift itself", () => {
-    expect(run([down("Shift", { shiftKey: true }), down("!", { shiftKey: true }), up("!", { shiftKey: true }), up("Shift")])).toEqual(["pass", "!", "pass", "pass"]);
-    expect(run([down("Shift", { shiftKey: true }), down("?", { shiftKey: true }), up("Shift")])).toEqual(["pass", "?", "pass"]);
-    expect(run([down("Shift", { shiftKey: true }), down("A", { shiftKey: true }), up("Shift")])).toEqual(["pass", "A", "pass"]);
+  it("assigns the character Shift types, and keeps Shift with letters and named keys", () => {
+    expect(run([down("Shift", h), down("!", { ...h, code: "Digit1" }), up("Shift")])).toEqual(["wait", "!", "pass"]);
+    expect(run([down("Shift", h), down("A", h)])).toEqual(["wait", "Shift+A"]);
+    expect(run([down("Shift", h), down("Enter", h)])).toEqual(["wait", "Shift+Enter"]);
   });
   it("assigns a modifier pressed and released on its own, on release", () => {
-    expect(run([down("Shift", { shiftKey: true }), up("Shift")])).toEqual(["pass", "Shift"]);
-    expect(run([down("Meta", { metaKey: true }), up("Meta")])).toEqual(["pass", "GUI"]);
-    expect(run([down("Control", { ctrlKey: true }), up("Control")])).toEqual(["pass", "Ctrl"]);
-    expect(run([down("Alt", { altKey: true }), up("Alt")])).toEqual(["pass", "Alt"]);
-    // Holding it down long enough to repeat still counts
-    expect(run([down("Meta", { metaKey: true }), down("Meta", { metaKey: true, repeat: true }), up("Meta")])).toEqual(["pass", "pass", "GUI"]);
+    expect(run([down("Shift", h), up("Shift")])).toEqual(["wait", "Shift"]);
+    expect(run([down("Meta", m), up("Meta")])).toEqual(["wait", "GUI"]);
+    expect(run([down("Control", c), up("Control")])).toEqual(["wait", "Ctrl"]);
+    expect(run([down("Alt", a), down("Alt", { ...a, repeat: true }), up("Alt")])).toEqual(["wait", "pass", "Alt"]);
   });
-  it("forgets a modifier held on its own after composition, Escape or a window switch", () => {
-    expect(run([down("Shift", { shiftKey: true }), down("Process", { keyCode: 229 }), up("Shift")])).toEqual(["pass", "pass", "pass"]);
-    expect(run([down("Meta", { metaKey: true }), down("Escape", { metaKey: true }), up("Meta")])).toEqual(["pass", "cancel", "pass"]);
-    expect(run([down("Meta", { metaKey: true }), { type: "blur", key: "" }, up("Meta")])).toEqual(["pass", "pass", "pass"]);
-    // Releasing a different modifier does not assign the first one
-    expect(run([down("Control", { ctrlKey: true }), down("Shift", { ctrlKey: true, shiftKey: true }), up("Shift", { ctrlKey: true }), up("Control")])).toEqual(["pass", "pass", "pass", "pass"]);
+  it("keeps the modifiers of a shortcut the system took, and completes them with the next key", () => {
+    const taken = [down("Meta", m), down("Shift", { ...m, ...h }), up("Shift", m), up("Meta")];
+    expect(run(taken)).toEqual(["wait", "wait", "pass", "Primary+Shift+"]);
+    expect(run([...taken, down("4", { code: "Digit4" })]).at(-1)).toBe("Primary+Shift+4");
+    expect(run([down("5")], "Mac", ["Primary", "Alt"])).toEqual(["Primary+Alt+5"]);
+    // A modifier pressed on its own joins them
+    expect(run([down("Shift", h), up("Shift")], "Mac", ["Primary"])).toEqual(["wait", "Primary+Shift+"]);
+  });
+  it("forgets modifiers that are down after composition, Escape or a window switch", () => {
+    expect(run([down("Shift", h), down("Process", { keyCode: 229 }), up("Shift")])).toEqual(["wait", "pass", "pass"]);
+    expect(run([down("Meta", m), down("Escape", m), up("Meta")])).toEqual(["wait", "cancel", "pass"]);
+    expect(run([down("Meta", m), { type: "blur", key: "" }, up("Meta")])).toEqual(["wait", "pass", "pass"]);
   });
 });

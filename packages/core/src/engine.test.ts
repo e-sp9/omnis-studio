@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import { defaults, Engine, strokes, type Settings } from "./index";
+
+const set = (change: (s: Settings) => void) => {
+  const s = defaults();
+  change(s);
+  return new Engine(s);
+};
+// "+12@100" presses key 12 at 100 ms, "-12@180" lets it go
+function run(e: Engine, script: string, until = 5000) {
+  const out = script.split(" ").flatMap((step) => {
+    const [, sign, id, at] = /^([+-])(\d+)@(\d+)$/.exec(step)!;
+    return sign === "+" ? e.press(+id, +at) : e.release(+id, +at);
+  });
+  return [...out, ...e.tick(until)].map((f) => (f.sent.length ? `${f.kind}:${f.sent.join(",")}` : `${f.kind}:${f.action}`));
+}
+const S = 34, N = 38; // Space / Numbers, Enter / Symbols
+
+describe("tap and hold", () => {
+  it("opens a layer by holding, or at once when another key follows (標準)", () => {
+    expect(run(set(() => {}), "+34@0 -34@100")).toEqual(["tap:Space"]);
+    expect(run(set(() => {}), "+34@0 +0@50 -0@90 -34@120")).toEqual(["layer:Numbers", "tap:1"]);
+  });
+  it("strong guard: a roll on one hand stays letters, a key inside the hold does not", () => {
+    const strong = (s: Settings) => {
+      s.feel.guard = "強め";
+      s.layers[0][10].hold = "Shift";
+    };
+    // Rolling A, S on the left hand: both released in the order pressed
+    expect(run(set(strong), "+10@0 +11@60 -10@110 -11@160")).toEqual(["tap:A", "tap:S"]);
+    // S wholly inside A, same hand: still letters
+    expect(run(set(strong), "+10@0 +11@60 -11@110 -10@160")).toEqual(["tap:A", "tap:S"]);
+    // J of the other hand wholly inside A: Shift+J
+    expect(run(set(strong), "+10@0 +17@60 -17@110 -10@160")).toEqual(["hold:Shift", "tap:Shift+K"]);
+    // The same roll in 標準 becomes a hold
+    expect(run(set((s) => (s.layers[0][10].hold = "Shift")), "+10@0 +11@60 -10@110 -11@160")).toEqual(["hold:Shift", "tap:Shift+S"]);
+    // Right after another letter it is typing, even when kept down
+    expect(run(set(strong), "+17@0 -17@50 +10@120 -10@600")).toEqual(["tap:K", "tap:A"]);
+    // Thumbs still hold right after a letter
+    expect(run(set(strong), "+17@0 -17@50 +34@120 +0@200 -0@240 -34@300")).toEqual(["tap:K", "layer:Numbers", "tap:1"]);
+  });
+  it("waits as long as it is told", () => {
+    const e = set((s) => (s.feel.holdMs = 200));
+    e.press(S, 0);
+    expect(e.next()).toBe(200);
+    expect(e.tick(199)).toEqual([]);
+    expect(e.tick(200)).toHaveLength(1);
+    expect(e.layer).toBe(1);
+  });
+});
+
+describe("double tap, and tap then hold", () => {
+  const multi = (s: Settings) => (s.layers[0][39] = { tap: "Esc", hold: "Nav", double: "Primary+Space", again: "Shift" });
+  it("tells the four apart, and shows the wait for a single tap", () => {
+    expect(run(set(multi), "+39@0 -39@60 +39@150 -39@200")).toEqual(["double:GUI+Space"]);
+    expect(run(set(multi), "+39@0 -39@60 +39@150 -39@700")).toEqual(["again:Shift"]);
+    expect(run(set(multi), "+39@0 -39@600")).toEqual(["layer:Nav"]);
+    const e = set(multi);
+    e.press(39, 0);
+    expect(e.release(39, 60)).toEqual([]);
+    expect(e.next()).toBe(360);
+    expect(e.tick(360)).toMatchObject([{ kind: "tap", action: "Esc", at: 360 }]);
+  });
+  it("does not make another key wait", () => {
+    expect(run(set(multi), "+39@0 -39@60 +0@100 -0@140")).toEqual(["tap:Esc", "tap:Q"]);
+  });
+});
+
+describe("keys pressed together", () => {
+  const three = (s: Settings) => {
+    s.combos[1] = { layer: 0, keys: [0, 1], out: "Esc" };
+    s.combos[2] = { layer: 0, keys: [0, 1, 2], out: "Primary+Q" };
+    s.combos[3] = { layer: 1, keys: [0, 1], out: "Tab" };
+  };
+  it("prefers three keys over two, and gives up in order", () => {
+    expect(run(set(three), "+0@0 +1@10 +2@20 -0@80 -1@80 -2@80")).toEqual(["combo:GUI+Q"]);
+    expect(run(set(three), "+0@0 +1@10 -0@80 -1@80")).toEqual(["combo:Esc"]);
+    expect(run(set(three), "+0@0 +1@60 -0@80 -1@90")).toEqual(["tap:Q", "tap:W"]);
+    expect(run(set(three), "+0@0 +3@10 -0@80 -3@90")).toEqual(["tap:Q", "tap:R"]);
+    expect(run(set(three), "+0@0 -0@20")).toEqual(["tap:Q"]);
+  });
+  it("belongs to its layer", () => {
+    expect(run(set(three), "+34@0 +0@400 +1@410 -0@500 -1@500")).toEqual(["layer:Numbers", "combo:Tab"]);
+  });
+});
+
+describe("the next key only, replacements, macros", () => {
+  it("applies a one-shot modifier or layer once", () => {
+    const e = (action: string) => set((s) => (s.layers[0][39].tap = action));
+    expect(run(e("Once:Shift"), "+39@0 -39@40 +0@200 -0@240 +0@300 -0@340")).toEqual(["once:Once:Shift", "tap:Shift+Q", "tap:Q"]);
+    expect(run(e("Once:Symbols"), "+39@0 -39@40 +0@200 -0@240 +0@300 -0@340")).toEqual(["once:Once:Symbols", "tap:!", "tap:Q"]);
+  });
+  it("replaces a key while the modifier is held, without the modifier", () => {
+    const e = () =>
+      set((s) => {
+        s.layers[0][20].tap = "Bksp";
+        s.swaps[0] = { mod: "Shift", key: "Bksp", out: "Del" };
+      });
+    expect(run(e(), "+33@0 +20@50 -20@90 -33@120 +20@200 -20@240")).toEqual(["tap:Shift", "swap:Del", "tap:Bksp"]);
+  });
+  it("plays macros, repeats and capitalises a word", () => {
+    const e = set((s) => {
+      s.layers[0][39].tap = "Macro:1";
+      s.macros[0] = { steps: [{ press: "Primary+C" }, { wait: 50 }, { press: "Enter" }] };
+      s.layers[0][35].tap = "Repeat";
+      s.layers[0][36].tap = "CapsWord";
+    });
+    expect(run(e, "+39@0 -39@40 +35@100 -35@140")).toEqual(["macro:GUI+C,Enter", "tap:GUI+C,Enter"]);
+    e.reset();
+    expect(run(e, "+36@6000 -36@6040 +0@6100 -0@6140 +34@6200 -34@6240 +0@6300 -0@6340", 9000)).toEqual([
+      "tap:CapsWord", "tap:Shift+Q", "tap:Space", "tap:Q",
+    ]);
+  });
+  it("opens Nav with Numbers and Symbols only when that is on", () => {
+    const both = `+${S}@0 +${N}@400 +0@900 -0@940`;
+    expect(run(set((s) => (s.tri = true)), both).at(-1)).toBe("tap:F1");
+    expect(run(set(() => {}), both).at(-1)).toBe("tap:!");
+  });
+  it("writes strokes the way the computer gets them", () => {
+    expect(strokes("Primary+Shift+4", [], "Mac")).toBe("Shift+GUI+4");
+    expect(strokes("Primary+Shift+4", [], "Windows")).toBe("Ctrl+Shift+4");
+    expect(strokes("!", ["GUI"], "Mac")).toBe("Shift+GUI+1");
+    expect(strokes("Left", ["Shift"], "Mac")).toBe("Left");
+  });
+});

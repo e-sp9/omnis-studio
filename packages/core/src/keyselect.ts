@@ -1,4 +1,5 @@
-import type { Settings } from "./settings";
+import { chord, chordMods, hidUsage, unshifted, type Mod } from "./actions";
+import { isAction, type Mode, type Settings } from "./settings";
 
 // Choosing the key to edit by pressing it on the keyboard in use. The rules
 // are kept here so they can be tested without a browser.
@@ -163,62 +164,87 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
 }
 
 // "Press a key to assign": what a key event while waiting means.
-// - A modifier (Cmd, Ctrl, Option, Shift) is assigned when it is released
-//   without any other key, composition or window switch in between. Its
-//   key down is left to the browser, because it usually starts a shortcut.
-// - Shortcuts (Cmd, Ctrl or Option held), IME composition and key repeat
-//   pass through to the browser and the page, the same as when nothing is
-//   waiting. Waiting goes on.
-// - With only Shift held, the character it types is assigned (Shift+1 is
-//   "!"), never Shift itself.
-// `alone` is the modifier that is down on its own, kept by the caller
-// between events; every result says what it becomes.
+// - A key with modifiers is one assignment ("Primary+Shift+4"). Cmd on a Mac
+//   and Ctrl on Windows become Primary, so the shortcut follows the mode.
+// - With only Shift held, a symbol is the character it types (Shift+1 is
+//   "!"); a letter or a named key keeps Shift ("Shift+A", "Shift+Enter").
+// - A modifier pressed and released on its own is that modifier.
+// - Two or more modifiers released without a key are kept: macOS takes some
+//   shortcuts (Cmd+Shift+4) before the page sees the last key. The next key
+//   completes them.
+// - Tab, IME composition and key repeat pass through. Esc cancels. Undo and
+//   redo always undo and redo; those two are chosen from the list instead.
 export type CaptureInput = KeyInput & {
   type: "keydown" | "keyup" | "blur";
+  code?: string;
   shiftKey?: boolean;
 };
+export type Recording = {
+  // Modifiers down now that belong to the assignment being made
+  down: Mod[];
+  // Every modifier of this gesture
+  seen: Mod[];
+  // Modifiers chosen earlier, waiting for the key
+  kept: Mod[];
+};
+export const notRecording: Recording = { down: [], seen: [], kept: [] };
 export type Capture =
-  | { kind: "pass" }
-  | { kind: "cancel" }
+  | { kind: "pass" | "cancel" }
+  | { kind: "wait" }
   | { kind: "assign"; action: string };
-const modifiers: Record<string, string> = {
-  Meta: "GUI",
-  Control: "Ctrl",
+
+const modKeys = (mode: Mode): Record<string, Mod> => ({
+  Meta: mode === "Mac" ? "Primary" : "GUI",
+  Control: mode === "Mac" ? "Ctrl" : "Primary",
   Alt: "Alt",
   Shift: "Shift",
+});
+// On its own, a modifier key is the key itself rather than "Primary"
+const single: Record<string, string> = { Meta: "GUI", Control: "Ctrl", Alt: "Alt", Shift: "Shift" };
+const captureNames: Record<string, string> = { ...named, " ": "Space", Escape: "Esc" };
+// US positions, for when a modifier changes the character ("¡" for Option+1)
+const codes: Record<string, string> = {
+  Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\",
+  Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/",
 };
-const captureNames: Record<string, string> = {
-  Backspace: "Bksp",
-  Delete: "Del",
-  " ": "Space",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  PageUp: "PgUp",
-  PageDown: "PgDn",
-};
-// Modifiers held besides `key` itself
-function othersHeld(e: CaptureInput) {
-  const held = { Meta: e.metaKey, Control: e.ctrlKey, Alt: e.altKey, Shift: e.shiftKey };
-  return Object.entries(held).some(([k, on]) => k !== e.key && on);
+function baseKey(e: CaptureInput): string | null {
+  const name = captureNames[e.key] ?? e.key;
+  if (/^[a-z]$/i.test(name)) return name.toUpperCase();
+  if (name.length > 1 && Object.hasOwn(hidUsage, name)) return name;
+  const at = /^(?:Key|Digit)([A-Z0-9])$/.exec(e.code ?? "")?.[1] ?? codes[e.code ?? ""];
+  if (at) return at;
+  const plain = unshifted[name] ?? name;
+  return Object.hasOwn(hidUsage, plain) ? plain : null;
 }
-export function captureKey(
-  e: CaptureInput,
-  alone: string | null,
-): Capture & { alone: string | null } {
-  const pass = (next: string | null) => ({ kind: "pass" as const, alone: next });
-  if (e.type === "blur") return pass(null);
+export const isHistory = (e: Omit<KeyInput, "keyCode">) =>
+  !!(e.metaKey || e.ctrlKey) && !e.altKey && (/^z$/i.test(e.key) || (/^y$/i.test(e.key) && !!e.ctrlKey));
+
+export function captureKey(e: CaptureInput, rec: Recording, mode: Mode): Capture & { rec: Recording } {
+  const clear = { ...notRecording, kept: rec.kept };
+  const pass = (next: Recording) => ({ kind: "pass" as const, rec: next });
+  if (e.type === "blur") return pass(clear);
+  const names = modKeys(mode);
+  const mod = Object.hasOwn(names, e.key) ? names[e.key] : null;
   if (e.type === "keyup") {
-    if (Object.hasOwn(modifiers, e.key) && alone === e.key)
-      return { kind: "assign", action: modifiers[e.key], alone: null };
-    return pass(alone);
+    if (!mod || !rec.down.includes(mod)) return pass(rec);
+    const down = rec.down.filter((m) => m !== mod);
+    if (down.length) return pass({ ...rec, down });
+    if (rec.seen.length > 1 || rec.kept.length)
+      return { kind: "wait", rec: { down: [], seen: [], kept: chordMods.filter((m) => rec.seen.includes(m) || rec.kept.includes(m)) } };
+    return { kind: "assign", action: single[e.key], rec: notRecording };
   }
-  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return pass(null);
-  if (e.repeat) return pass(alone);
-  if (e.key === "Escape") return { kind: "cancel", alone: null };
-  if (Object.hasOwn(modifiers, e.key)) return pass(othersHeld(e) ? null : e.key);
-  if (e.ctrlKey || e.metaKey || e.altKey) return pass(null);
-  const action = captureNames[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-  return { kind: "assign", action, alone: null };
+  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return pass(clear);
+  if (e.repeat) return pass(rec);
+  if (e.key === "Escape") return { kind: "cancel", rec: notRecording };
+  if (e.key === "Tab" || isHistory(e)) return pass(clear);
+  const flags: Record<string, boolean | undefined> = { Meta: e.metaKey, Control: e.ctrlKey, Alt: e.altKey, Shift: e.shiftKey };
+  const held = Object.keys(names).filter((k) => flags[k] || k === e.key).map((k) => names[k]);
+  if (mod)
+    return { kind: "wait", rec: { down: held, seen: chordMods.filter((m) => held.includes(m) || rec.seen.includes(m)), kept: rec.kept } };
+  const all = chordMods.filter((m) => held.includes(m) || rec.kept.includes(m));
+  if ((all.length === 0 || (all.length === 1 && all[0] === "Shift" && !rec.kept.length)) && [...e.key].length === 1 && !/^[a-z ]$/i.test(e.key))
+    return isAction(e.key) ? { kind: "assign", action: e.key, rec: notRecording } : pass(rec);
+  const key = baseKey(e);
+  if (!key) return pass(rec);
+  return { kind: "assign", action: chord(all, key), rec: notRecording };
 }

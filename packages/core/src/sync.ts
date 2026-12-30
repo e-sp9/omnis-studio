@@ -13,14 +13,16 @@ import type { Settings } from "./settings";
 // write next and records it in `writing`; whoever owns the transport runs
 // that write and reports back with "written" or "failed".
 //
-// - "live": a single change made while a keyboard is attached is written
-//   right away, one unit at a time, in the order the changes were made. If a
-//   unit is changed again before its turn, the newest value is written.
+// - "live": a change made while a keyboard is attached is written right
+//   away, one unit at a time, in the order the changes were made. If a unit
+//   is changed again before its turn, the newest value is written. One edit
+//   may touch a few units (a key and the macro it plays); it stops at the
+//   first one that fails.
 // - Live writing is held while anything that was not written live is still
-//   unwritten: changes made before attaching, changes that touch several
-//   things at once (a settings file, the defaults, an undo of such a
-//   change), changes made in "batch" mode before switching to live, and
-//   writes that failed. While held, new changes are not written either.
+//   unwritten: changes made before attaching, changes marked `bulk` (a
+//   settings file, the defaults) and an undo or redo of one, changes made in
+//   "batch" mode before switching to live, and writes that failed. While
+//   held, new changes are not written either.
 // - The hold ends when nothing is unwritten any more (the changes were
 //   written, set back or discarded), or when the person presses write
 //   ("commit"), which writes everything that is unwritten.
@@ -64,8 +66,9 @@ export type SyncState = {
   burst: Unit[];
   burstFrom: Settings | null;
   last: { at: number; units: Unit[]; from: Settings; to: Settings } | null;
-  undo: { draft: Settings; group?: string }[];
-  redo: Settings[];
+  // `bulk`: going back over this step changes many things at once
+  undo: { draft: Settings; group?: string; bulk?: boolean }[];
+  redo: { draft: Settings; bulk?: boolean }[];
   seq: number;
   at: number;
 };
@@ -198,17 +201,17 @@ function withDraft(
   const changed = diff(s.draft, draft);
   let next: SyncState = { ...s, draft, undo };
   if (s.attached && s.mode === "live" && changed.length) {
-    // Several things at once, or anything while held, waits for a commit.
-    // The write in flight finishes; nothing queued after it is sent.
-    if (s.held || bulk || changed.length > 1)
+    // A bulk change, or anything while held, waits for a commit. The write
+    // in flight finishes; nothing queued after it is sent.
+    if (s.held || bulk)
       next = { ...next, held: true, queue: [] };
     else next = { ...next, queue: enqueue(next.queue, changed) };
   }
   return pump(next);
 }
 
-const pushUndo = (s: SyncState, group?: string) =>
-  [...s.undo, { draft: s.draft, group }].slice(-UNDO_LIMIT);
+const pushUndo = (s: SyncState, group?: string, bulk?: boolean) =>
+  [...s.undo, { draft: s.draft, group, bulk }].slice(-UNDO_LIMIT);
 
 export function sync(s: SyncState, e: SyncEvent): SyncState {
   switch (e.type) {
@@ -220,19 +223,24 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       return withDraft(
         { ...s, redo: [] },
         e.draft,
-        grouped ? s.undo : pushUndo(s, e.group),
+        grouped ? s.undo : pushUndo(s, e.group, e.bulk),
         e.bulk,
       );
     }
     case "undo": {
       const top = s.undo[s.undo.length - 1];
       if (!top) return s;
-      return withDraft({ ...s, redo: [...s.redo, s.draft] }, top.draft, s.undo.slice(0, -1));
+      return withDraft(
+        { ...s, redo: [...s.redo, { draft: s.draft, bulk: top.bulk }] },
+        top.draft,
+        s.undo.slice(0, -1),
+        top.bulk,
+      );
     }
     case "redo": {
-      const draft = s.redo.at(-1);
-      if (!draft) return s;
-      return withDraft({ ...s, redo: s.redo.slice(0, -1) }, draft, pushUndo(s));
+      const top = s.redo.at(-1);
+      if (!top) return s;
+      return withDraft({ ...s, redo: s.redo.slice(0, -1) }, top.draft, pushUndo(s, undefined, top.bulk), top.bulk);
     }
     case "discard": {
       if (diff(s.draft, s.device).length === 0) return s;
@@ -242,7 +250,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       return pump({
         ...s,
         draft: s.device,
-        undo: pushUndo(s),
+        undo: pushUndo(s, undefined, pending(s).length > 1),
         redo: [],
         queue: back.map(unitKey),
         commit: null,

@@ -1,5 +1,7 @@
 import { battery, type Chemistry } from "./battery";
+import { decodeBlocks, encodeBlocks, fromReports, toReports, type BlockName } from "./custom";
 import { decode, defaults, encode, type Settings } from "./settings";
+import { compile } from "./vial";
 export const links = ["USB + BLE", "BLE", "未接続"] as const;
 export const optical = [
   "初期化中",
@@ -21,6 +23,13 @@ export const faults = [
   "手動復旧",
   "CRC 不一致",
 ] as const;
+// One Bluetooth destination. RMK 0.9.0 keeps three and connects one at a time.
+export type Profile = {
+  // The name is given here; the keyboard only knows the address
+  name: string;
+  state: "接続中" | "登録済み" | "空き" | "ペアリング待ち";
+};
+export const PROFILES = 3;
 export type Device = {
   link: (typeof links)[number];
   left: number;
@@ -28,6 +37,8 @@ export type Device = {
   type: Chemistry;
   optical: number;
   fault: (typeof faults)[number];
+  profiles: Profile[];
+  profile: number;
 };
 export const initial: Device = {
   link: links[0],
@@ -36,6 +47,12 @@ export const initial: Device = {
   type: "NiMH",
   optical: 1,
   fault: "なし",
+  profiles: [
+    { name: "MacBook", state: "接続中" },
+    { name: "デスクトップ PC", state: "登録済み" },
+    { name: "", state: "空き" },
+  ],
+  profile: 0,
 };
 // Why an update cannot start or continue, as a code the screen can word
 export type Block =
@@ -89,6 +106,9 @@ export type Update = {
   slot: "A" | "B";
   version: string;
   target: string;
+  // The new firmware starts with empty settings: they are read before the
+  // update and written back after it
+  restored?: boolean;
 };
 export type Snapshot = { device: Device; settings: Settings; update: Update };
 export interface OmnisTransport {
@@ -98,6 +118,10 @@ export interface OmnisTransport {
   snapshot(): Snapshot;
   read(): Promise<Settings>;
   write(s: Settings): Promise<void>;
+  // Bluetooth destinations, 0 to 2
+  selectProfile(i: number): Promise<void>;
+  pairProfile(i: number): Promise<void>;
+  clearProfile(i: number): Promise<void>;
   advance(): Promise<void>;
   reset(): Promise<void>;
 }
@@ -134,6 +158,29 @@ function rollback(u: Update, reason: string, cause: Cause): Update {
     cause,
   };
 }
+const leave = (p: Profile): Profile =>
+  p.state === "接続中" ? { ...p, state: "登録済み" } : p.state === "ペアリング待ち" ? { name: "", state: "空き" } : p;
+
+// What the keyboard holds after a write: everything has to fit RMK's Vial
+// tables, and the rest has to survive the custom reports.
+function arrive(s: Settings): Settings {
+  const sent = decode(encode(s));
+  const { problems } = compile(sent);
+  if (problems.length) throw Error(problems[0]);
+  const blocks = encodeBlocks(sent);
+  const names = Object.keys(blocks) as BlockName[];
+  const { swaps, comboLayers, guard, ...values } = decodeBlocks(
+    Object.fromEntries(names.map((n) => [n, fromReports(toReports(n, blocks[n]))])) as typeof blocks,
+  );
+  return {
+    ...sent,
+    ...values,
+    feel: { ...sent.feel, guard },
+    swaps: sent.swaps.map((w, i) => (swaps[i] ? w : null)),
+    combos: sent.combos.map((c, i) => c && { ...c, layer: comboLayers[i]! }),
+  };
+}
+
 // How a mock write ends, to reproduce failures in the demo
 export const writeOutcomes = ["ok", "disconnect", "timeout"] as const;
 export type WriteOutcome = (typeof writeOutcomes)[number];
@@ -142,6 +189,7 @@ export class MockOmnisTransport implements OmnisTransport {
   private listeners = new Set<() => void>();
   private buffer = new Uint8Array(100);
   private outcome: WriteOutcome = "ok";
+  private kept: Settings | null = null;
   private delay: number;
   constructor({
     device = {},
@@ -199,7 +247,36 @@ export class MockOmnisTransport implements OmnisTransport {
       await this.disconnect();
       throw Error("キーボードとの接続が切れました。");
     }
-    this.publish({ settings: decode(encode(s)) });
+    this.publish({ settings: arrive(s) });
+  }
+  private setProfiles(profiles: Profile[], profile = this.state.device.profile) {
+    this.simulate({ profiles, profile });
+  }
+  private online() {
+    if (this.state.device.link === "未接続") throw Error("キーボードにつながっていないため、接続先を変更できません。");
+    if (writing(this.state.update.stage)) throw Error("ファームウェアの更新中は、接続先を変更できません。");
+    return this.state.device.profiles;
+  }
+  async selectProfile(i: number) {
+    // An empty slot has nothing to connect to, so it starts pairing
+    if (this.online()[i].state === "空き") return this.pairProfile(i);
+    this.setProfiles(
+      this.online().map((p, n) => (n === i ? { ...p, state: "接続中" } : leave(p))),
+      i,
+    );
+  }
+  async pairProfile(i: number) {
+    this.setProfiles(
+      this.online().map((p, n) => (n === i ? { name: "", state: "ペアリング待ち" } : leave(p))),
+      i,
+    );
+  }
+  async clearProfile(i: number) {
+    this.setProfiles(this.online().map((p, n) => (n === i ? { name: "", state: "空き" } : p)));
+  }
+  // A computer answers the pairing request
+  simulatePaired(name: string) {
+    this.setProfiles(this.state.device.profiles.map((p) => (p.state === "ペアリング待ち" ? { name, state: "接続中" } : p)));
   }
   restartDemo() {
     const { version, target } = this.state.update;
@@ -221,6 +298,7 @@ export class MockOmnisTransport implements OmnisTransport {
       this.publish({ update: { ...u, stage, progress } });
     switch (u.stage) {
       case "check":
+        this.kept = await this.read();
         return next("usb");
       case "usb":
         return next(device.fault === faults[5] ? "manual" : "left");
@@ -259,7 +337,9 @@ export class MockOmnisTransport implements OmnisTransport {
             reason: "",
             slot: u.slot === "A" ? "B" : "A",
             version: u.target,
+            restored: true,
           },
+          settings: arrive(this.kept ?? this.state.settings),
         });
       }
     }

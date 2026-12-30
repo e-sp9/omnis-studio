@@ -1,6 +1,6 @@
 import { z } from "./zod";
 import { diff } from "./changes";
-import { settingsSchema, type Settings } from "./settings";
+import { packed, settingsSchema, type Settings } from "./settings";
 
 // Unwritten edits kept across a reload. Only the edits and what they were
 // made against are stored; nothing is sent anywhere.
@@ -17,9 +17,9 @@ export function saveDraft(origin: Settings, draft: Settings, now = new Date()) {
   return JSON.stringify({
     format: 1,
     savedAt: now.toISOString(),
-    origin,
-    draft,
-  } satisfies Saved);
+    origin: packed(origin),
+    draft: packed(draft),
+  });
 }
 
 export type Restored =
