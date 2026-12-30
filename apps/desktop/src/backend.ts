@@ -5,7 +5,7 @@
 // two pages, and the storage event tells one about the other's changes.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Settings } from "@omnis/core";
+import type { packed } from "@omnis/core";
 import { failure, Failure } from "./failure";
 import { DEFAULT_SHORTCUT, PRODUCTION, type Demo, type Keymap, type Patch, type Picked, type Status } from "./types";
 
@@ -14,7 +14,7 @@ export interface Backend {
   load(): Promise<Status>;
   change(patch: Patch): Promise<Status>;
   // null goes back to the default keymap
-  setKeymap(keymap: { name: string; settings: Settings } | null): Promise<Status>;
+  setKeymap(keymap: { name: string; settings: ReturnType<typeof packed> } | null): Promise<Status>;
   // The native file dialog. Absent in a browser, which uses <input type=file>
   pick?: () => Promise<Picked | null>;
   subscribe(cb: (s: Status) => void): () => void;

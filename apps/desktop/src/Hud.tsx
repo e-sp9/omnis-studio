@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { battery, shortcuts } from "@omnis/core";
-import { activators, ballAngle, Board, layerKind, layerNames } from "@omnis/ui/proof";
+import { battery, shortcuts, type Settings } from "@omnis/core";
+import { activators, ballAngle, Board, keyName, layerKind, layerNames, legend } from "@omnis/ui/proof";
 import { backend } from "./backend";
 import { applied } from "./keymap";
 import { prettyShortcut, useStatus, useTheme } from "./state";
@@ -41,6 +41,17 @@ export function Hud() {
   return <HudView status={s} layer={layer} onLayer={setLayer} onClose={close} reduce={reduce} />;
 }
 
+// Keys pressed together on the layer shown, or on Base when it has none
+function together(st: Settings, layer: number) {
+  const on = (l: number) => st.combos.flatMap((c) => (c?.layer === l ? [c] : []));
+  const list = on(layer).length ? on(layer) : on(0);
+  const names = list.map((c) => ({
+    keys: c.keys.map((id) => keyName(st, id, c.layer)).join("+"),
+    out: c.out === "Lang" ? shortcuts[st.mode].Lang : legend(c.out, st.mode),
+  }));
+  return { first: names[0], more: names.length - 1, all: names.map((n) => `${n.keys}: ${n.out}`).join("、") };
+}
+
 // What the HUD shows for a status, without the hooks (tests render this)
 export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: { status: Status; layer: number; onLayer: (l: number) => void; onClose: () => void; reduce?: boolean }) {
   const k = applied(s.keymap);
@@ -48,6 +59,7 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
   const usb = s.link === "USB + BLE";
   const p = st.pointer;
   const flips = [p.swap && "縦横入替", p.invert_x && "左右逆", p.invert_y && "上下逆"].filter(Boolean);
+  const combo = together(st, layer);
   const ball = `${ballAngle(p)}° · ×${(p.gain / 1000).toFixed(2)} · 自動クリック ${p.autoClickMs ? `${p.autoClickMs} ms` : "なし"}${flips.length ? ` · ${flips.join("・")}` : ""}`;
   return (
     <main className="hud plate" aria-label="Omnis のキー配列の早見表" data-layer={layer}>
@@ -128,10 +140,13 @@ export function HudView({ status: s, layer, onLayer, onClose, reduce = false }: 
           <span className="btag">BALL</span>
           <span className="h-val">{ball}</span>
         </span>
-        <span className="h-item" data-info="combo">
-          <span className="btag">F+J</span>
-          {shortcuts[st.mode].combo}
-        </span>
+        {combo.first && (
+          <span className="h-item" data-info="combo" title={combo.all}>
+            <span className="btag">{combo.first.keys}</span>
+            {combo.first.out}
+            {combo.more > 0 && <small>ほか {combo.more}</small>}
+          </span>
+        )}
       </div>
     </main>
   );

@@ -112,6 +112,14 @@ export function describe(a: string, mode: Mode) {
   switch (a) {
     case "None":
       return "なにもしない";
+    case "Bksp":
+      return "Backspace";
+    case "Del":
+      return "Delete";
+    case "PgUp":
+      return "Page Up";
+    case "PgDn":
+      return "Page Down";
     case "Primary":
       return `${m.Primary}（Mac では Cmd、Windows では Ctrl）`;
     case "GUI":
@@ -193,8 +201,8 @@ const latin = /[\x21-\x7e]/;
 export const glue = (words: string[]) => words.reduce((a, w) => a + (latin.test(a.slice(-1)) || latin.test(w.slice(0, 1)) ? " " : "") + w);
 
 // What a key is called when someone is told to press it
-export const keyName = (s: Settings, id: number) =>
-  legend(s.layers[0][id].tap, s.mode) || (keys[id].name === "macro" ? "Macro" : "親指キー");
+export const keyName = (s: Settings, id: number, layer = 0) =>
+  legend(s.layers[layer][id].tap, s.mode) || (keys[id].name === "macro" ? "Macro" : "親指キー");
 
 // When a layer is in effect, under its name on the drawing
 export function layerKind(s: Settings, layer: number) {

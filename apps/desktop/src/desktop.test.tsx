@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decode, defaults, diff, keys, restoreDraft, settingsFile, type Settings } from "@omnis/core";
+import { decode, defaults, diff, extras, keys, restoreDraft, settingsFile, type Settings } from "@omnis/core";
 import editedExport from "./fixtures/omnis-5a67f33.json?raw";
 import previousExport from "./fixtures/omnis-3a6ca01.json?raw";
 import { activators, Board } from "@omnis/ui/proof";
@@ -65,7 +65,8 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
   it("preserves 39 custom tap/hold pairs per layer across file import, restart and localStorage", () => {
     const draft = JSON.parse(editedExport) as Settings;
     const origin = JSON.parse(previousExport) as Settings;
-    const expected = structuredClone(draft);
+    // Version 1 says nothing about what version 2 adds
+    const expected: Settings = { ...extras(), ...structuredClone(draft), version: 2 };
     expect(keys[35]).toMatchObject({ name: "thumb3", side: "L", row: 0, col: 5 });
     expect(keys[39]).toMatchObject({ name: "macro", side: "L", row: 3, col: 5 });
     for (const row of expected.layers) {
@@ -131,6 +132,33 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
   });
 });
 
+describe("what version 2 adds, in the HUD", () => {
+  const band = (s: Settings, layer = 0) =>
+    /data-info="combo"[^]*?<\/span><\/div>/.exec(hud(status({ format: 1, name: "a.json", importedAt: 1, settings: JSON.parse(settingsFile(s)) }), layer))?.[0] ?? "";
+  it("keeps F+J where it was, and follows the combos of the layer shown", () => {
+    const s = defaults();
+    expect(band(s)).toContain("F+J</span>Ctrl+Space");
+    expect(band(s, 3)).toContain("F+J</span>Ctrl+Space");
+    s.combos[1] = { layer: 0, keys: [1, 2], out: "Esc" };
+    s.combos[2] = { layer: 3, keys: [15, 16], out: "Primary+Shift+4" };
+    expect(band(s)).toContain("ほか 1");
+    expect(band(s)).toContain("F+J: Ctrl+Space、W+E: Esc");
+    expect(band(s, 3)).toContain("F12+←</span>⌘⇧4");
+    s.combos.fill(null);
+    expect(band(s)).toBe("");
+  });
+  it("reads what a keyboard with every new kind of assignment is saved as", () => {
+    const s = defaults();
+    s.layers[0][39] = { tap: "Macro:1", hold: "None", double: "Esc", again: "Shift" };
+    s.macros[0] = { steps: [{ press: "Primary+C" }, { wait: 100 }, { press: "Enter" }] };
+    s.layers[0][33].tap = "Once:Shift";
+    s.swaps[0] = { mod: "Shift", key: "Bksp", out: "Del" };
+    s.tri = true;
+    s.power = { battery: "アルカリ", sleepMin: 15 };
+    expect(readSettingsFile(settingsFile(s))).toEqual({ ok: true, settings: s });
+  });
+});
+
 describe("files the desktop app refuses, with the reason", () => {
   const base = JSON.parse(settingsFile(defaults()));
   const withValue = (f: (s: any) => void) => {
@@ -145,7 +173,7 @@ describe("files the desktop app refuses, with the reason", () => {
     ["<html></html>", "JSON として読み取れません。Web Studio の「書き出す」で保存したファイルを選んでください。"],
     ["[]", "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。"],
     ["null", "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。"],
-    [withValue((s) => (s.version = 2)), "形式のバージョン（version: 2）が違います。読み込めるのは version 1 のファイルです。"],
+    [withValue((s) => (s.version = 3)), "形式のバージョン（version: 3）が違います。読み込めるのは version 1 か 2 のファイルです。"],
     [withValue((s) => (s.mode = "Linux")), "パソコンの種類（mode: Linux）が違います。Mac か Windows です。"],
     [withValue((s) => s.layers.pop()), "レイヤーが 4 つではありません。"],
     [withValue((s) => s.layers[2].pop()), "Symbols レイヤーのキーが 40 個ではありません。"],
@@ -162,12 +190,23 @@ describe("files the desktop app refuses, with the reason", () => {
     [withValue((s) => (s.pointer.cos = 1)), "トラックボールの向き（cos と sin）の組み合わせが正しくありません。"],
     // Missing fields are named as missing
     [withValue((s) => delete s.mode), "パソコンの種類（mode）が書かれていません。Mac か Windows を書きます。"],
-    [withValue((s) => delete s.version), "形式のバージョン（version）が書かれていません。読み込めるのは version 1 のファイルです。"],
+    [withValue((s) => delete s.version), "形式のバージョン（version）が書かれていません。読み込めるのは version 1 か 2 のファイルです。"],
     [withValue((s) => delete s.layers), "レイヤー（layers）が書かれていません。"],
     [withValue((s) => delete s.layers[0][0].hold), "Base レイヤーの既定で Q があるキーに、押し続けたときの割り当て（hold）がありません。"],
     [withValue((s) => delete s.dial.nav), "Nav レイヤーでドラムを回したときの動き（nav）が書かれていません。"],
     [withValue((s) => (s.dial.normal = "zoom")), "ドラムを回したときの動き「zoom」は使えません。"],
     [withValue((s) => delete s.pointer.gain), "トラックボールの速さ（gain）が書かれていません。"],
+    // What version 2 added
+    [withValue((s) => (s.layers[0][39].double = "Hyper")), "Base レイヤーのマクロバーで、2 回押したときの割り当て「Hyper」は使えません。"],
+    [withValue((s) => (s.combos = [null, { layer: 0, keys: [1], out: "Esc" }])), "2 番目の同時押し（combos）の内容が正しくありません。"],
+    [withValue((s) => (s.combos = Array(9).fill(null))), "同時押し（combos）の数が多すぎるか、形式が違います。"],
+    [withValue((s) => (s.swaps = [{ mod: "Hyper", key: "Bksp", out: "Del" }])), "1 番目のキーの置き換え（swaps）の内容が正しくありません。"],
+    [withValue((s) => (s.macros = [{ steps: [] }])), "1 番目の連続手順（macros）の内容が正しくありません。"],
+    [withValue((s) => (s.tri = "on")), "2 つのレイヤーキーで Nav を開く設定（tri）が範囲外か、形式が違います。"],
+    [withValue((s) => (s.feel = { holdMs: 20, comboMs: 45, guard: "標準" })), "長押しと同時押しの反応の設定（feel）が範囲外か、形式が違います。"],
+    [withValue((s) => (s.drum = {})), "ドラムの慣性の設定（drum）が範囲外か、形式が違います。"],
+    [withValue((s) => (s.scroll = { step: 0 })), "ボールで行うスクロールの設定（scroll）が範囲外か、形式が違います。"],
+    [withValue((s) => (s.power = { battery: "リチウム", sleepMin: 0 })), "電池とスリープの設定（power）が範囲外か、形式が違います。"],
   ];
   it.each(cases)("%#", (text, reason) => {
     expect(readSettingsFile(text)).toEqual({ ok: false, reason });

@@ -116,11 +116,11 @@ pub fn clean_name(name: &str) -> String {
     if s.is_empty() { "settings.json".into() } else { s.into() }
 }
 
-// The outline of a settings file: version 1 and 4 equal layers of 39 or 40 keys
+// The outline of a settings file: version 1 or 2 and 4 equal layers of 39 or 40 keys
 pub fn check_outline(settings: &Value) -> Result<(), String> {
     let o = settings.as_object().ok_or("設定がオブジェクトではありません。")?;
-    if o.get("version") != Some(&Value::from(1)) {
-        return Err("設定の形式のバージョンが 1 ではありません。".into());
+    if !matches!(o.get("version").and_then(Value::as_u64), Some(1 | 2)) {
+        return Err("設定の形式のバージョンが 1 か 2 ではありません。".into());
     }
     let layers = o.get("layers").and_then(Value::as_array).ok_or("設定にレイヤーがありません。")?;
     // Older files stay readable on restart. @omnis/core adds the unassigned macro.
@@ -459,7 +459,7 @@ pub(crate) mod tests {
             "[]".to_string(),
             json!({ "format": 2, "name": "a.json", "importedAt": 0, "settings": settings() }).to_string(),
             json!({ "format": 1, "name": "a.json", "importedAt": 0, "settings": short }).to_string(),
-            json!({ "format": 1, "name": "a.json", "importedAt": 0, "settings": { "version": 2 } }).to_string(),
+            json!({ "format": 1, "name": "a.json", "importedAt": 0, "settings": { "version": 3 } }).to_string(),
             json!({ "format": 1, "name": "a.json", "importedAt": 0, "settings": settings(), "extra": true }).to_string(),
             "x".repeat(SETTINGS_LIMIT as usize * 2 + 1),
         ];
@@ -491,6 +491,15 @@ pub(crate) mod tests {
     #[test]
     fn outline_check() {
         assert!(check_outline(&settings()).is_ok());
+        // Version 2 adds combos, macros and the like beside the same layers
+        let mut s = settings();
+        s["version"] = json!(2);
+        s["combos"] = json!([{ "layer": 0, "keys": [13, 16], "out": "Lang" }]);
+        assert!(check_outline(&s).is_ok());
+        for version in [json!(3), json!(0), json!(1.5), json!(-1), json!(null)] {
+            s["version"] = version;
+            assert!(check_outline(&s).is_err());
+        }
         assert!(check_outline(&json!([])).is_err());
         assert!(check_outline(&json!({ "version": "1", "layers": [] })).is_err());
         let mut s = settings();

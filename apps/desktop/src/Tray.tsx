@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
-import { battery, type Chemistry } from "@omnis/core";
+import { battery, packed, type Chemistry } from "@omnis/core";
 import { Dot, type CaseColor } from "@omnis/ui/proof";
 import { backend } from "./backend";
 import { reasonOf } from "./failure";
@@ -129,7 +129,7 @@ export function Tray() {
           <FileName name={name} /> は読み込めません。{r.reason}
         </>,
       );
-    take(await backend.setKeymap({ name, settings: r.settings }));
+    take(await backend.setKeymap({ name, settings: packed(r.settings) }));
     say(
       "ok",
       <>

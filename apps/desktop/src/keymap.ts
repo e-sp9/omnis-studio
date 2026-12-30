@@ -15,10 +15,21 @@ const layerLabel = (i: unknown) => (typeof i === "number" && i < 4 ? `${layerNam
 // A key named by what Base has on it by default, else by its place
 function keyLabel(id: unknown) {
   if (typeof id !== "number" || !keys[id]) return "キー";
+  if (keys[id].name === "macro") return "マクロバー";
   const name = legend(base.layers[0][id].tap, base.mode);
   return name ? `既定で ${name} があるキー` : `${where(keys[id])} のキー`;
 }
 const dialSlot: Record<string, string> = { normal: "ドラムを回したとき", shift: "Shift を押しながらドラムを回したとき", nav: "Nav レイヤーでドラムを回したとき" };
+const pressed: Record<string, string> = { tap: "短く押したとき", hold: "押し続けたとき", double: "2 回押したとき", again: "押してから長押ししたとき" };
+// What version 2 added, by its name in the file
+const lists: Record<string, string> = { combos: "同時押し", swaps: "キーの置き換え", macros: "連続手順" };
+const groups: Record<string, string> = {
+  tri: "2 つのレイヤーキーで Nav を開く設定（tri）",
+  feel: "長押しと同時押しの反応の設定（feel）",
+  drum: "ドラムの慣性の設定（drum）",
+  scroll: "ボールで行うスクロールの設定（scroll）",
+  power: "電池とスリープの設定（power）",
+};
 const pointerField: Record<string, string> = {
   cos: "向き（cos）",
   sin: "向き（sin）",
@@ -48,8 +59,8 @@ function reason(issue: Issue, data: unknown): string {
     case undefined:
       return "Omnis の設定ファイルではありません（中身が JSON のオブジェクトではありません）。";
     case "version":
-      if (missing) return "形式のバージョン（version）が書かれていません。読み込めるのは version 1 のファイルです。";
-      return `形式のバージョン（version: ${value}）が違います。読み込めるのは version 1 のファイルです。`;
+      if (missing) return "形式のバージョン（version）が書かれていません。読み込めるのは version 1 か 2 のファイルです。";
+      return `形式のバージョン（version: ${value}）が違います。読み込めるのは version 1 か 2 のファイルです。`;
     case "mode":
       if (missing) return "パソコンの種類（mode）が書かれていません。Mac か Windows を書きます。";
       return `パソコンの種類（mode: ${value}）が違います。Mac か Windows です。`;
@@ -57,8 +68,8 @@ function reason(issue: Issue, data: unknown): string {
       if (p.length === 1) return missing ? "レイヤー（layers）が書かれていません。" : "レイヤーが 4 つではありません。";
       if (p.length === 2) return `${layerLabel(p[1])}のキーが ${keys.length} 個ではありません。`;
       if (p.length === 3) return `${layerLabel(p[1])}の${keyLabel(p[2])}の形式が違います（tap と hold を書きます）。`;
-      if (missing) return `${layerLabel(p[1])}の${keyLabel(p[2])}に、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て（${String(p[3])}）がありません。`;
-      return `${layerLabel(p[1])}の${keyLabel(p[2])}で、${p[3] === "hold" ? "押し続けたとき" : "短く押したとき"}の割り当て「${value}」は使えません。`;
+      if (missing) return `${layerLabel(p[1])}の${keyLabel(p[2])}に、${pressed[String(p[3])]}の割り当て（${String(p[3])}）がありません。`;
+      return `${layerLabel(p[1])}の${keyLabel(p[2])}で、${pressed[String(p[3])]}の割り当て「${value}」は使えません。`;
     case "dial": {
       if (p.length === 1) return "ドラムの設定（dial）がありません。";
       const slot = dialSlot[String(p[1])] ?? "ドラムを回したとき";
@@ -70,6 +81,10 @@ function reason(issue: Issue, data: unknown): string {
       return missing ? `トラックボールの${field}が書かれていません。` : `トラックボールの${field}が範囲外か、形式が違います（${value}）。`;
     }
   }
+  const field = String(p[0]);
+  if (lists[field])
+    return typeof p[1] === "number" ? `${p[1] + 1} 番目の${lists[field]}（${field}）の内容が正しくありません。` : `${lists[field]}（${field}）の数が多すぎるか、形式が違います。`;
+  if (groups[field]) return `${groups[field]}が範囲外か、形式が違います。`;
   return `Omnis の設定ファイルとして読み取れません（${p.map(String).join(".")}）。`;
 }
 

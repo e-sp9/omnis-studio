@@ -3,7 +3,7 @@ import {
   compile, decodeBlocks, defaults, encodeBlocks, flashItem, fromReports, isAction, actions, keycode, macroAction, MockOmnisTransport, REPORT, toReports,
   type BlockName, type Stage,
 } from "./index";
-import { everything } from "./settings.test";
+import { everything } from "./everything";
 
 describe("RMK 0.9.0 keycodes", () => {
   it.each([

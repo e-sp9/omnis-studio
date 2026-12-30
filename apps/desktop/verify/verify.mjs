@@ -581,8 +581,8 @@ async function hudBand() {
   gate(
     "HUD band: the widest values on a Mac and on Windows keep >= 12 px on the right, unshortened",
     bands.every((b) => b.right >= 12 && !b.ellipsis && !b.overflow && b.text.includes("-135° · ×3.00 · 自動クリック 2000 ms · 縦横入替・左右逆・上下逆") && b.title.startsWith("-135°")) &&
-      bands[0].text.includes(core.shortcuts.Mac.combo) &&
-      bands[1].text.includes(core.shortcuts.Windows.combo),
+      bands[0].text.includes(core.shortcuts.Mac.Lang) &&
+      bands[1].text.includes(core.shortcuts.Windows.Lang),
     { bands: bands.map(({ mode, right, toWindow, ellipsis }) => ({ mode, right, toWindow, ellipsis })) },
   );
   await ctx.close();
