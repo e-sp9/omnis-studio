@@ -140,30 +140,37 @@ export const extras = () => ({
 });
 const pad = <T>(count: number, ...first: T[]): (T | null)[] => [...first, ...Array(count - first.length).fill(null)];
 
+const pointer = z
+  .strictObject({
+    cos: z.int().min(-10000).max(10000),
+    sin: z.int().min(-10000).max(10000),
+    gain: z.int().min(100).max(3000),
+    swap: z.boolean(),
+    invert_x: z.boolean(),
+    invert_y: z.boolean(),
+    autoClickMs: z.int().min(0).max(2000),
+  })
+  .refine((p) => Math.abs(Math.hypot(p.cos, p.sin) - 10000) < 1);
+export type Pointer = z.infer<typeof pointer>;
+
 // Files of version 1 are complete keyboards without the extras, so they get
-// what the firmware did at the time. Anything else is checked as it is.
+// what the firmware did at the time. Their trackball is measured from another
+// zero (see `fromV1`). Anything else is checked as it is.
 export const settingsSchema = z.preprocess(
   (v) => {
     if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
-    const version = (v as { version?: unknown }).version;
-    return version === 1 || version === 2 ? { ...extras(), ...v, version: 2 } : v;
+    const { version, pointer: old } = v as { version?: unknown; pointer?: unknown };
+    if (version === 2) return { ...extras(), ...v };
+    if (version !== 1) return v;
+    const known = pointer.safeParse(old);
+    return { ...extras(), ...v, version: 2, ...(known.success && { pointer: fromV1(known.data) }) };
   },
   z.strictObject({
     version: z.literal(2),
     mode: z.enum(modes),
     layers: keymap,
     dial: z.strictObject({ normal: wheel, shift: wheel, nav: wheel }),
-    pointer: z
-      .strictObject({
-        cos: z.int().min(-10000).max(10000),
-        sin: z.int().min(-10000).max(10000),
-        gain: z.int().min(100).max(3000),
-        swap: z.boolean(),
-        invert_x: z.boolean(),
-        invert_y: z.boolean(),
-        autoClickMs: z.int().min(0).max(2000),
-      })
-      .refine((p) => Math.abs(Math.hypot(p.cos, p.sin) - 10000) < 1),
+    pointer: pointer.transform(upright),
     combos: slots(combo, limits.combos),
     swaps: slots(swap, limits.swaps),
     macros: slots(macro, limits.macros),
@@ -225,19 +232,72 @@ export function defaults(): Settings {
       shift: dialActions[1],
       nav: dialActions[2],
     },
+    // RIGHT_TRACKBALL in firmware/omnis-core/src/sensor.rs
     pointer: {
-      cos: 8192,
-      sin: 5736,
+      cos: 10000,
+      sin: 0,
       gain: 1000,
-      swap: false,
+      swap: true,
       invert_x: false,
-      invert_y: false,
+      invert_y: true,
       autoClickMs: 500,
     },
     ...extras(),
   };
 }
 export const decode = (json: string) => settingsSchema.parse(JSON.parse(json));
+
+// The trackball. The sensor sits turned in the case, so the firmware swaps
+// its axes and inverts Y before the fine correction. What a person chooses is
+// how the pointer differs from that: a turn of at most 45° to either side,
+// and axes swapped or inverted as seen from the thumb. Larger turns are the
+// same as a smaller one with the axes changed.
+export const TILT = 45;
+export type Facing = Pick<Pointer, "swap" | "invert_x" | "invert_y"> & { angle: number };
+// Never -0, which a file would not keep
+const share = (v: number) => Math.round(v * 1e4) + 0;
+const turned = (degrees: number) => ({
+  cos: share(Math.cos((degrees * Math.PI) / 180)),
+  sin: share(Math.sin((degrees * Math.PI) / 180)),
+});
+// Files keep the angle in ten-thousandths. Close to a whole degree is one.
+function degrees({ cos, sin }: Pick<Pointer, "cos" | "sin">) {
+  const a = (Math.atan2(sin, cos) * 180) / Math.PI;
+  return Math.abs(a - Math.round(a)) < 0.01 ? Math.round(a) : a;
+}
+const seen = ({ swap, invert_x, invert_y }: Omit<Facing, "angle">) =>
+  swap ? { swap: false, invert_x, invert_y: !invert_y } : { swap: true, invert_x: !invert_x, invert_y };
+export const facing = (p: Pointer): Facing => ({ angle: degrees(p), ...seen(p) });
+export const face = ({ angle, ...way }: Facing): Pick<Pointer, "cos" | "sin" | "swap" | "invert_x" | "invert_y"> => ({
+  ...turned(angle),
+  // The same step back: what is swapped for the thumb is not for the sensor
+  ...(way.swap ? { swap: false, invert_x: !way.invert_x, invert_y: way.invert_y } : { swap: true, invert_x: way.invert_x, invert_y: !way.invert_y }),
+});
+// The same motion with the turn within 45°, exactly: a quarter turn is the
+// axes swapped and one of them inverted
+export function upright<P extends Pointer>(p: P): P {
+  let { cos, sin, swap, invert_x, invert_y } = p;
+  while (Math.abs(sin) > cos) {
+    if (sin >= 0) [cos, sin, invert_x, invert_y] = [sin, 0 - cos, !invert_y, invert_x];
+    else [cos, sin, invert_x, invert_y] = [0 - sin, cos, invert_y, !invert_x];
+    swap = !swap;
+  }
+  return { ...p, cos, sin, swap, invert_x, invert_y };
+}
+// Version 1 took the sensor for one turned by 35°, with its axes in place.
+// What was set there is kept as the difference from that.
+const V1_ANGLE = 35;
+const mirrored = (f: Omit<Facing, "angle">) => f.swap !== (f.invert_x !== f.invert_y);
+function fromV1(p: Pointer): Pointer {
+  const { swap, invert_x, invert_y } = p;
+  const way = { swap, invert_x, invert_y };
+  return upright({ ...p, ...face({ ...way, angle: degrees(p) - (mirrored(way) ? -V1_ANGLE : V1_ANGLE) }) });
+}
+function toV1(p: Pointer): Pointer {
+  const { angle, ...way } = facing(p);
+  return { ...p, ...way, ...turned(angle + (mirrored(way) ? -V1_ANGLE : V1_ANGLE)) };
+}
+
 // The slots up to the last one in use
 export const used = <T>(list: (T | null)[]) => list.slice(0, list.reduce((n, v, i) => (v === null ? n : i + 1), 0));
 // The smallest form that says the same. A keyboard that uses nothing new is
@@ -245,19 +305,24 @@ export const used = <T>(list: (T | null)[]) => list.slice(0, list.reduce((n, v, 
 // read; the empty slots at the end are left out.
 export function packed(s: Settings) {
   const { version, mode, layers, dial, pointer, ...rest } = s;
+  const v1 = toV1(pointer);
   const old = {
     version: 1,
     mode,
     layers,
     dial,
-    pointer,
+    pointer: v1,
   };
   const known = layers.every((row) =>
     row.every((b) => version1.has(b.tap) && version1.has(b.hold) && b.double === undefined && b.again === undefined),
   );
-  if (known && JSON.stringify(rest) === JSON.stringify(extras())) return old;
+  // An angle between two degrees may not survive the way there and back
+  const back = fromV1(v1);
+  const same = (Object.keys(back) as (keyof Pointer)[]).every((k) => back[k] === pointer[k]);
+  if (known && same && JSON.stringify(rest) === JSON.stringify(extras())) return old;
   return {
     ...old,
+    pointer,
     version,
     ...rest,
     combos: used(rest.combos),

@@ -2,7 +2,9 @@ import { battery, type Chemistry } from "./battery";
 import { decodeBlocks, encodeBlocks, fromReports, toReports, type BlockName } from "./custom";
 import { decode, defaults, encode, type Settings } from "./settings";
 import { compile } from "./vial";
-export const links = ["USB + BLE", "BLE", "未接続"] as const;
+// The computer's link to the left hand and the left hand's to the right.
+// "USB" alone: the right hand does not answer.
+export const links = ["USB + BLE", "BLE", "未接続", "USB"] as const;
 export const optical = [
   "初期化中",
   "停止確認済み",
@@ -74,7 +76,7 @@ export function updateBlock(d: Device, update: Update): Block | null {
   if (d.fault === faults[3] || d.optical !== 1) return "optical";
   return null;
 }
-const blockText: Record<Block, string> = {
+export const blockText: Record<Block, string> = {
   "same-version": "現在のバージョンと更新ファイルが同じです。",
   "no-usb": "左手を USB で接続し、左右の BLE 接続を確認してください。",
   "charge-only":
@@ -112,7 +114,11 @@ export type Update = {
 };
 export type Snapshot = { device: Device; settings: Settings; update: Update };
 export interface OmnisTransport {
-  connect(link: Device["link"]): Promise<void>;
+  // How long one write may take, with every value read back
+  readonly writeTimeoutMs: number;
+  // Has to come from a click: the browser asks which keyboard to use. False
+  // when nothing was chosen.
+  connect(): Promise<boolean>;
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;
   snapshot(): Snapshot;
@@ -122,6 +128,9 @@ export interface OmnisTransport {
   selectProfile(i: number): Promise<void>;
   pairProfile(i: number): Promise<void>;
   clearProfile(i: number): Promise<void>;
+  // An update: `prepare` has to come from a click as well, then each
+  // `advance` does the next piece. `reset` stops it, or clears its result.
+  prepare(): Promise<boolean>;
   advance(): Promise<void>;
   reset(): Promise<void>;
 }
@@ -136,20 +145,20 @@ export function crc32(bytes: Uint8Array) {
 }
 const image = Uint8Array.from({ length: 100 }, (_, i) => i);
 const checksum = crc32(image);
-const idle = {
+const idle: Update = {
   stage: "check",
   progress: 0,
   reason: "",
   slot: "A",
   version: "0.9.0",
   target: "0.9.1",
-} as const;
+};
 export const transferring = (stage: Stage) =>
   stage === "left" || stage === "right";
 export const writing = (stage: Stage) =>
   transferring(stage) || stage === "leftVerified";
 
-function rollback(u: Update, reason: string, cause: Cause): Update {
+export function rollback(u: Update, reason: string, cause: Cause): Update {
   return {
     ...u,
     stage: "rollback",
@@ -191,6 +200,7 @@ export class MockOmnisTransport implements OmnisTransport {
   private outcome: WriteOutcome = "ok";
   private kept: Settings | null = null;
   private delay: number;
+  readonly writeTimeoutMs = 2500;
   constructor({
     device = {},
     settings = defaults(),
@@ -222,8 +232,9 @@ export class MockOmnisTransport implements OmnisTransport {
       this.publish({ device, update: rollback(u, blockText[code], code) });
     else this.publish({ device });
   }
-  async connect(link: Device["link"]) {
-    this.simulate({ link });
+  async connect() {
+    this.simulate({ link: "USB + BLE" });
+    return true;
   }
   async disconnect() {
     this.simulate({ link: "未接続" });
@@ -278,6 +289,7 @@ export class MockOmnisTransport implements OmnisTransport {
   simulatePaired(name: string) {
     this.setProfiles(this.state.device.profiles.map((p) => (p.state === "ペアリング待ち" ? { name, state: "接続中" } : p)));
   }
+  prepare = async () => true;
   restartDemo() {
     const { version, target } = this.state.update;
     if (version === target)

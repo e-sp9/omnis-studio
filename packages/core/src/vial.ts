@@ -1,7 +1,7 @@
-import { hidUsage, macroSlot, modifiersOf, onceTarget, parseChord, unshifted, type Mod } from "./actions";
+import { chord, hidUsage, macroAction, macroSlot, modifiersOf, onceTarget, onceTargets, parseChord, unshifted, type Mod } from "./actions";
 import { layerActions } from "./engine";
 import { keys } from "./layout";
-import { label, limits, used, type Binding, type Mode, type Settings } from "./settings";
+import { actions, defaults, isAction, label, limits, settingsSchema, used, type Binding, type Combo, type Macro, type Mode, type Settings, type Step, type Swap } from "./settings";
 
 // The settings in the form RMK 0.9.0 keeps and its Vial interface carries:
 // 16-bit keycodes (rmk src/host/via/keycode_convert.rs), 8 multi-tap slots,
@@ -15,7 +15,7 @@ export type Compiled = {
   keymap: number[][];
   // tap, hold, double tap, tap then hold, term in ms
   morse: number[][];
-  // four keycodes, then the result
+  // one for each slot: four keycodes, then the result. All zero when unused
   combos: number[][];
   macros: Uint8Array;
   // Vial "QMK settings" and their values
@@ -62,50 +62,63 @@ export function keycode(action: string, mode: Mode): number {
 }
 
 const basic = (code: number) => code > 0 && code < 0x100;
-export function compile(s: Settings): Compiled {
-  const problems: string[] = [];
-  const morse: number[][] = [];
-  const code = (action = "None") => keycode(action, s.mode);
-  const one = (b: Binding) => {
-    const [tap, hold] = [code(b.tap), code(b.hold)];
-    if (b.double === undefined && b.again === undefined) {
-      if (!hold) return tap;
-      if (!tap) return hold;
-      if (basic(tap)) {
-        if (hold >> 4 === 0x522) return 0x4000 | ((hold & 15) << 8) | tap;
-        const mods = modifiersOf(label(b.hold, s.mode).replace("Option", "Alt"));
-        if (mods.length) return 0x2000 | (bits(mods, s.mode) << 8) | tap;
-      }
+// One key as RMK keeps it: a keycode, or the four parts of a Morse entry
+function form(b: Binding, mode: Mode): number | number[] {
+  const [tap, hold] = [keycode(b.tap, mode), keycode(b.hold, mode)];
+  if (b.double === undefined && b.again === undefined) {
+    if (!hold) return tap;
+    if (!tap) return hold;
+    if (basic(tap)) {
+      if (hold >> 4 === 0x522) return 0x4000 | ((hold & 15) << 8) | tap;
+      const mods = modifiersOf(label(b.hold, mode).replace("Option", "Alt"));
+      if (mods.length) return 0x2000 | (bits(mods, mode) << 8) | tap;
     }
-    const entry = [tap, hold, code(b.double), code(b.again), s.feel.holdMs];
-    const at = morse.findIndex((m) => String(m) === String(entry));
-    return 0x5700 | (at < 0 ? morse.push(entry) - 1 : at);
-  };
-  const keymap = s.layers.map((row) => row.map(one));
-  if (morse.length > limits.multi)
-    problems.push(`長押しや 2 回押しの組み合わせは ${limits.multi} 種類までです（いま ${morse.length} 種類）。`);
-  const combos = s.combos.flatMap((c) => {
-    if (!c) return [];
+  }
+  return [tap, hold, keycode(b.double ?? "None", mode), keycode(b.again ?? "None", mode)];
+}
+
+// `kept`: the Morse entries the keyboard has now. An entry that is still in
+// use stays in its slot, so that one edit does not renumber other keys.
+export function compile(s: Settings, kept: readonly number[][] = []): Compiled {
+  const problems: string[] = [];
+  const forms = s.layers.map((row) => row.map((b) => form(b, s.mode)));
+  const wanted = [...new Set(forms.flat().filter((f) => typeof f !== "number").map((f) => [...f, s.feel.holdMs].join()))];
+  const slots: (string | undefined)[] = kept.map((e) => e.join()).map((e, i, all) => (wanted.includes(e) && all.indexOf(e) === i ? e : undefined));
+  for (const e of wanted) {
+    if (slots.includes(e)) continue;
+    const free = slots.indexOf(undefined);
+    slots[free < 0 ? slots.length : free] = e;
+  }
+  const morse = Array.from(slots, (e, i) => e?.split(",").map(Number) ?? kept[i]);
+  const keymap = forms.map((row) => row.map((f) => (typeof f === "number" ? f : 0x5700 | slots.indexOf([...f, s.feel.holdMs].join()))));
+  if (wanted.length > limits.multi)
+    problems.push(`長押しや 2 回押しの組み合わせは ${limits.multi} 種類までです（いま ${wanted.length} 種類）。`);
+  const combos = s.combos.map((c) => {
+    if (!c) return [0, 0, 0, 0, 0];
     const input = c.keys.map((id) => keymap[c.layer][id]);
     if (input.includes(0) || new Set(input).size < input.length)
       problems.push("同時押しに使うキーには、それぞれ別の割り当てが必要です。");
-    return [[...input, ...Array(4 - input.length).fill(0), code(c.out)]];
+    return [...input, ...Array(4 - input.length).fill(0), keycode(c.out, s.mode)];
   });
   const macros = macroBytes(s);
   if (macros.length > limits.macroBytes)
     problems.push(`手順の合計が保存できる長さを超えています（${macros.length}／${limits.macroBytes} バイト）。`);
   const strong = Number(s.feel.guard === "強め");
   const behavior: Compiled["behavior"] = [
-    [0x02, s.feel.comboMs],
-    [0x07, s.feel.holdMs],
-    // Permissive hold, hold on another key press, the opposite hand only
-    [0x16, strong],
+    [setting.combo, s.feel.comboMs],
+    [setting.hold, s.feel.holdMs],
+    // Hold on another key press, then permissive hold. RMK keeps the first
+    // while it is on, so it has to be switched off before the second goes on.
     [0x17, 1 - strong],
+    [0x16, strong],
+    // The opposite hand only, and never right after another key
     [0x1a, strong],
     [0x1b, strong * 150],
   ];
   return { keymap, morse, combos, macros, behavior, problems };
 }
+// The two of RMK's settings that are read back
+export const setting = { combo: 0x02, hold: 0x07 } as const;
 
 export const macroUse = (s: Settings) => macroBytes(s).length;
 function macroBytes(s: Settings) {
@@ -120,6 +133,136 @@ function macroBytes(s: Settings) {
       0,
     ]),
   );
+}
+
+// The other way: what a keyboard holds, in the words of a settings file.
+// Several words can share a keycode ("GUI" and "Primary" are both Cmd on a
+// Mac), so `hint`, the settings this browser wrote last, decides between
+// them. A key set by another tool to something Studio has no word for reads
+// as empty, and is not written unless it is changed here.
+export type Raw = Pick<Compiled, "keymap" | "morse" | "combos" | "macros"> & { comboMs: number; holdMs: number };
+export type Beside = Omit<Settings, "version" | "layers" | "combos" | "swaps" | "macros" | "feel"> & {
+  guard: Settings["feel"]["guard"];
+  comboLayers: (number | null)[];
+  swaps: ({ key: number; out: number; mod: Swap["mod"] } | null)[];
+};
+
+const preferred = ["None", "Primary", "GUI", "Ctrl", "Alt", "Shift"];
+const words = new Map<Mode, Map<number, string>>();
+function wordsFor(mode: Mode) {
+  let map = words.get(mode);
+  if (map) return map;
+  map = new Map();
+  const all = [...preferred, ...actions, ...onceTargets.map((t) => `Once:${t}`), ...Array.from({ length: limits.macros }, (_, i) => macroAction(i))];
+  for (const a of all) {
+    const code = keycode(a, mode);
+    if (!map.has(code)) map.set(code, a);
+  }
+  words.set(mode, map);
+  return map;
+}
+const keyOf = new Map(Object.entries(hidUsage).map(([name, code]) => [code, name]));
+const modsOf = (n: number, mode: Mode): Mod[] =>
+  ([[1, mode === "Mac" ? "Ctrl" : "Primary"], [2, "Shift"], [4, "Alt"], [8, mode === "Mac" ? "Primary" : "GUI"]] as const).flatMap(([b, m]) => (n & b ? [m] : []));
+
+export function wordOf(code: number, mode: Mode, hint?: string): string | null {
+  if (hint !== undefined && isAction(hint) && keycode(hint, mode) === code) return hint;
+  const word = wordsFor(mode).get(code);
+  if (word !== undefined) return word;
+  // Bit 4 means the right-hand modifiers, which Omnis does not have
+  if (code < 0x100 || code >= 0x1000) return null;
+  const low = code & 255;
+  const own = low >= 0xe0 && low < 0xe4 ? 1 << (low - 0xe0) : 0;
+  const key = own ? null : keyOf.get(low);
+  if (key === undefined) return null;
+  const built = chord(modsOf((code >> 8) | own, mode), key);
+  return isAction(built) ? built : null;
+}
+
+const nothing = (): Binding => ({ tap: "None", hold: "None" });
+function bindingOf(code: number, raw: Raw, mode: Mode, hints: Binding[]): Binding {
+  const entry = code >> 8 === 0x57 ? raw.morse[code & 255] : undefined;
+  const wanted = entry ? entry.slice(0, 4).join() : String(code);
+  const same = hints.find((b) => String(form(b, mode)) === wanted);
+  if (same) return structuredClone(same);
+  if (entry) {
+    const [tap, hold, double, again] = entry.slice(0, 4).map((c) => wordOf(c, mode));
+    if (tap === null || hold === null) return nothing();
+    return { tap, hold, ...(double && double !== "None" && { double }), ...(again && again !== "None" && { again }) };
+  }
+  if (code >= 0x2000 && code < 0x5000) {
+    const tap = wordOf(code & 255, mode);
+    const n = (code >> 8) & 31;
+    const last = 31 - Math.clz32(n || 1);
+    const hold = code >= 0x4000 ? layerActions[(code >> 8) & 15] : n && n < 16 ? wordOf(((n & ~(1 << last)) << 8) | (0xe0 + last), mode) : null;
+    return tap && hold && hold !== "Base" ? { tap, hold } : nothing();
+  }
+  const word = wordOf(code, mode);
+  // A layer key says so on its long press, as the thumb key for Nav does
+  return word === null ? nothing() : (layerActions as readonly string[]).includes(word) ? { tap: "None", hold: word } : { tap: word, hold: "None" };
+}
+
+function macrosOf(bytes: Uint8Array, mode: Mode, hint: Settings): (Macro | null)[] {
+  let at = 0;
+  return Array.from({ length: limits.macros }, (_, slot) => {
+    const steps: Step[] = [];
+    let known = true;
+    while (at < bytes.length && bytes[at] !== 0) {
+      const [mark, kind, a, b] = bytes.subarray(at, at + 4);
+      const before = hint.macros[slot]?.steps[steps.length];
+      const press = (code: number) => {
+        const word = wordOf(code, mode, before && "press" in before ? before.press : undefined);
+        if (word === null) known = false;
+        else steps.push({ press: word });
+      };
+      if (mark !== 1 || !(kind >= 1 && kind <= 7)) {
+        known = false;
+        at++;
+        continue;
+      }
+      if (kind === 1) press(a);
+      else if (kind === 4) steps.push({ wait: a - 1 + (b - 1) * 255 });
+      else if (kind === 5) press(b === 0xff ? a << 8 : a | (b << 8));
+      else known = false;
+      at += kind <= 3 ? 3 : 4;
+    }
+    at++;
+    return known && steps.length > 0 && steps.length <= limits.steps ? { steps } : null;
+  });
+}
+
+export function decompile(raw: Raw, beside: Beside, hint: Settings = defaults()): Settings {
+  const { guard, comboLayers, swaps, ...rest } = beside;
+  const { mode } = rest;
+  const base = defaults();
+  const hints = hint.mode === mode ? [hint, base] : [base];
+  const layers = raw.keymap.map((row, l) => row.map((code, id) => bindingOf(code, raw, mode, hints.map((h) => h.layers[l][id]))));
+  const combos = raw.combos.map((entry, i): Combo | null => {
+    const input = entry.slice(0, 4).filter(Boolean);
+    const out = wordOf(entry[4], mode, hint.combos[i]?.out);
+    if (input.length < 2 || input.length > 3 || !out || out === "None") return null;
+    const known = hints.map((h) => h.combos[i]).find((c) => c && c.layer === comboLayers[i] && c.keys.map((id) => raw.keymap[c.layer][id]).join() === input.join());
+    if (known) return { ...known, keys: [...known.keys], out };
+    for (const layer of comboLayers[i] === null ? [0, 1, 2, 3] : [comboLayers[i]!]) {
+      const ids = input.map((code) => raw.keymap[layer]?.indexOf(code) ?? -1);
+      if (!ids.includes(-1) && new Set(ids).size === ids.length) return { layer, keys: ids.sort((a, b) => a - b), out };
+    }
+    return null;
+  });
+  const within = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  return settingsSchema.parse({
+    version: 2,
+    ...rest,
+    layers,
+    combos,
+    swaps: swaps.map((w, i): Swap | null => {
+      if (!w) return null;
+      const [key, out] = [wordOf(w.key, mode, hint.swaps[i]?.key), wordOf(w.out, mode, hint.swaps[i]?.out)];
+      return key && out ? { mod: w.mod, key, out } : null;
+    }),
+    macros: macrosOf(raw.macros, mode, hint),
+    feel: { holdMs: within(raw.holdMs, 150, 500), comboMs: within(raw.comboMs, 20, 120), guard },
+  });
 }
 // Where each of the 40 keys sits in the 4 x 12 matrix RMK scans: the left
 // hand first, then the right

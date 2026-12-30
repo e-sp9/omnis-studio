@@ -205,12 +205,19 @@ describe("firmware", () => {
     });
   });
   it("retains fractional motion", () => {
-    const apply = rotation(s.pointer);
+    const turned = { ...s.pointer, cos: 8192, sin: 5736, swap: false, invert_y: false };
+    const apply = rotation(turned);
     expect(apply(1, 0)).toEqual([0, 0]);
     expect(apply(1, 0)).toEqual([1, 1]);
-    expect(
-      rotation({ ...s.pointer, swap: true, invert_y: true })(100, 0),
-    ).toEqual([57, -81]);
+    expect(rotation({ ...turned, swap: true, invert_y: true })(100, 0)).toEqual([57, -81]);
+  });
+  it("moves the pointer with the thumb, as RIGHT_TRACKBALL does", () => {
+    // e-sp9/omnis-keyboard#77: the sensor's counts for the thumb rolling to
+    // the right and away, and where the pointer goes. HID +Y points down.
+    expect(s.pointer).toEqual({ cos: 10000, sin: 0, gain: 1000, swap: true, invert_x: false, invert_y: true, autoClickMs: 500 });
+    const roll = (x: number, y: number) => rotation(s.pointer)(x, y);
+    expect(roll(-226, 9659)).toEqual([9659, 226]);
+    expect(roll(9962, 0).map((v) => v + 0)).toEqual([0, -9962]);
   });
   it("round trips a changed binding", () => {
     const map = defaults();

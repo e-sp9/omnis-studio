@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compile, decodeBlocks, defaults, encodeBlocks, flashItem, fromReports, isAction, actions, keycode, macroAction, MockOmnisTransport, REPORT, toReports,
+  compile, decodeBlocks, decompile, defaults, wordOf, encodeBlocks, flashItem, fromReports, isAction, actions, keycode, macroAction, MockOmnisTransport, REPORT, toReports,
   type BlockName, type Stage,
 } from "./index";
 import { everything } from "./everything";
@@ -27,7 +27,7 @@ describe("RMK 0.9.0 keycodes", () => {
     expect(c.keymap[0].slice(30)).toEqual([0xd1, 0xd2, 0x5700, 0xe1, 0x412c, 0xe3, 0xe2, 0x5223, 0x4228, 0]);
     // The voice key is the same on all layers and takes one slot
     expect(c.morse).toEqual([[0x52c, 0x1e2, 0, 0, 300]]);
-    expect(c.combos).toEqual([[0x09, 0x0d, 0, 0, 0x12c]]);
+    expect(c.combos).toEqual([[0x09, 0x0d, 0, 0, 0x12c], ...Array(7).fill([0, 0, 0, 0, 0])]);
     expect(c.macros).toHaveLength(0);
     expect(c.problems).toEqual([]);
   });
@@ -46,6 +46,62 @@ describe("RMK 0.9.0 keycodes", () => {
     const c = defaults();
     c.combos[0]!.keys = [35, 39];
     expect(compile(c).problems[0]).toContain("別の割り当て");
+  });
+});
+describe("reading a keyboard back", () => {
+  const read = (s: ReturnType<typeof defaults>, hint?: ReturnType<typeof defaults>) => {
+    const { keymap, morse, combos, macros } = compile(s);
+    const { comboMs, holdMs } = s.feel;
+    return decompile({ keymap, morse, combos, macros, comboMs, holdMs }, decodeBlocks(encodeBlocks(s)), hint);
+  };
+  it("gives the same settings on both systems, with nothing remembered", () => {
+    for (const mode of ["Mac", "Windows"] as const) {
+      expect(read({ ...defaults(), mode })).toEqual({ ...defaults(), mode });
+      // Words that share a keycode come back as the usual one for it
+      const s = { ...everything(), mode };
+      const back = read(s);
+      expect(compile(back)).toEqual(compile(s));
+      expect(back).toEqual(s);
+    }
+  });
+  it("prefers the words this browser wrote last", () => {
+    const s = defaults();
+    s.layers[0][3].tap = "GUI";
+    s.layers[0][4] = { tap: "Cmd", hold: "None" };
+    s.layers[0][5] = { tap: "Shift+4", hold: "Ctrl+Alt" };
+    s.swaps[2] = { mod: "Alt", key: "GUI", out: "Cmd" };
+    s.macros[1] = { steps: [{ press: "Shift+4" }, { wait: 5000 }] };
+    s.combos[3] = { layer: 0, keys: [1, 2], out: "GUI" };
+    expect(read(s, s)).toEqual(s);
+    const plain = read(s);
+    expect([3, 4, 5].map((id) => plain.layers[0][id])).toEqual([
+      { tap: "Primary", hold: "None" }, { tap: "Primary", hold: "None" }, { tap: "$", hold: "PTT" },
+    ]);
+    // What was remembered for the other system says nothing about this one
+    expect(read({ ...s, mode: "Windows" }, s).layers[0][3].tap).toBe("GUI");
+  });
+  it("reads every word that has a keycode of its own", () => {
+    for (const mode of ["Mac", "Windows"] as const)
+      for (const a of [...actions, "Primary+Shift+4", "Ctrl+Alt+Del", "Alt+F4", "Once:Nav", "Once:Shift", macroAction(15)]) {
+        const code = keycode(a, mode);
+        expect(wordOf(code, mode, a), a).toBe(a);
+        expect(keycode(wordOf(code, mode)!, mode), a).toBe(code);
+      }
+    // Right Ctrl + A, Grave Escape, a media key, layer 9
+    for (const code of [0x1104, 0x7c16, 0xa8, 0x5229]) expect(wordOf(code, "Mac")).toBeNull();
+  });
+  it("keeps the Morse slots of keys that did not change", () => {
+    const s = defaults();
+    s.layers[0][0] = { tap: "Esc", hold: "!" };
+    s.layers[0][1] = { tap: "Tab", hold: "@" };
+    const first = compile(s);
+    s.layers[0][0] = { tap: "Q", hold: "None" };
+    s.layers[0][2] = { tap: "E", hold: "#" };
+    const next = compile(s, first.morse);
+    expect([1, 32].map((id) => next.keymap[0][id])).toEqual([1, 32].map((id) => first.keymap[0][id]));
+    // The new one takes the slot the first key gave up
+    expect(next.keymap[0][2]).toBe(first.keymap[0][0]);
+    expect(next.morse).toHaveLength(3);
   });
 });
 describe("the custom reports", () => {
@@ -110,7 +166,7 @@ describe("the virtual keyboard", () => {
     t.simulate({ link: "BLE" });
     expect(t.snapshot().update).toMatchObject({ stage: "rollback", version: "0.9.0", slot: "A" });
     expect(await t.read()).toEqual(everything());
-    await t.connect("USB + BLE");
+    await t.connect();
     await t.reset();
     await until("done");
     expect(t.snapshot().update).toMatchObject({ version: "0.9.1", slot: "B", restored: true });

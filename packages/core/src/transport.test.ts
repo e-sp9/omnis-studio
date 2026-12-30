@@ -47,7 +47,7 @@ describe("rollback causes", () => {
   it("starts disconnected when asked and can slow or fail writes", async () => {
     const t = new MockOmnisTransport({ device: { link: "未接続" } });
     await expect(t.write(t.snapshot().settings)).rejects.toThrow();
-    await t.connect("USB + BLE");
+    await t.connect();
     t.simulateWrite("disconnect");
     await expect(t.write(t.snapshot().settings)).rejects.toThrow("接続が切れました");
     expect(t.snapshot().device.link).toBe("未接続");

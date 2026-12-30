@@ -2,8 +2,9 @@ import { keys } from "./layout";
 import { limits, type Settings } from "./settings";
 
 // The smallest pieces a write is made of. Everything one key does travels
-// together, and the trackball angle keeps cos and sin together, so a write
-// that stops half way never leaves a key or the angle half changed.
+// together, and so does the way the trackball faces (its angle and which axes
+// are swapped or inverted), so a write that stops half way never leaves a key
+// or the pointer half changed.
 const fields = {
   feel: ["holdMs", "comboMs", "guard"],
   drum: ["reverse", "inertia", "flickMs", "glideMs"],
@@ -19,21 +20,13 @@ export type Unit =
   | { kind: "key"; layer: number; id: number }
   | { kind: "tri" }
   | { kind: "dial"; slot: "normal" | "shift" | "nav" }
-  | {
-      kind: "pointer";
-      field: "angle" | "gain" | "autoClickMs" | "swap" | "invert_x" | "invert_y";
-    }
+  | { kind: "pointer"; field: (typeof pointerFields)[number] }
   | { [K in Section]: { kind: K; field: (typeof fields)[K][number] } }[Section];
 
 const dialSlots = ["normal", "shift", "nav"] as const;
-const pointerFields = [
-  "angle",
-  "gain",
-  "autoClickMs",
-  "swap",
-  "invert_x",
-  "invert_y",
-] as const;
+const pointerFields = ["facing", "gain", "autoClickMs"] as const;
+const facingFields = ["cos", "sin", "swap", "invert_x", "invert_y"] as const;
+const pointerPart = (field: (typeof pointerFields)[number]) => (field === "facing" ? facingFields : ([field] as const));
 const slotUnits = (kind: Slotted) =>
   Array.from({ length: limits[slotted[kind]] }, (_, slot): Unit => ({ kind, slot }));
 
@@ -101,9 +94,7 @@ export function differs(a: Settings, b: Settings, u: Unit): boolean {
     case "dial":
       return a.dial[u.slot] !== b.dial[u.slot];
     case "pointer":
-      return u.field === "angle"
-        ? a.pointer.cos !== b.pointer.cos || a.pointer.sin !== b.pointer.sin
-        : a.pointer[u.field] !== b.pointer[u.field];
+      return pointerPart(u.field).some((f) => a.pointer[f] !== b.pointer[f]);
     default:
       return (a[u.kind] as Record<string, unknown>)[u.field] !== (b[u.kind] as Record<string, unknown>)[u.field];
   }
@@ -132,10 +123,8 @@ export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
       return { ...to, swaps: swapIn(to.swaps, from.swaps, u.slot) };
     case "dial":
       return { ...to, dial: { ...to.dial, [u.slot]: from.dial[u.slot] } };
-    case "pointer": {
-      const { cos, sin } = from.pointer;
-      return { ...to, pointer: { ...to.pointer, ...(u.field === "angle" ? { cos, sin } : { [u.field]: from.pointer[u.field] }) } };
-    }
+    case "pointer":
+      return { ...to, pointer: { ...to.pointer, ...Object.fromEntries(pointerPart(u.field).map((f) => [f, from.pointer[f]])) } };
     default:
       return { ...to, [u.kind]: { ...to[u.kind], [u.field]: (from[u.kind] as Record<string, unknown>)[u.field] } };
   }

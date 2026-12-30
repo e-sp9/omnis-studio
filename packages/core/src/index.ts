@@ -14,3 +14,6 @@ export * from "./sync";
 export * from "./keyselect";
 export * from "./release";
 export * from "./persist";
+export * from "./hid";
+export * from "./dfu";
+export * from "./device";
