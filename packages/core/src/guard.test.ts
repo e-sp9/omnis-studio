@@ -17,6 +17,8 @@ describe("the way into each layer", () => {
     const s = defaults();
     expect(lostLayers(s, change((n) => (n.layers[0][34].hold = "Shift")))).toEqual([1]);
     expect(lostLayers(s, change((n) => (n.layers[0][34].tap = "Tab")))).toEqual([]);
+    // Numbers would still open Nav through Space, but the thumb no longer does
+    expect(lostLayers(s, change((n) => (n.layers[0][37].hold = "Shift")))).toEqual([3]);
     // Another key still opens it
     const two = change((n) => (n.layers[0][39] = { tap: "Numbers", hold: "None" }));
     expect(occupied(two, 1)).toEqual([]);

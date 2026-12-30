@@ -109,6 +109,8 @@ type Props = {
   auto?: readonly number[];
   // A key just picked by pressing it on the keyboard in use
   flash?: number | null;
+  // Keys that are down now
+  down?: readonly number[];
 };
 
 export function Board({
@@ -123,6 +125,7 @@ export function Board({
   held = [],
   auto = [],
   flash = null,
+  down = [],
 }: Props) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const refs = useRef(new Map<Selection, SVGGElement>());
@@ -201,7 +204,7 @@ export function Board({
     const w = k.width,
       h = k.depth;
     const sel = live && selected === k.id;
-    const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold);
+    const changed = !fw && (b.tap !== d.tap || b.hold !== d.hold || b.double !== d.double || b.again !== d.again);
     const macro = k.name === "macro";
     const tap = fw ? "" : macro && b.tap === "None" && b.hold === "None" ? "Macro" : legend(b.tap, s.mode);
     const hold = fw || b.hold === "None" ? "" : legend(b.hold, s.mode);
@@ -217,7 +220,7 @@ export function Board({
     // Starts with what is printed on the cap, so speech input can use it
     const shown = [tap, hold].filter(Boolean).join(" ");
     const label = `${shown ? shown + "。" : ""}${where(k)}。短く押す: ${describe(b.tap, s.mode)}。押し続ける: ${describe(b.hold, s.mode)}${changed ? "。未書き込みの変更あり" : ""}`;
-    const cls = ["key", sel && "is-sel", changed && "is-changed", isNew && "is-new", flash === k.id && "is-flash"]
+    const cls = ["key", sel && "is-sel", changed && "is-changed", isNew && "is-new", flash === k.id && "is-flash", down.includes(k.id) && "is-down"]
       .filter(Boolean)
       .join(" ");
     return (

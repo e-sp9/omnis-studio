@@ -54,9 +54,13 @@ export function both(s: Settings): boolean {
   const holds = (layer: number, target: number) => openers(s, layer).some((o) => o.target === target && o.how === "held");
   return (holds(0, 1) && holds(1, 2)) || (holds(0, 2) && holds(2, 1));
 }
+// The same with the keys of Base alone: what one thumb can do
+const direct = (s: Settings) => new Set([...openers(s, 0).map((o) => o.target), ...(s.tri && both(s) ? [3] : [])]);
+// Layers an edit makes harder or impossible to get to. The thumbs do the
+// same on every layer, so without its own key on Base a layer may still
+// open through another one; that is a loss too.
 export function lostLayers(before: Settings, after: Settings): number[] {
-  const left = reachable(after);
-  return [...reachable(before)].filter((l) => !left.has(l)).sort();
+  return [1, 2, 3].filter((l) => [direct, reachable].some((ways) => ways(before).has(l) && !ways(after).has(l)));
 }
 // Where the way into a layer is: keys on Base if there are any, else the
 // first layer that has some

@@ -90,14 +90,17 @@
   stroke-width: 0.7;
 }
 .key.is-sel .face,
-.key.is-new .face {
+.key.is-new .face,
+.key.is-down .face {
   fill: var(--k-sel);
   stroke: var(--k-sel);
 }
-.key.is-sel .t {
+.key.is-sel .t,
+.key.is-down .t {
   fill: var(--k-selink);
 }
-.key.is-sel .h {
+.key.is-sel .h,
+.key.is-down .h {
   fill: var(--k-selsub);
 }
 .key.is-sel .pm {

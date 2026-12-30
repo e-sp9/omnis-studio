@@ -16,6 +16,8 @@ const paths = {
   ball: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 4Q20 10 15 20M4 16Q10 6 20 9",
   dial: "M7 8a5 5 0 0 1 10 0v8a5 5 0 0 1-10 0zM7 9h10M7 12h10M7 15h10",
   arrow: "M3 12h18m-6-6 6 6-6 6",
+  link: "M9 12h6M9.5 7H7a5 5 0 0 0 0 10h2.5M14.5 7H17a5 5 0 0 1 0 10h-2.5",
+  play: "M7 4v16l13-8z",
   rotate: "M4 6v5h5M4 11a8 8 0 1 1 1 5",
 };
 export function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {

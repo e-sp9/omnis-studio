@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { actions, defaults, keys, project } from "@omnis/core";
-import { Board, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, layerKind, where } from "./index";
+import { Board, chordParts, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, layerKind, where } from "./index";
 
 const s = defaults();
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);
@@ -78,6 +78,22 @@ describe("PROOF words", () => {
     expect(describeAction("Toggle", "Windows")).toContain("Ctrl+Shift+Space");
     expect(where(keys[13])).toContain("ホーミング突起");
   });
+  it("writes shortcuts, one-shots and macros in plain words", () => {
+    expect(chordParts("Primary+Shift+4", "Mac")).toEqual(["⌘", "⇧", "4"]);
+    expect(chordParts("Primary+Shift+4", "Windows")).toEqual(["Ctrl", "Shift", "4"]);
+    expect(chordParts("Q", "Mac")).toBeNull();
+    expect([legend("Primary+Shift+4", "Mac"), legend("Primary+Shift+4", "Windows")]).toEqual(["⌘⇧4", "Ctrl+Shift+4"]);
+    expect(["Once:Shift", "Once:Symbols", "Macro:2", "Lang"].map((a) => legend(a, "Mac"))).toEqual(["次だけ ⇧", "次だけ 03", "手順 2", "入力切替"]);
+    expect(describeAction("Once:Nav", "Mac")).toBe("次の 1 打だけ Nav レイヤーを開く");
+    expect(describeAction("Primary+Shift+4", "Mac")).toBe("Cmd + Shift + 4");
+    // None of the firmware's own words reaches the screen
+    for (const mode of ["Mac", "Windows"] as const)
+      for (const a of [...actions, "Once:Shift", "Macro:1", "Ctrl+Alt"])
+        expect(`${legend(a, mode)} ${paletteLabel(a, mode)} ${describeAction(a, mode)}`).not.toMatch(/\b(MT|LT|MO|OSM|OSL|TD)\(|Fork|Morse|Once:|Macro:/);
+  });
+  it("marks the keys that are down", () => {
+    expect(html(<Board settings={s} layer={0} caseColor="charcoal" down={[13, 16]} />).match(/is-down/g)).toHaveLength(2);
+  });
   it("finds the thumb keys that bring up each layer", () => {
     expect([1, 2, 3].map((l) => activators(s, l))).toEqual([[34], [38], [37]]);
   });
@@ -86,8 +102,19 @@ describe("PROOF words", () => {
 describe("shared with the desktop HUD", () => {
   it("words a layer the same way on both", () => {
     expect([0, 1, 2, 3].map((l) => layerKind(s, l))).toEqual(["いつも有効なレイヤー", "Space を押している間", "Enter を押している間", "親指キーを押している間"]);
+    const next = structuredClone(s);
+    next.layers[0][37] = { tap: "Once:Nav", hold: "None" };
+    expect(layerKind(next, 3)).toBe("次だけ 04 を押したあとの 1 打だけ");
+    next.layers[0][37].tap = "None";
+    next.combos[1] = { layer: 0, keys: [0, 1], out: "Nav" };
+    expect(layerKind(next, 3)).toBe("Q と W を押している間");
+    next.combos[1] = null;
+    next.tri = true;
+    expect(layerKind(next, 3)).toBe("Numbers と Symbols を同時に開いている間");
     const none = structuredClone(s);
     none.layers[0][37].hold = "None";
+    expect(layerKind(none, 3)).toBe("Space を押しながら親指キーを押している間");
+    none.layers.forEach((l) => (l[37].hold = "None"));
     expect(layerKind(none, 3)).toBe("このレイヤーに切り替えるキーがありません");
     // Two keys: a space only between Latin and Japanese
     const two = structuredClone(s);

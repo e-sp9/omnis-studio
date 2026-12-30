@@ -24,20 +24,20 @@ export type Release = z.infer<typeof releaseSchema>;
 export const parseRelease = (data: unknown): Release =>
   releaseSchema.parse(data);
 
-// No firmware has been released yet. This placeholder only shows where the
-// notes of a real release will go; it does not describe any change.
+// No firmware has been released yet. These lines are examples of how the notes
+// of a real release will read; they do not describe any change.
 export const sampleRelease: Release = {
   version: "0.9.1",
   date: null,
   sample: true,
   highlights: [
     {
-      title: "見本：ここに、このバージョンの主な変更点が入ります",
+      title: "見本：ドラムを弾いたあと、なめらかに止まるようになります",
       detail:
         "ファームウェアはまだ公開されていません。公開後は、配布元の更新内容をそのまま表示します。",
     },
     {
-      title: "見本：変更点は 1 行ずつ、操作に関わるものから並べます",
+      title: "見本：左右の無線が切れても、早くつながり直します",
     },
   ],
   technical: [

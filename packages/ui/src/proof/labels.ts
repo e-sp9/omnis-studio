@@ -1,4 +1,4 @@
-import { keys, shortcuts, type Key, type Mode, type Settings } from "@omnis/core";
+import { anchors, keys, layerActions, macroSlot, onceTarget, parseChord, shortcuts, type Key, type Mod, type Mode, type Settings } from "@omnis/core";
 
 // Words the PROOF screens use for layers, assignments and key positions.
 export const layerNames = ["Base", "Numbers", "Symbols", "Nav"] as const;
@@ -18,10 +18,21 @@ export const groups: readonly (readonly [string, readonly string[]])[] = [
     ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
   ],
   ["音声", ["Toggle", "PTT"]],
+  ["入力", ["Lang", "CapsWord", "Repeat"]],
   ["本体", ["Profile", "Link", "Mac", "Windows"]],
 ];
 
 const os = (mode: Mode) => shortcuts[mode] as Record<string, string>;
+
+const symbol: Record<Mod, string> = { Primary: "⌘", GUI: "⌘", Ctrl: "⌃", Alt: "⌥", Shift: "⇧" };
+const windows: Record<Mod, string> = { Primary: "Ctrl", GUI: "Win", Ctrl: "Ctrl", Alt: "Alt", Shift: "Shift" };
+export const modLabel = (m: Mod, mode: Mode) => (mode === "Mac" ? symbol : windows)[m];
+const layerNumber = (a: string) => `0${layerActions.indexOf(a as "Nav") + 1}`;
+// The keys of a shortcut one by one, e.g. ⌘ ⇧ 4; null when it is not one
+export function chordParts(a: string, mode: Mode): string[] | null {
+  const c = parseChord(a);
+  return c && [...c.mods.map((m) => modLabel(m, mode)), ...(c.key ? [legend(c.key, mode)] : [])];
+}
 
 // Legend printed on a keycap
 export function legend(a: string, mode: Mode) {
@@ -48,8 +59,18 @@ export function legend(a: string, mode: Mode) {
       return "Mac OS";
     case "Windows":
       return "Win OS";
+    case "Lang":
+      return "入力切替";
+    case "CapsWord":
+      return "単語大文字";
+    case "Repeat":
+      return "くり返し";
   }
-  return os(mode)[a] ?? a;
+  const macro = macroSlot(a);
+  if (macro !== null) return `手順 ${macro + 1}`;
+  const once = onceTarget(a);
+  if (once) return `次だけ ${layerActions.includes(once as "Nav") ? layerNumber(once) : modLabel(once as Mod, mode)}`;
+  return chordParts(a, mode)?.join(mode === "Mac" ? "" : "+") ?? os(mode)[a] ?? a;
 }
 
 // Label on a palette button
@@ -75,8 +96,14 @@ export function paletteLabel(a: string, mode: Mode) {
       return "03 Symbols";
     case "Nav":
       return "04 Nav";
+    case "Lang":
+      return "入力切替";
+    case "CapsWord":
+      return "単語だけ大文字";
+    case "Repeat":
+      return "直前のキー";
   }
-  return os(mode)[a] ?? a;
+  return os(mode)[a] ?? legend(a, mode);
 }
 
 // What an action does, as a sentence fragment
@@ -109,7 +136,18 @@ export function describe(a: string, mode: Mode) {
       return "Mac 用の割り当てに切り替える";
     case "Windows":
       return "Windows 用の割り当てに切り替える";
+    case "Lang":
+      return `日本語と英字の入力を切り替える（${m.Lang} を送信）`;
+    case "CapsWord":
+      return "次の 1 語だけ大文字で入力する";
+    case "Repeat":
+      return "直前のキーをもう一度入力する";
   }
+  if (macroSlot(a) !== null) return "登録した手順を順番に実行する";
+  const once = onceTarget(a);
+  if (once) return `次の 1 打だけ ${layerActions.includes(once as "Nav") ? `${once} レイヤーを開く` : `${os(mode)[once] ?? once} を付ける`}`;
+  const chord = parseChord(a);
+  if (chord) return [...chord.mods.map((x) => os(mode)[x] ?? x), ...(chord.key ? [chord.key] : [])].join(" + ");
   return a;
 }
 
@@ -128,6 +166,7 @@ export function bindingText(b: Settings["layers"][number][number], mode: Mode) {
   return [
     legend(b.tap, mode) || (b.hold === "None" ? "なし" : ""),
     b.hold === "None" ? "" : legend(b.hold, mode),
+    ...[b.double, b.again].map((a) => (a ? legend(a, mode) : "")),
   ]
     .filter(Boolean)
     .join(" / ");
@@ -145,24 +184,30 @@ export function where(k: Key) {
   return `${side} · ${["下段", "中段", "上段"][k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;
 }
 
-// Keys whose hold, on Base, brings up the given layer
-export const activators = (s: Settings, layer: number) =>
-  layer === 0
-    ? []
-    : s.layers[0].flatMap((b, id) => (b.hold === layerNames[layer] ? [id] : []));
+// Keys that bring up the given layer
+export const activators = (s: Settings, layer: number) => (layer === 0 ? [] : [...new Set(anchors(s, layer).flatMap((o) => o.ids))]);
 
 // Words joined with a space only where Latin text meets Japanese
 // ("Space を", "Esc か親指キーを")
 const latin = /[\x21-\x7e]/;
-const glue = (words: string[]) => words.reduce((a, w) => a + (latin.test(a.slice(-1)) || latin.test(w.slice(0, 1)) ? " " : "") + w);
+export const glue = (words: string[]) => words.reduce((a, w) => a + (latin.test(a.slice(-1)) || latin.test(w.slice(0, 1)) ? " " : "") + w);
+
+// What a key is called when someone is told to press it
+export const keyName = (s: Settings, id: number) =>
+  legend(s.layers[0][id].tap, s.mode) || (keys[id].name === "macro" ? "Macro" : "親指キー");
 
 // When a layer is in effect, under its name on the drawing
 export function layerKind(s: Settings, layer: number) {
   if (layer === 0) return "いつも有効なレイヤー";
-  const ids = activators(s, layer);
-  if (!ids.length) return "このレイヤーに切り替えるキーがありません";
-  const names = ids.map((i) => legend(s.layers[0][i].tap, s.mode) || (keys[i].name === "macro" ? "Macro" : "親指キー"));
-  return glue([...names.flatMap((n, i) => (i ? ["か", n] : [n])), "を押している間"]);
+  const ways = anchors(s, layer);
+  const held = ways.filter((o) => o.how === "held");
+  const list = held.length ? held : ways;
+  const first = list[0]?.layer ?? 0;
+  if (s.tri && layer === 3 && (first || !list.length)) return "Numbers と Symbols を同時に開いている間";
+  if (!list.length) return "このレイヤーに切り替えるキーがありません";
+  const through = first ? activators(s, first).slice(0, 1).flatMap((id) => [keyName(s, id), "を押しながら"]) : [];
+  const words = list.flatMap((o, i) => [...(i ? ["か"] : []), ...o.ids.flatMap((id, j) => [...(j ? ["と"] : []), keyName(s, id)])]);
+  return glue([...through, ...words, held.length ? "を押している間" : "を押したあとの 1 打だけ"]);
 }
 
 // Trackball correction angle in whole degrees
