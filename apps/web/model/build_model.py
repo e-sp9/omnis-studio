@@ -20,18 +20,19 @@ parser.add_argument("case", type=Path)
 parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "src/model/rev0.bin")
 args = parser.parse_args()
 stl = args.case / "stl"
-hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))}
+hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))
+          if f.name != "keycap_tray.stl"}
 digest = hashlib.sha256("\n".join(f"{k}:{v}" for k, v in hashes.items()).encode()).hexdigest()[:12]
-if len(hashes) != 29 or digest != "0837df419892":
-    sys.exit(f"Expected omnis-keyboard c1601e72, got {len(hashes)} STLs ({digest})")
+if len(hashes) != 30 or digest != "d460e90dc738":
+    sys.exit(f"Expected omnis-keyboard 4f52d5ee, got {len(hashes)} STLs ({digest})")
 
 sys.path.insert(0, str(args.case.resolve()))
-from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell
+from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell, upper_lock
 from omnis_case.params import HEIGHT
 
 deck_params, p, files = manifest.load_intact_set(stl)
 code_digest = json.loads((stl / "build.json").read_text())["code_digest"]
-if code_digest != "c9fb790ad3b0" or manifest.code_digest() != code_digest:
+if code_digest != "e29f2f952e90" or manifest.code_digest() != code_digest:
     sys.exit("Mismatched REV.0 case code")
 if deck_params != p or set(files.values()) != hashes.keys():
     sys.exit("Mismatched REV.0 assembly")
@@ -128,10 +129,14 @@ def half(side):
 
     add(side, "left_corner_module", "trim", cup, centre)
     add(side, "left_control_frame", "trim", cup, centre - cup[:, 2] * HEIGHT)
-    for name, sites, depth in (("washer", p.corner_screws, p.corner_datum + 6.2),
-                               ("clamp", p.clamp_screws, parts.ball_cup_flange_top_z(p) + 3)):
-        for x, y in sites:
-            add(side, "left_corner_" + name, "trim", cup @ flip, centre + cup @ [x, y, depth])
+    # Reverse both print poses as in upper_lock.in_place.
+    add(side, "left_corner_bridge", "trim", cup @ geom.rot_y(180),
+        centre + cup @ [0, 20, upper_lock.REAR])
+    add(side, "left_corner_latch", "trim", cup @ geom.rot_x(-90),
+        centre + cup @ [0, upper_lock.tail_y(), upper_lock.REAR + 2.8])
+    for x, y in p.clamp_screws:
+        add(side, "left_corner_clamp", "trim", cup @ flip,
+            centre + cup @ [x, y, parts.ball_cup_flange_top_z(p) + 3])
     # Undo the journal's print transform (case/build.py, all_parts).
     journal = cup @ geom.rot_y(-90)
     add(side, "left_wheel_journal", "trim", journal,
