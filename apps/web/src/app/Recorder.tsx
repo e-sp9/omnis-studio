@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { actions, type Settings } from "@omnis/core";
-import { describe, groups, modLabel, paletteLabel } from "@omnis/ui/proof";
+import { describe, groups, modLabel, paletteLabel } from "@omnis/ui";
 import { slotValue, strokes, type Studio } from "./useStudio";
 import { Badges, Toggle } from "./Controls";
 import { Icon } from "./Marks";

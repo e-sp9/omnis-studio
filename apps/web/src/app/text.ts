@@ -9,45 +9,8 @@ import {
   type Unit,
   type SyncState,
 } from "@omnis/core";
-import { bindingText, layerNames, legend, modLabel } from "@omnis/ui/proof";
+import { batteryNames, bindingText, comboText, layerNames, legend, modLabel } from "@omnis/ui";
 
-const compact: Record<string, string> = {
-  Profile: "接続先",
-  Numbers: "Num",
-  Symbols: "Sym",
-  Nav: "Nav",
-  Left: "L",
-  Right: "R",
-  Middle: "M",
-  Toggle: "Mic",
-  PTT: "発話",
-  Mac: "Mac",
-  Windows: "Win",
-  None: "–",
-  Bksp: "⌫",
-  Enter: "↵",
-  Shift: "⇧",
-  Alt: "⌥",
-  Primary: "⌘",
-  GUI: "⌘",
-  "Ctrl+Option": "⌃⌥",
-  "Ctrl+Shift": "⌃⇧",
-  "Ctrl+Option+Space": "⌃⌥␣",
-  "Ctrl+Shift+Space": "⌃⇧␣",
-  Lang: "あA",
-  CapsWord: "Aa",
-  Repeat: "↻",
-};
-// The few characters that fit on a keycap
-export function short(action: string, mode: Mode) {
-  if (mode === "Windows" && ["Alt", "Primary", "GUI"].includes(action)) return legend(action, mode);
-  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "手順").replace("Shift+", "⇧").replace("Bksp", "⌫").replace("Enter", "↵").replaceAll("+", mode === "Windows" ? "" : "+");
-}
-export const keyText = (d: Settings, layer: number, id: number) => {
-  const b = d.layers[layer][id];
-  return short(b.tap === "None" ? b.hold : b.tap, d.mode);
-};
-export const comboText = (d: Settings, ids: readonly number[], layer: number) => ids.map((id) => keyText(d, layer, id)).join(" ＋ ");
 // The four modifiers a computer has, in the order of its keyboard's row
 export const modsFor = (mode: Mode): Mod[] => ["Primary", "Alt", mode === "Mac" ? "Ctrl" : "GUI", "Shift"];
 
@@ -107,7 +70,6 @@ export function changeText(u: Unit, before: Settings, after: Settings) {
         : from("スリープ", sleepText(before.power.sleepMin), sleepText(after.power.sleepMin));
   }
 }
-export const batteryNames = { NiMH: "ニッケル水素", アルカリ: "アルカリ", 直線: "その他" } as const;
 export const sleepText = (min: number) => (min ? `${min} 分` : "しない");
 
 // Why an update cannot start, in the words of the person holding the keyboard

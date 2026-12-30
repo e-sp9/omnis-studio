@@ -1,10 +1,10 @@
 import { battery, modes, sleepChoices } from "@omnis/core";
-import { keyName } from "@omnis/ui/proof";
+import { batteryNames, keyName } from "@omnis/ui";
 import { Segments, Toggle } from "./Controls";
 import { Firmware } from "./Firmware";
 import { Icon } from "./Marks";
 import type { Studio } from "./useStudio";
-import { batteryNames, sleepText, unsupported } from "./text";
+import { sleepText, unsupported } from "./text";
 
 // Keys that switch the Bluetooth destination: the way into Nav, then the key
 export function profileKeys(st: Pick<Studio, "s">): number[] {

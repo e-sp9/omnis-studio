@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { battery, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
-import { layerKind, layerNames } from "@omnis/ui/proof";
+import { Dots, layerKind, layerNames } from "@omnis/ui";
 import { useStudio, type Studio } from "./useStudio";
 import { changeText, unsupported, writeNotice } from "./text";
 import { Stage } from "./Stage";
-import { Dots, Icon } from "./Marks";
+import { Icon } from "./Marks";
 import { ComboPanel, KeyPanel, Moving, Tri } from "./KeyPanel";
 import { PointerPanel } from "./Pointer";
 import { DevicePanel } from "./Device";

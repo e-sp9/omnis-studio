@@ -1,9 +1,8 @@
 import { createRoot } from "react-dom/client";
-import "@omnis/ui/proof/tokens.css";
-import "@omnis/ui/proof/parts.css";
-import "@omnis/ui/proof/board.css";
-import "@omnis/ui/proof/plate.css";
-import "@omnis/ui/proof/fonts.css";
+import "@fontsource-variable/geist";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@omnis/ui/tokens.css";
+import "@omnis/ui/board.css";
 import "./desktop.css";
 import { Hud } from "./Hud";
 import { Tray } from "./Tray";

@@ -515,11 +515,11 @@ fn main() {
             }
             let menu = Menu::new(app)?;
             for (id, title) in [
-                ("hud", "HUD の表示を切り替える"),
+                ("hud", "早見表の表示を切り替える"),
                 ("web", "Web Studio を開く"),
-                ("normal", "デモ · 電池を通常に戻す"),
-                ("low", "デモ · 電池を低残量にする"),
-                ("absent", "デモ · 左手の電池を外す"),
+                ("normal", "デモの残量: 十分"),
+                ("low", "デモの残量: 残りわずか"),
+                ("absent", "デモの残量: 左手なし"),
                 ("quit", "終了"),
             ] {
                 menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?;

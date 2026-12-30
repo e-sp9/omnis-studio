@@ -1,15 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decode, defaults, diff, extras, keys, restoreDraft, settingsFile, type Settings } from "@omnis/core";
+import { decode, defaults, diff, extras, face, keys, restoreDraft, settingsFile, type Settings } from "@omnis/core";
 import editedExport from "./fixtures/omnis-5a67f33.json?raw";
 import previousExport from "./fixtures/omnis-3a6ca01.json?raw";
-import { activators, Board } from "@omnis/ui/proof";
-import { HudView } from "./Hud";
+import { activators, Board } from "@omnis/ui";
+import { HudView, joined, sideBySide } from "./Hud";
 import { applied, readSettingsFile, SETTINGS_LIMIT } from "./keymap";
 import { prettyShortcut } from "./state";
 import { failure, Failure } from "./failure";
 import { messages, middle, noMsg, shortcutRefused, shortcutUnavailable, shownMessage, type MsgEvent, type MsgState } from "./message";
-import { HudButton } from "./Tray";
+import { accelerator, HudButton } from "./Tray";
 import { PRODUCTION, type Status } from "./types";
 
 // A keymap edited in the Web Studio: keys, tap/hold, dial and trackball
@@ -24,8 +24,7 @@ function custom(): Settings {
   s.layers[1][5] = { tap: "F5", hold: "None" };
   s.layers[3][16] = { tap: "Home", hold: "Shift" };
   s.dial = { normal: "音量", shift: "縦スクロール", nav: "横スクロール" };
-  const r = (-20 * Math.PI) / 180;
-  s.pointer = { cos: Math.round(1e4 * Math.cos(r)), sin: Math.round(1e4 * Math.sin(r)), gain: 1600, swap: false, invert_x: true, invert_y: false, autoClickMs: 0 };
+  s.pointer = { ...face({ angle: -20, swap: false, invert_x: true, invert_y: false }), gain: 1600, autoClickMs: 0 };
   return s;
 }
 const status = (keymap: Status["keymap"], patch: Partial<Status> = {}): Status => ({
@@ -50,7 +49,8 @@ const status = (keymap: Status["keymap"], patch: Partial<Status> = {}): Status =
 });
 // useId differs with the place in the tree; compare the drawing without it
 const drawing = (html: string) => /<svg[^>]*class="board[^]*?<\/svg>/.exec(html)![0].replace(/\b(id="|url\(#)[^")]+/g, "$1ID");
-const hud = (s: Status, layer: number) => renderToStaticMarkup(<HudView status={s} layer={layer} onLayer={() => {}} onClose={() => {}} reduce />);
+const text = (html: string) => html.replace(/<[^>]+>/g, "");
+const hud = (s: Status, layer: number) => renderToStaticMarkup(<HudView status={s} layer={layer} onLayer={() => {}} onClose={() => {}} />);
 
 describe("a file saved by the Web Studio, read by the desktop app", () => {
   it("keeps every binding from the pre-Astra-D Web export in both editors", () => {
@@ -67,6 +67,8 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
     const origin = JSON.parse(previousExport) as Settings;
     // Version 1 says nothing about what version 2 adds
     const expected: Settings = { ...extras(), ...structuredClone(draft), version: 2 };
+    // Left at the old default, 35° away from the straight one of today
+    expected.pointer = defaults().pointer;
     expect(keys[35]).toMatchObject({ name: "thumb3", side: "L", row: 0, col: 5 });
     expect(keys[39]).toMatchObject({ name: "macro", side: "L", row: 3, col: 5 });
     for (const row of expected.layers) {
@@ -100,52 +102,82 @@ describe("a file saved by the Web Studio, read by the desktop app", () => {
     expect(a.changes).toBe(diff(defaults(), edited).length);
     for (const layer of [0, 1, 2, 3]) {
       const shown = hud(status(k), layer);
-      const web = renderToStaticMarkup(<Board settings={edited} layer={layer} caseColor="charcoal" lamp={{ still: true, lowLeft: false, lowRight: false }} held={activators(edited, layer)} />);
+      const web = renderToStaticMarkup(<Board settings={edited} layer={layer} caseColor="charcoal" low={{ left: false, right: false }} held={activators(edited, layer)} />);
       expect(drawing(shown)).toBe(drawing(web));
     }
     const base = hud(status(k), 0);
     expect(base).toContain('data-label="Esc / 04 Nav"');
     expect(base).toContain('data-label="A / Ctrl"');
     expect(base).toContain("case-charcoal");
-    expect(base).toContain("<b>omnis.json</b> · " + a.changes + " か所");
-    expect(base).toContain("WIN");
-    expect(base).toMatch(/DRUM<\/span>音量<small>Shift<\/small>縦スクロール<small>Nav<\/small>横スクロール/);
-    expect(base).toContain("-20° · ×1.60 · 自動クリック なし · 左右逆");
-    expect(base).toContain("Win+Space");
+    expect(base).toContain("omnis.json · " + a.changes + " か所");
+    expect(base).toContain("Windows");
+    expect(text(base)).toContain("ドラム音量Shift縦スクロールNav横スクロール");
+    expect(base).toContain("-20° · ×1.60 · 自動クリックなし · 左右逆");
+    expect(base).toContain("F ＋ J  入力切替");
     // Layer 03 is now held on Space; the drawing marks that key
     const sym = hud(status(k), 2);
     expect(sym).toContain("Space を押している間");
-    expect(sym.match(/class="heldbar"/g)).toHaveLength(1);
+    expect(sym.match(/is-held/g)).toHaveLength(1);
+    expect(sym).toMatch(/class="key is-held" data-key="34"/);
   });
 
   it("draws the default keymap until a file is imported", () => {
     const html = hud(status(null, { case: "offwhite" }), 0);
-    expect(drawing(html)).toBe(drawing(renderToStaticMarkup(<Board settings={defaults()} layer={0} caseColor="offwhite" lamp={{ still: true, lowLeft: false, lowRight: false }} held={[]} />)));
+    expect(drawing(html)).toBe(drawing(renderToStaticMarkup(<Board settings={defaults()} layer={0} caseColor="offwhite" low={{ left: false, right: false }} />)));
     expect(html).toContain('data-keymap="default"');
     expect(html.match(/data-key="/g)).toHaveLength(40);
     expect(html).toContain("data-homing");
   });
 
-  it("lights Space and Enter for a low battery, as the Web Studio does", () => {
+  it("lights Space and Enter for a low battery", () => {
     const html = hud(status(null, { left: 1140, right: 1130, demo: "low" }), 0);
-    expect(html.match(/class="lamp is-low is-on"/g)).toHaveLength(2);
+    expect(html.match(/class="lamp is-low"/g)).toHaveLength(2);
   });
 });
 
 describe("what version 2 adds, in the HUD", () => {
-  const band = (s: Settings, layer = 0) =>
-    /data-info="combo"[^]*?<\/span><\/div>/.exec(hud(status({ format: 1, name: "a.json", importedAt: 1, settings: JSON.parse(settingsFile(s)) }), layer))?.[0] ?? "";
-  it("keeps F+J where it was, and follows the combos of the layer shown", () => {
+  const names = (s: Settings, layer = 0) => joined(s, layer).map((l) => l.label);
+  it("names the combos of the layer shown", () => {
     const s = defaults();
-    expect(band(s)).toContain("F+J</span>Ctrl+Space");
-    expect(band(s, 3)).toContain("F+J</span>Ctrl+Space");
+    expect(names(s)).toEqual(["F ＋ J  入力切替"]);
+    expect(names(s, 3)).toEqual([]);
     s.combos[1] = { layer: 0, keys: [1, 2], out: "Esc" };
     s.combos[2] = { layer: 3, keys: [15, 16], out: "Primary+Shift+4" };
-    expect(band(s)).toContain("ほか 1");
-    expect(band(s)).toContain("F+J: Ctrl+Space、W+E: Esc");
-    expect(band(s, 3)).toContain("F12+←</span>⌘⇧4");
+    expect(names(s)).toEqual(["F ＋ J  入力切替", "W ＋ E  Esc"]);
+    expect(names(s, 3)).toEqual(["F12 ＋ ←  ⌘⇧4"]);
+    const shown = hud(status({ format: 1, name: "a.json", importedAt: 1, settings: JSON.parse(settingsFile(s)) }), 0);
+    expect(shown).toContain("W ＋ E  Esc");
+    expect(shown).not.toContain("⌘⇧4");
+  });
+  it("names keys that change with a modifier where they are, and the two keys that open Nav", () => {
+    const s = defaults();
     s.combos.fill(null);
-    expect(band(s)).toBe("");
+    s.swaps[0] = { mod: "Shift", key: "Bksp", out: "Del" };
+    s.tri = true;
+    expect(joined(s, 0)).toEqual([{ id: "tri", ids: [34, 38], label: "Space ＋ Enter  04 Nav" }]);
+    expect(joined(s, 3).map((l) => [l.label, l.ids])).toEqual([
+      ["⇧ ＋ ⌫  Del", [22]],
+      ["Space ＋ Enter でも開く", [34, 38]],
+    ]);
+  });
+  it("sets the names side by side near their keys, in two rows when one is too short", () => {
+    const spot = (x: number, w: number) => ({ x, y: 0, w, h: 26 });
+    const names = (n: number, w: number) => {
+      const links = Array.from({ length: n }, (_, i) => ({ id: `c${i}`, ids: [i], label: "" }));
+      const spots = Object.fromEntries(links.flatMap((l, i) => [[l.id, spot(0, w)], [String(i), spot(100 + i * 10, 40)]]));
+      return sideBySide(links, { ...spots, view: { x: 475, y: 0, w: 950, h: 0 } });
+    };
+    expect(names(1, 90).c0).toMatchObject({ x: 100, y: 14 });
+    for (const [n, w] of [[3, 120], [8, 110], [8, 200]]) {
+      const at = Object.values(names(n, w));
+      expect(at).toHaveLength(n);
+      for (const a of at) {
+        expect(a.x - w / 2).toBeGreaterThanOrEqual(0);
+        expect(a.x + w / 2).toBeLessThanOrEqual(950);
+        for (const b of at) if (a !== b && a.y === b.y) expect(Math.abs(a.x - b.x)).toBeGreaterThanOrEqual(w + 8);
+      }
+      expect(new Set(at.map((a) => a.y)).size).toBe(n * (w + 8) > 958 ? 2 : 1);
+    }
   });
   it("reads what a keyboard with every new kind of assignment is saved as", () => {
     const s = defaults();
@@ -292,10 +324,10 @@ describe("the tray's message line", () => {
     const save = failure({ kind: "save", message: "設定を保存できません（disk full）。次に起動したときは前の設定に戻ります。" });
     expect(save).toBeInstanceOf(Failure);
     expect(shortcutRefused("CmdOrCtrl+Alt+J", "CommandOrControl+Shift+K", save, false)).toBe(
-      "HUD のショートカットを Ctrl+Alt+J にしましたが、設定を保存できません（disk full）。次に起動したときは前の設定に戻ります。",
+      "早見表のショートカットを Ctrl+Alt+J にしましたが、設定を保存できません（disk full）。次に起動したときは前の設定に戻ります。",
     );
     const taken = failure({ kind: "shortcut", message: "in use" });
-    expect(shortcutRefused("CmdOrCtrl+Alt+J", "CommandOrControl+Shift+K", taken, false)).toBe("CmdOrCtrl+Alt+J は使えません（in use）。HUD のショートカットは Ctrl+Shift+K のままです。");
+    expect(shortcutRefused("CmdOrCtrl+Alt+J", "CommandOrControl+Shift+K", taken, false)).toBe("CmdOrCtrl+Alt+J は使えません（in use）。早見表のショートカットは Ctrl+Shift+K のままです。");
     expect(failure("plain").kind).toBe("other");
     expect(shortcutRefused("Ctrl+" + "A".repeat(300), "CommandOrControl+Shift+K", taken, false).length).toBeLessThan(80);
   });
@@ -316,7 +348,7 @@ describe("a shortcut another app holds", () => {
     expect(hud(taken, 0)).toContain('title="Esc で閉じる"');
   });
   it("is said in the tray's message line", () => {
-    expect(shortcutUnavailable(taken, true)).toBe("HUD のショートカット ⌘⇧K は、いまは使えません。ほかのアプリが使っていないか確かめるか、下の SETTINGS で別のキーに変えてください（HotKey already registered）。");
+    expect(shortcutUnavailable(taken, true)).toBe("早見表のショートカット ⌘⇧K は、いまは使えません。ほかのアプリが使っていないか確かめるか、下で別のキーに変えてください（HotKey already registered）。");
   });
 });
 
@@ -326,6 +358,18 @@ describe("shortcut as printed on the keys", () => {
     expect(prettyShortcut("CommandOrControl+Shift+K", false)).toBe("Ctrl+Shift+K");
     expect(prettyShortcut("Alt+Shift+KeyJ", true)).toBe("⌥⇧J");
     expect(prettyShortcut("Ctrl+Digit1", false)).toBe("Ctrl+1");
+    expect(prettyShortcut("CommandOrControl+ArrowUp", true)).toBe("⌘↑");
+  });
+  it("is taken from the keys pressed, by their place on the keyboard", () => {
+    const press = (code: string, mods = "") => ({ code, metaKey: mods.includes("m"), ctrlKey: mods.includes("c"), altKey: mods.includes("a"), shiftKey: mods.includes("s") });
+    // Modifiers alone: still waiting
+    expect(accelerator(press("MetaLeft", "m"), true)).toBeNull();
+    expect(accelerator(press("KeyJ", "ma"), true)).toBe("CommandOrControl+Alt+J");
+    expect(accelerator(press("KeyJ", "ca"), false)).toBe("CommandOrControl+Alt+J");
+    expect(accelerator(press("Digit1", "cs"), true)).toBe("Control+Shift+1");
+    expect(accelerator(press("Comma", "mc"), false)).toBe("CommandOrControl+Super+Comma");
+    // Refused by the app, with its reason
+    expect(accelerator(press("KeyK"), true)).toBe("K");
   });
 });
 

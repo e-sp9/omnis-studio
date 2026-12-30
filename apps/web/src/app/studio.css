@@ -1,46 +1,13 @@
-/* Arrows and modifier signs: the ones in Geist are too thin for a keycap */
-@font-face {
-  font-family: "Key Marks";
-  src: local("Lucida Grande"), local("Segoe UI Symbol");
-  unicode-range: U+2190-2193, U+21B5, U+21E7, U+2303, U+2318, U+2325, U+232B;
-}
 :root {
-  color-scheme: light;
-  --paper: #f7f7f5;
-  --surface: #fff;
-  --ink: #111;
-  --muted: #646462;
-  --line: #e2e2df;
-  --soft: #eeefec;
-  --spot: #d71921;
-  --signal: #c8141b;
-  --mono: "IBM Plex Mono", "Hiragino Sans", monospace;
   --pad: clamp(24px, 2.5vw, 48px);
   --side: clamp(354px, 27.5vw, 450px);
   --top: clamp(74px, 9.5vh, 100px);
   --foot: 80px;
-  font:
-    400 14px/1.55 "Key Marks",
-    "Geist Variable",
-    "Hiragino Sans",
-    "Yu Gothic UI",
-    Meiryo,
-    sans-serif;
+  font: 400 14px/1.55 var(--sans);
   color: var(--ink);
   background: var(--paper);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --paper: #141414;
-  --surface: #1b1b1b;
-  --ink: #f7f7f5;
-  --muted: #aaa;
-  --line: #353535;
-  --soft: #2c2c2c;
-  --signal: #ff6369;
-  --spot: #ef3037;
 }
 * {
   box-sizing: border-box;
@@ -226,7 +193,7 @@ h1 {
   font: 12px var(--mono);
 }
 .device .version em {
-  font: 500 13px "Key Marks", "Geist Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  font: 500 13px var(--sans);
 }
 .device[aria-pressed="true"] {
   border-color: var(--ink);
@@ -631,34 +598,6 @@ main {
 .board-area .kept .legend {
   font: 500 clamp(12px, 1.1cqw, 16px) var(--mono);
 }
-/* What joins keys together, over the drawing */
-.overlay,
-.overlay svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.overlay path {
-  fill: none;
-  stroke: #90908d;
-  stroke-width: 1;
-}
-.overlay circle {
-  fill: var(--paper);
-  stroke: #90908d;
-  stroke-width: 1;
-}
-.overlay .on path {
-  stroke: #e5262e;
-  stroke-width: 1.5;
-}
-.overlay .on circle {
-  fill: #e5262e;
-  stroke: #fff;
-}
-.links > *,
 .tag {
   pointer-events: auto;
   background: var(--surface);
@@ -666,23 +605,9 @@ main {
   font-size: 12px;
   line-height: 1;
   white-space: pre;
-  min-height: 26px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-.links > * {
-  position: absolute;
-  translate: -50% -50%;
-  padding: 0 12px;
-  border-radius: 14px;
-}
-.links [aria-pressed="true"],
-.links [data-on="true"] {
-  border-color: var(--signal);
-  color: var(--signal);
-}
-.tag {
   position: absolute;
   translate: -50%;
   min-width: 28px;
@@ -723,9 +648,6 @@ main {
   margin: -84px auto 18px;
   position: relative;
   z-index: 2;
-  --cap-ink: var(--ink);
-  --sans: "Key Marks", "Geist Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
-  --display: var(--sans);
   padding: 12px 16px 14px;
   border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
   border-radius: 10px;
@@ -766,7 +688,7 @@ main {
 }
 .hud-tabs em {
   margin-left: auto;
-  font: 12px/1.5 "Key Marks", "Geist Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  font: 12px/1.5 var(--sans);
 }
 .flat canvas {
   display: none;
@@ -1252,7 +1174,7 @@ small {
   border-radius: 5px;
   background: var(--surface);
   color: var(--ink);
-  font: 500 13px/1 "Key Marks", "Geist Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  font: 500 13px/1 var(--sans);
 }
 /* One use of a key: closed it is a line, open it holds the recorder */
 .use {
@@ -1627,7 +1549,7 @@ details[open] > summary svg {
   border: 1px solid var(--signal);
   border-bottom-width: 3px;
   border-radius: 9px;
-  font: 500 24px/1 "Key Marks", "Geist Variable", "Hiragino Sans", sans-serif;
+  font: 500 24px/1 var(--sans);
 }
 .start h2 {
   font-size: clamp(22px, 1.9vw, 28px);

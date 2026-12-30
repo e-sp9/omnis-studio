@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { layerOf, type Settings } from "@omnis/core";
-import { Board, layerKind, layerNames, legend } from "@omnis/ui/proof";
+import { Board, comboText, keyText, layerKind, layerNames, legend } from "@omnis/ui";
 import { Badges, Toggle } from "./Controls";
 import { Icon } from "./Marks";
 import type { Studio } from "./useStudio";
 import { type Entry } from "./useTester";
-import { comboText, keyText } from "./text";
 
 const kinds: Record<Entry["kind"], string> = {
   tap: "押した",

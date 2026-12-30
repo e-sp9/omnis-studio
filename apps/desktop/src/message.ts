@@ -43,13 +43,13 @@ export function shownMessage(msg: Msg, s: Status, keymapProblem: string | null):
 }
 
 export const shortcutUnavailable = (s: Pick<Status, "shortcut" | "shortcutError">, mac?: boolean) =>
-  `HUD のショートカット ${prettyShortcut(s.shortcut, mac)} は、いまは使えません。ほかのアプリが使っていないか確かめるか、下の SETTINGS で別のキーに変えてください（${s.shortcutError}）。`;
+  `早見表のショートカット ${prettyShortcut(s.shortcut, mac)} は、いまは使えません。ほかのアプリが使っていないか確かめるか、下で別のキーに変えてください（${s.shortcutError}）。`;
 
 // A changed shortcut that failed: not registered (the old one stays), or
 // registered but not saved (in effect until the app quits)
 export function shortcutRefused(key: string, current: string, e: unknown, mac?: boolean) {
-  if (e instanceof Failure && e.kind === "save") return `HUD のショートカットを ${prettyShortcut(key, mac)} にしましたが、${e.message}`;
-  return `${middle(key)} は使えません（${reasonOf(e)}）。HUD のショートカットは ${prettyShortcut(current, mac)} のままです。`;
+  if (e instanceof Failure && e.kind === "save") return `早見表のショートカットを ${prettyShortcut(key, mac)} にしましたが、${e.message}`;
+  return `${middle(key)} は使えません（${reasonOf(e)}）。早見表のショートカットは ${prettyShortcut(current, mac)} のままです。`;
 }
 
 // A long file name shortened in the middle, so the reason after it stays in

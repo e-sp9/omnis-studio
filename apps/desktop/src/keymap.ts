@@ -2,7 +2,7 @@
 // @omnis/core's schema (zod, jitless, so no CSP violation); this module turns
 // its first problem into one sentence the tray can show.
 import { defaults, diff, keys, settingsSchema, type Settings } from "@omnis/core";
-import { layerNames, legend, where } from "@omnis/ui/proof";
+import { layerNames, legend, where } from "@omnis/ui";
 import type { Keymap } from "./types";
 
 // Same limit as the Rust side. A file the Web Studio saves is about 15 KB.

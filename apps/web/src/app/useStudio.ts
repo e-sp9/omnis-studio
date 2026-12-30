@@ -46,7 +46,7 @@ import {
   type SyncMode,
   type Unit,
 } from "@omnis/core";
-import { keyName, layerNames, type CaseColor, type Selection } from "@omnis/ui/proof";
+import { keyName, layerNames, type CaseColor, type Selection } from "@omnis/ui";
 import { demo, keyboard, supported as canConnect } from "../sources";
 import { position, useTester } from "./useTester";
 

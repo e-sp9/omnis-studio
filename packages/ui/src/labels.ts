@@ -1,6 +1,7 @@
 import { anchors, facing, keys, layerActions, macroSlot, onceTarget, parseChord, shortcuts, type Key, type Mod, type Mode, type Settings } from "@omnis/core";
 
-// Words the PROOF screens use for layers, assignments and key positions.
+// Words the Web Studio and the desktop app use for layers, assignments and
+// key positions.
 export const layerNames = ["Base", "Numbers", "Symbols", "Nav"] as const;
 
 // The assignment palette, one flat list grouped by kind
@@ -72,6 +73,47 @@ export function legend(a: string, mode: Mode) {
   if (once) return `次だけ ${layerActions.includes(once as "Nav") ? layerNumber(once) : modLabel(once as Mod, mode)}`;
   return chordParts(a, mode)?.join(mode === "Mac" ? "" : "+") ?? os(mode)[a] ?? a;
 }
+
+const compact: Record<string, string> = {
+  Profile: "接続先",
+  Numbers: "Num",
+  Symbols: "Sym",
+  Nav: "Nav",
+  Left: "L",
+  Right: "R",
+  Middle: "M",
+  Toggle: "Mic",
+  PTT: "発話",
+  Mac: "Mac",
+  Windows: "Win",
+  None: "–",
+  Bksp: "⌫",
+  Enter: "↵",
+  Shift: "⇧",
+  Alt: "⌥",
+  Primary: "⌘",
+  GUI: "⌘",
+  "Ctrl+Option": "⌃⌥",
+  "Ctrl+Shift": "⌃⇧",
+  "Ctrl+Option+Space": "⌃⌥␣",
+  "Ctrl+Shift+Space": "⌃⇧␣",
+  Lang: "あA",
+  CapsWord: "Aa",
+  Repeat: "↻",
+};
+// The few characters that fit on a keycap
+export function short(action: string, mode: Mode) {
+  if (mode === "Windows" && ["Alt", "Primary", "GUI"].includes(action)) return legend(action, mode);
+  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "手順").replace("Shift+", "⇧").replace("Bksp", "⌫").replace("Enter", "↵").replaceAll("+", mode === "Windows" ? "" : "+");
+}
+export const keyText = (d: Settings, layer: number, id: number) => {
+  const b = d.layers[layer][id];
+  return short(b.tap === "None" ? b.hold : b.tap, d.mode);
+};
+export const comboText = (d: Settings, ids: readonly number[], layer: number) => ids.map((id) => keyText(d, layer, id)).join(" ＋ ");
+
+// A combo by its keys and what they do together, e.g. "F ＋ J  入力切替"
+export const comboLabel = (d: Settings, c: NonNullable<Settings["combos"][number]>) => `${comboText(d, c.keys, c.layer)}  ${legend(c.out, d.mode).replace("Bksp", "⌫")}`;
 
 // Label on a palette button
 export function paletteLabel(a: string, mode: Mode) {
@@ -192,8 +234,14 @@ export function where(k: Key) {
   return `${side} · ${["下段", "中段", "上段"][k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;
 }
 
-// Keys that bring up the given layer
-export const activators = (s: Settings, layer: number) => (layer === 0 ? [] : [...new Set(anchors(s, layer).flatMap((o) => o.ids))]);
+// The ways to bring up the given layer: by holding keys where that is
+// possible, else for one key only
+function openings(s: Settings, layer: number) {
+  const ways = layer === 0 ? [] : anchors(s, layer);
+  const held = ways.filter((o) => o.how === "held");
+  return held.length ? held : ways;
+}
+export const activators = (s: Settings, layer: number) => [...new Set(openings(s, layer).flatMap((o) => o.ids))];
 
 // Words joined with a space only where Latin text meets Japanese
 // ("Space を", "Esc か親指キーを")
@@ -207,16 +255,16 @@ export const keyName = (s: Settings, id: number, layer = 0) =>
 // When a layer is in effect, under its name on the drawing
 export function layerKind(s: Settings, layer: number) {
   if (layer === 0) return "いつも有効なレイヤー";
-  const ways = anchors(s, layer);
-  const held = ways.filter((o) => o.how === "held");
-  const list = held.length ? held : ways;
+  const list = openings(s, layer);
   const first = list[0]?.layer ?? 0;
   if (s.tri && layer === 3 && (first || !list.length)) return "Numbers と Symbols を同時に開いている間";
   if (!list.length) return "このレイヤーに切り替えるキーがありません";
   const through = first ? activators(s, first).slice(0, 1).flatMap((id) => [keyName(s, id), "を押しながら"]) : [];
   const words = list.flatMap((o, i) => [...(i ? ["か"] : []), ...o.ids.flatMap((id, j) => [...(j ? ["と"] : []), keyName(s, id)])]);
-  return glue([...through, ...words, held.length ? "を押している間" : "を押したあとの 1 打だけ"]);
+  return glue([...through, ...words, list[0].how === "held" ? "を押している間" : "を押したあとの 1 打だけ"]);
 }
 
 // How far the pointer is turned from straight, in whole degrees
 export const ballAngle = (p: Settings["pointer"]) => Math.round(facing(p).angle) + 0;
+
+export const batteryNames = { NiMH: "ニッケル水素", アルカリ: "アルカリ", 直線: "その他" } as const;

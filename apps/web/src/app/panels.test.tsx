@@ -7,7 +7,7 @@ import { DevicePanel } from "./Device";
 import { PointerPanel } from "./Pointer";
 import { TesterPanel } from "./Tester";
 import { position } from "./useTester";
-import { changeText, comboText, keyText, short } from "./text";
+import { changeText } from "./text";
 import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));

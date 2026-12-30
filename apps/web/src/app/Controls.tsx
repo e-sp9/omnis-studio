@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import type { Mode } from "@omnis/core";
-import { chordParts, slotLabel } from "@omnis/ui/proof";
+import { chordParts, slotLabel } from "@omnis/ui";
 
 export function Toggle({ text, on, set, disabled }: { text: ReactNode; on: boolean; set: (value: boolean) => void; disabled?: boolean }) {
   return (

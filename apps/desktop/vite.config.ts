@@ -11,8 +11,8 @@ function licences(): Plugin {
     apply: "build",
     generateBundle() {
       for (const [pkg, name] of [
-        ["@fontsource-variable/jost", "jost-OFL.txt"],
-        ["@fontsource/share-tech-mono", "share-tech-mono-OFL.txt"],
+        ["@fontsource-variable/geist", "geist-OFL.txt"],
+        ["@fontsource/ibm-plex-mono", "ibm-plex-mono-OFL.txt"],
       ])
         this.emitFile({ type: "asset", fileName: `licenses/${name}`, source: readFileSync(require.resolve(`${pkg}/LICENSE`)) });
     },
@@ -22,7 +22,7 @@ function licences(): Plugin {
 export default defineConfig({
   plugins: [licences()],
   build: {
-    // Never inline assets as data: URLs; fonts and the grain texture are files
+    // Never inline assets as data: URLs; fonts are files
     assetsInlineLimit: 0,
     // The preload polyfill uses fetch(); the CSP only allows the IPC origin
     modulePreload: { polyfill: false },

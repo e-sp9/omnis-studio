@@ -3,12 +3,12 @@ import {
   anchors, both, defaults, guards, hidUsage, keys, layerActions, layerOf, macroSlot, occupied, onceTarget, unshifted,
   type Mod, type Mode,
 } from "@omnis/core";
-import { describe, keyName, layerKind, layerNames, modLabel, where } from "@omnis/ui/proof";
+import { comboText, describe, keyName, keyText, layerKind, layerNames, modLabel, short, where } from "@omnis/ui";
 import { macroSteps, type Slot, type Studio } from "./useStudio";
 import { Badges, Segments, Slider, Toggle } from "./Controls";
 import { Recorder, word } from "./Recorder";
 import { Icon } from "./Marks";
-import { comboText, keyText, modsFor, short } from "./text";
+import { modsFor } from "./text";
 
 const primary = defaults().layers[0];
 export const place = (id: number) =>

@@ -1,14 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { anchors, ballOnDrawing, canOpen, facing, keys, occupied, pending, project } from "@omnis/core";
-import { cornerClip, cornerPath, dialAt, legend, neighbour, where } from "@omnis/ui/proof";
+import { anchors, ballOnDrawing, canOpen, keys, occupied, pending, project } from "@omnis/core";
+import { cornerClip, cornerPath, dialAt, legend, neighbour, Reticle, short, where } from "@omnis/ui";
 import { detail, overview, profile, TIGHT, tightOverview, tightProfile, type Pose } from "../model/camera";
 import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
 import { Overlay } from "./Overlay";
 import { Hud } from "./Tester";
-import { short } from "./text";
 type Camera = "near" | "top" | "profile" | "flat";
 const cameras = {
   near: ["near", "部位拡大"],
@@ -22,54 +21,12 @@ const targets: Target[] = [...keys.map((k) => k.id), "dial", "ball"];
 const PRESS = { tight: 0.5, wide: 1.65 };
 // Direction and speed, on the drum or the ball itself
 function Axis({ st, dial }: { st: Studio; dial: boolean }) {
-  const p = st.s.draft.pointer;
-  const { angle, swap, invert_x, invert_y } = facing(p);
-  const length = 46 + Math.round(p.gain / 120);
-  const horizontal = invert_x ? -1 : 1,
-    vertical = invert_y ? -1 : 1;
   return (
-    <svg
-      className="axis"
-      viewBox="-100 -100 200 200"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1"
-    >
+    <svg className="axis" viewBox="-100 -100 200 200" aria-hidden="true" fill="none" stroke="currentColor">
       {dial ? (
-        <g strokeWidth="6">
-          <path d="M0 -22V-85m-24 24 24-24 24 24M0 22V85m-24-24 24 24 24-24" />
-        </g>
+        <path strokeWidth="6" d="M0 -22V-85m-24 24 24-24 24 24M0 22V85m-24-24 24 24 24-24" />
       ) : (
-        <>
-          {Array.from({ length: 72 }, (_, i) => (
-            <path
-              key={i}
-              d={i % 3 ? "M0 -87v3" : "M0 -87v7"}
-              strokeOpacity={i % 3 ? 0.5 : 0.95}
-              transform={`rotate(${i * 5})`}
-            />
-          ))}
-          <path d="M-77 0H77M0 -77V77" strokeDasharray="2 4" strokeOpacity=".55" />
-          <g transform={`rotate(${angle}) scale(${horizontal} ${vertical})`}>
-            <path
-              d={`M-66 0H${length}l-6 -4M${length} 0l-6 4M0 66V${-length}l-4 6M0 ${-length}l4 6`}
-              strokeWidth="1.6"
-            />
-            <circle r="4.2" fill="#fa2c33" stroke="none" />
-            {[
-              [length + 10, 0],
-              [0, -length - 10],
-            ].map(([x, y], i) => (
-              <path
-                key={i}
-                transform={`translate(${x} ${y}) scale(${horizontal} ${vertical}) rotate(${-angle})`}
-                d={swap !== !!i ? "M-3 -4L0 0 3 -4M0 0V4" : "M-3 -4 3 4M3 -4-3 4"}
-                strokeWidth="1.5"
-              />
-            ))}
-          </g>
-        </>
+        <Reticle pointer={st.s.draft.pointer} />
       )}
     </svg>
   );
