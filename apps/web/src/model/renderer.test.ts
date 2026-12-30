@@ -18,19 +18,24 @@ it("centres the drum button on the visible teeth without moving the hit mask", (
 it("uses the REV.0 source set and preserves the production triangles", async () => {
   const { meshes, stl } = await loaded;
   const files = Object.keys(stl).sort();
-  expect(files).toHaveLength(29);
+  expect(files).toHaveLength(30);
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("0837df419892");
+  expect(hex.slice(0, 12)).toBe("d460e90dc738");
+  expect(files).not.toContain("keycap_tray.stl");
+  expect(files).not.toContain("left_corner_washer.stl");
   expect(files).not.toContain("keycap_click.stl");
   expect(files).toContain("keycap_macro.stl");
   expect(files).toContain("keycap_1u.stl");
   for (const [name, count] of Object.entries({
     left_wheel: 6980,
     left_wheel_journal: 2650,
-    left_control_frame: 630,
-    left_corner_module: 7872,
+    left_control_frame: 702,
+    left_corner_module: 8030,
+    left_corner_bridge: 2094,
+    left_corner_latch: 382,
+    plate_key: 764,
     left_encoder_retainer: 1636,
     left_plate: 8070,
     right_plate: 8070,
@@ -107,7 +112,7 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at c1601e72. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at 4f52d5ee. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
@@ -128,14 +133,17 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   expect(dial.diameter / 2 - dial.axisDepth - dial.frameHeight).toBeCloseTo(6.8, 10);
   close(frame.pos, world(0, 0, -dial.frameHeight));
   close(frame.rot, cup.rot);
-  for (const [name, sites] of [
-    ["left_corner_washer", [[-13, 15.5, 11.6], [13, 15.5, 11.6]]],
-    ["left_corner_clamp", [[-10.5, -35.2, 16.3], [10.5, -35.2, 16.3]]],
-  ] as const) {
-    const pair = parts.filter((p) => p.name === name);
-    expect(pair).toHaveLength(2);
-    sites.forEach(([u, v, w], i) => close(pair[i].pos, world(u, v, w)));
-  }
+  const bridge = parts.filter((p) => p.name === "left_corner_bridge");
+  expect(bridge).toHaveLength(1);
+  close(bridge[0].pos, world(0, 20, 14.4));
+  close(bridge[0].rot, [...axis(0, -1), ...axis(1), ...axis(2, -1)]);
+  const latch = parts.filter((p) => p.name === "left_corner_latch");
+  expect(latch).toHaveLength(1);
+  close(latch[0].pos, world(0, 14.85, 17.2));
+  close(latch[0].rot, [...axis(0), ...axis(2, -1), ...axis(1)]);
+  const clamps = parts.filter((p) => p.name === "left_corner_clamp");
+  expect(clamps).toHaveLength(2);
+  [-10.5, 10.5].forEach((u, i) => close(clamps[i].pos, world(u, -35.2, 16.3)));
   for (const [name, u] of [["left_wheel_journal", dial.u + 6.36], ["left_encoder_retainer", dial.u - 7.3]] as const) {
     const bearing = parts.find((p) => p.name === name)!;
     close(bearing.pos, world(u, 0, 0));
