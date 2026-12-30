@@ -337,7 +337,8 @@ export function useStudio() {
   const connect = useCallback(async (to: "demo" | "real", ask = true) => {
     const next = to === "real" ? keyboard : demo;
     setJoining(true);
-    setUI({ ioError: "" });
+    // Opening the page connects by itself, and may have something to say
+    if (ask) setUI({ ioError: "" });
     try {
       if (!(await next.connect(ask))) return false;
     } catch (e) {
@@ -368,7 +369,7 @@ export function useStudio() {
     }
     // The keyboard of the last visit, if it is there
     const again = store.get("real") && !qs.get("demo") && canConnect();
-    void (async () => (again && (await connect("real", false))) || connect("demo"))();
+    void (async () => (again && (await connect("real", false))) || connect("demo", false))();
   }, [boot, startTrial, connect]);
 
   // Every edit made on screen comes through here. Closing the last way into

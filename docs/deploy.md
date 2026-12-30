@@ -58,4 +58,6 @@ pnpm --filter @omnis/web run verify:csp   # zod の対策前後で securitypolic
 
 検証は `wrangler dev` で `dist` を本番と同じ設定とヘッダーで配信し、空いているポートを使います。スクリーンショットと `report.json` は `$OMNIS_SCRATCH/verify`（未設定ならシステムの一時フォルダ）に書きます。
 
-`wrangler dev` では Cloudflare が Web Analytics のタグを挿入しません。そこでローカルの `verify` と `verify:quick` は HTML にタグを追加し、Playwright でビーコンと送信先の応答を再現します。同一オリジンと `https://cloudflareinsights.com` の `/cdn-cgi/rum` に POST でき、CSP 違反やコンソールの CSP 警告・エラーが出ないことを確かめます。別のページでは許可外のスクリプトと通信を試し、ブラウザが両方をブロックして `securitypolicyviolation` を通知することを確かめます。
+`wrangler dev` では Cloudflare が Web Analytics のタグを挿入しません。そこでローカルの `verify` と `verify:quick` は HTML にタグを追加し、Playwright でビーコンと送信先の応答を再現します。どちらの形のタグからも同一オリジンの `/cdn-cgi/rum` に POST でき、CSP 違反やコンソールの CSP 警告・エラーが出ないことを確かめます。別のページでは許可外のスクリプトと通信を試し、ブラウザが両方をブロックして `securitypolicyviolation` を通知することを確かめます。
+
+`--url` で公開中のサイトを調べるときは、Cloudflare が挿入した実際のタグが読み込まれ、同一オリジンの `/cdn-cgi/rum` への POST に成功の応答が返ることを確かめます。

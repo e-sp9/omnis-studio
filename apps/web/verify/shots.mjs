@@ -1,4 +1,4 @@
-// Six pictures of the production build for reviewing the design. Chromium
+// Pictures of the production build for reviewing the design. Chromium
 // headless only; nothing opens on screen.
 //
 //   pnpm --filter @omnis/web build
@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { serve, webDir } from "./serve.mjs";
 import { button, key, layer, list, more, palette, saved } from "./scenarios.mjs";
+import { fakeKeyboard } from "./keyboard.mjs";
 import { still } from "./visual.mjs";
 
 const argv = process.argv.slice(2);
@@ -68,23 +69,26 @@ const shots = {
     await page.locator(".guard").waitFor();
     await saved(page);
   },
-  // In the middle of the coast after a flick
-  "04_pointer_drum": async (page) => {
+  // The drum brought close, with its response, in the middle of the coast
+  "04_drum_light": drum,
+  "04_drum_dark": drum,
+  "04_drum_offwhite": drum,
+  // One click later: the whole keyboard, with the same panel
+  "04_drum_whole": async (page) => {
     await page.locator(".accessories button").first().click();
-    await button(page, "弾いてみる").click();
-    await page.getByText("慣性で回っています").waitFor();
+    await page.locator(".camera").getByText("俯瞰").click();
   },
-  // The trackball half of the same panel, while the mouse moves in the pad
-  "04b_trackball": async (page) => {
-    await page.locator(".accessories button").last().click();
-    const box = await page.locator(".ball-pad").boundingBox();
-    for (let i = 0; i <= 40; i++) {
-      const a = i / 6.5;
-      await page.mouse.move(box.x + 50 + i * 5.4, box.y + box.height / 2 - Math.sin(a) * 42);
-    }
+  // A key of the same corner
+  "04_corner_key": async (page) => {
+    await key(page, 32).click();
+    await press(page, "Escape");
   },
+  // The trackball at 0°, while the mouse moves in the pad
+  "05_ball_light": ball,
+  "05_ball_dark": ball,
+  "05_ball_offwhite": ball,
   // F and J held: a combo on the drawing, in the list and in the preview
-  "05_tester_hud": async (page) => {
+  "06_tester_hud": async (page) => {
     await page.locator(".test").click();
     for (const code of ["KeyO", "KeyM"]) await press(page, code);
     await page.keyboard.down("KeyF");
@@ -93,26 +97,65 @@ const shots = {
     await page.mouse.move(700, 120);
   },
   // The left hand is being written
-  "06_device_update": async (page) => {
+  "07_device_update": async (page) => {
     await page.locator(".device").click();
     await page.locator(".firmware .primary").click();
     await page.waitForFunction(() => +document.querySelector(".firmware progress")?.value >= 60);
     await page.locator(".firmware").evaluate(toTop);
   },
   // The rest of the same panel, before an update
-  "06b_connection": async (page) => {
+  "07_connection": async (page) => {
     await page.locator(".device").click();
     await page.locator(".firmware + fieldset").evaluate(toTop);
   },
+  // The way from the demo to a real keyboard, and what follows
+  "08_real_offer": async (page) => page.locator(".device").click(),
+  "08_real_connected": join,
+  "08_real_unplugged": async (page) => {
+    await join(page);
+    await page.evaluate(() => window.board.unplug());
+    await page.locator(".joining").getByText("接続が切れています").waitFor();
+  },
+  "08_unsupported": async (page) => page.locator(".device").click(),
+  // One hand at a time on a phone
+  "09_phone": async (page) => {
+    await key(page, 12).click();
+    await press(page, "Escape");
+  },
+  "09_phone_drum": async (page) => page.locator(".accessories button").first().click(),
 };
+async function drum(page) {
+  await page.locator(".accessories button").first().click();
+  await button(page, "弾いてみる").click();
+  await page.getByText("慣性で回っています").waitFor();
+}
+async function ball(page) {
+  await page.locator(".accessories button").last().click();
+  const box = await page.locator(".ball-pad").boundingBox();
+  for (let i = 0; i <= 40; i++) {
+    const a = i / 6.5;
+    await page.mouse.move(box.x + 50 + i * 5.4, box.y + box.height / 2 - Math.sin(a) * 42);
+  }
+}
+async function join(page) {
+  await page.locator(".device").click();
+  await page.locator(".joining button").click();
+  await page.locator(".joining").waitFor({ state: "detached" });
+}
 
 const server = await serve();
 const browser = await chromium.launch({ headless: true, args: process.platform === "darwin" ? ["--enable-gpu"] : [] });
 try {
   for (const [name, go] of Object.entries(shots)) {
     if (opt("--only") && !name.includes(opt("--only"))) continue;
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    await page.goto(server.url + "/");
+    const page = await browser.newPage({ viewport: name.includes("phone") ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    if (name.includes("real")) await page.addInitScript({ content: await fakeKeyboard() });
+    if (name.includes("unsupported"))
+      await page.addInitScript(() => {
+        delete Navigator.prototype.hid;
+        delete Navigator.prototype.usb;
+      });
+    await page.goto(`${server.url}/?theme=${name.includes("dark") ? "dark" : "light"}&case=${name.includes("offwhite") ? "offwhite" : "charcoal"}`);
     await page.locator('[data-ready="3d"][data-loading="false"]').waitFor();
     await page.locator(".device").filter({ hasText: "デモ接続中" }).waitFor();
     await page.evaluate(() => document.fonts.ready);

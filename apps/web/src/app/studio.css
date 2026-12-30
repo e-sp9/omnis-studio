@@ -519,13 +519,13 @@ main {
   background: #c8141b;
 }
 .board-area .cap:focus-visible .legend::before,
-.board-area.inspect .cap:focus-visible::before,
+.board-area.inspect:not([data-detail]) .cap:focus-visible::before,
 .board-area .part:not(.cap):focus-visible {
   outline: 2px solid #c8141b;
   outline-offset: 2px;
   box-shadow: 0 0 0 2px #fff;
 }
-.board-area.inspect .cap:focus-visible::before {
+.board-area.inspect:not([data-detail]) .cap:focus-visible::before {
   content: "";
   width: 10px;
   height: 10px;
@@ -668,23 +668,8 @@ main {
 }
 .hud svg {
   display: block;
-  margin-bottom: -14px;
   width: 100%;
   height: auto;
-}
-.hud .note {
-  display: none;
-}
-.hud .key,
-.hud .part {
-  cursor: default;
-}
-.hud .key.is-down .face {
-  fill: #c8141b;
-  stroke: #c8141b;
-}
-.hud .key.is-down :is(.t, .h) {
-  fill: #fff;
 }
 .hud-tabs {
   display: flex;
@@ -2182,6 +2167,13 @@ progress::-moz-progress-bar {
   .record {
     min-height: 84px;
   }
+  /* Clear of the lowest key of the drawing */
+  .hud {
+    width: min(480px, 90%);
+    margin-top: -76px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
   .log {
     min-height: 218px;
   }
@@ -2440,6 +2432,10 @@ progress::-moz-progress-bar {
   .board-area.inspect {
     height: 300px;
   }
+  /* The close-up runs past the frame; let the housing fade out below the notes */
+  .board-area[data-detail] canvas {
+    mask-image: linear-gradient(#0000, #000 36px);
+  }
   .identity {
     min-height: 48px;
   }
@@ -2463,7 +2459,7 @@ progress::-moz-progress-bar {
   .hud-tabs em {
     width: 100%;
   }
-  .hud :is(.h, .hl) {
+  .hud .h {
     display: none;
   }
 }

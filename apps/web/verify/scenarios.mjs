@@ -673,7 +673,9 @@ export async function fileErrors(page, core) {
 
 // A file saved before the macro bar existed, and a draft kept by an older visit
 export async function oldFiles(page, core) {
-  const { version: _, mode, layers, dial, pointer } = core.defaults();
+  const { version: _, mode, layers, dial } = core.defaults();
+  // The trackball as it came then: turned by 35°, seen another way round
+  const pointer = { cos: 8192, sin: 5736, gain: 1000, swap: false, invert_x: false, invert_y: false, autoClickMs: 500 };
   const old = { version: 1, mode, layers: layers.map((l) => l.slice(0, 39)), dial, pointer };
   old.layers[0][12] = { tap: "Esc", hold: "Shift" };
   await upload(page, JSON.stringify(old));
