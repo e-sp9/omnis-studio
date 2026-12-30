@@ -85,6 +85,7 @@ export function Slider({
   );
 }
 
+const full: Record<string, string> = { Bksp: "Backspace", Del: "Delete" };
 // An assignment as the keys to press
 export function Badges({ action, mode }: { action: string; mode: Mode }) {
   if (action === "None") return <span className="badges none">なし</span>;
@@ -92,7 +93,7 @@ export function Badges({ action, mode }: { action: string; mode: Mode }) {
   return (
     <span className="badges">
       {parts.map((p, i) => (
-        <kbd key={i}>{p}</kbd>
+        <kbd key={i}>{full[p] ?? p}</kbd>
       ))}
     </span>
   );

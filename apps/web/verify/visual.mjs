@@ -1,3 +1,10 @@
+// Wait for what is moving to come to rest. The promises of an animation can
+// stay open when its element changes halfway, so look again instead.
+export async function still() {
+  const moving = (a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity;
+  while (document.getAnimations().some(moving)) await new Promise(requestAnimationFrame);
+}
+
 // The projected key polygons have intersecting bounding boxes. Hit-test the
 // actual controls and legends, including the clipped surfaces on the corner.
 export function layout() {
@@ -13,8 +20,14 @@ export function layout() {
     el.closest(".board-scroll") ? { left: -scrollLeft, right: board.scrollWidth - scrollLeft } : { left: 0, right: innerWidth };
   const outside = (rect, bounds) => rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
   if (document.documentElement.scrollWidth > innerWidth) issues.push("horizontal page overflow");
+  // What shows of a control in a list that scrolls inside the panel
+  const shown = (el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    const list = el.closest(".palette")?.getBoundingClientRect();
+    return list ? { left, right, top: Math.max(top, list.top), bottom: Math.min(bottom, list.bottom) } : { left, right, top, bottom };
+  };
   for (const [i, el] of controls.entries()) {
-    const rect = el.getBoundingClientRect();
+    const rect = shown(el);
     if (outside(rect, bounds(el))) issues.push("off screen: " + name(el));
     if (
       el.matches("button,summary") &&
@@ -27,8 +40,10 @@ export function layout() {
       if (el.contains(other) || other.contains(el)) continue;
       // The footer floats above a scrollable page. Check reachability below.
       if (!!sticky(el) !== !!sticky(other)) continue;
-      if (el.matches(".part") && other.matches(".part") && !el.closest(".flat")) continue;
-      const b = other.getBoundingClientRect();
+      // Slanted keys, and the names over them, have boxes that cross. What can
+      // be pressed is checked below.
+      if (el.closest(".board-area:not(.flat)") && other.closest(".board-area:not(.flat)")) continue;
+      const b = shown(other);
       if (
         Math.min(rect.right, b.right) - Math.max(rect.left, b.left) > 1 &&
         Math.min(rect.bottom, b.bottom) - Math.max(rect.top, b.top) > 1
@@ -116,6 +131,9 @@ export async function contrast(page) {
       range.selectNodeContents(n);
       for (const b of range.getClientRects()) {
         if (!b.width || !b.height || b.bottom > innerHeight || b.top < 0 || b.left < 0 || b.right > innerWidth) continue;
+        // Scrolled out of a list inside the panel
+        const list = el.closest(".palette")?.getBoundingClientRect();
+        if (list && (b.top < list.top || b.bottom > list.bottom)) continue;
         const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
         if (css.pointerEvents !== "none" && !(el.contains(hit) || hit?.contains(el))) continue;
         rows.push({

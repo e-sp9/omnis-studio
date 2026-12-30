@@ -240,7 +240,7 @@ function Footer({ st }: { st: Studio }) {
         ) : (
           <span>
             {flowing ? (
-              "反映しています"
+              `反映しています${s.commit && s.commit.total > 3 ? ` ${s.commit.done}/${s.commit.total}` : ""}`
             ) : linked ? (
               <>
                 <Icon name="check" />
@@ -358,11 +358,16 @@ export function App() {
     const { element, region } = prev;
     if (element.isConnected && !element.matches(":disabled") && element.checkVisibility({ visibilityProperty: true })) return;
     const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus();
+    const lost = () => document.activeElement === document.body || document.activeElement === element;
     if (region === "history") focus(".history button:enabled");
     else if (region === "firmware") focus(".firmware .primary:enabled");
-    else if (region === "panel" && !st.ui.fwGo) focus(".inspector .use[data-open=true] button, .inspector .identity .bare");
-    else focus('.board-area [tabindex="0"]');
-    if (document.activeElement === document.body || document.activeElement === element) focus(st.ui.fwGo ? ".firmware h3" : ".device");
+    else if (region === "panel" && !st.ui.fwGo) {
+      focus(".inspector .use[data-open=true] .record");
+      if (lost()) focus(".inspector .identity .bare");
+    }
+    // The panel closed, or it was the drawing: back to the key
+    if (lost() && region !== "firmware" && !st.ui.fwGo) focus('.board-area [tabindex="0"]');
+    if (lost()) focus(st.ui.fwGo ? ".firmware h3" : ".device");
   });
   return (
     <div

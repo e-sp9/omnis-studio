@@ -48,7 +48,7 @@ describe("firmware inspector", () => {
       supported: true,
       snap: {
         device: { ...initial, ...device },
-        update: { stage: "check", version: "0.9.0", target: "0.9.1", progress: 0, ...update },
+        update: { stage: "check", version: "0.9.0", target: "0.9.1", progress: 0, slot: "A", ...update },
       },
     } as unknown as Studio;
     return renderToStaticMarkup(<Firmware st={st} />);
@@ -61,14 +61,17 @@ describe("firmware inspector", () => {
   ] as const)("blocks the update for %j", (device, reason) => {
     const html = render(device);
     expect(html).toContain(reason);
-    expect(html).not.toContain("更新を始める");
+    expect(html).not.toContain("左右をまとめて更新する");
   });
   it("reports combined progress and offers recovery after interruption", () => {
     const writing = render({}, { stage: "right", progress: 46 });
     expect(writing).toContain('value="73"');
-    expect(writing).toContain("仮想キーボード（デモ）");
+    expect(writing).toContain("実機のファームウェアは変わりません");
+    // The place in use is not the one being written
+    expect(writing).toMatch(/data-now="true"><small>A 面<\/small><b>v0\.9\.0<\/b><span>使用中/);
+    expect(writing).toMatch(/data-now="false"><small>B 面<\/small><b>v0\.9\.1<\/b><span>書き込み中/);
     const failed = render({}, { stage: "rollback", cause: "transfer", interrupted: "right" });
-    expect(failed).toContain("仮想キーボード（デモ）");
+    expect(failed).toContain("A 面の v0.9.0 で起動しています");
     expect(failed).toContain("右手への転送が途中で切れました");
     expect(failed).toContain("もう一度更新する");
     expect(render({}, { stage: "done", version: "0.9.1" })).toContain("左右とも最新です");

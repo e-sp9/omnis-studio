@@ -2,7 +2,7 @@
 @font-face {
   font-family: "Key Marks";
   src: local("Lucida Grande"), local("Segoe UI Symbol");
-  unicode-range: U+2190-2193, U+21B5, U+21E7, U+2318, U+2325, U+232B;
+  unicode-range: U+2190-2193, U+21B5, U+21E7, U+2303, U+2318, U+2325, U+232B;
 }
 :root {
   color-scheme: light;
@@ -97,6 +97,18 @@ a:focus-visible,
 .firmware h3:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 3px;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+fieldset:disabled {
+  opacity: 0.55;
+}
+.identity h2:focus-visible {
+  outline: none;
 }
 button svg {
   flex: none;
@@ -225,7 +237,8 @@ h1 {
   padding: 0 14px;
   border-radius: 20px;
 }
-.test[aria-pressed="true"] {
+.test[aria-pressed="true"],
+.test[aria-pressed="true"]:not(:disabled):hover {
   background: var(--ink);
   color: var(--paper);
 }
@@ -552,6 +565,9 @@ main {
   background: #fff;
   box-shadow: 0 0 0 1px #111;
 }
+.board-area .cap.long[aria-pressed="true"] .legend::after {
+  top: calc(50% + 0.75em);
+}
 .dirty:not([aria-pressed="true"]):after {
   content: "";
   width: 5px;
@@ -576,10 +592,15 @@ main {
 }
 .axis {
   position: absolute;
+  color: #fff;
   width: 105%;
   height: 105%;
   pointer-events: none;
-  filter: drop-shadow(0 1px 2px #0006);
+  filter: drop-shadow(0 0 2px #000c) drop-shadow(0 1px 2px #0006);
+}
+.flat.offwhite .part:not([aria-pressed="true"]) .axis {
+  color: #1b1b1a;
+  filter: none;
 }
 .dial .axis {
   width: 92%;
@@ -589,8 +610,8 @@ main {
 .board-area[data-mode] {
   cursor: default;
 }
-.board-area .taken .legend {
-  opacity: 0.3;
+.board-area :is(.taken, .quiet) .legend {
+  opacity: 0.72;
 }
 .board-area .kept .legend {
   font: 500 clamp(12px, 1.1cqw, 16px) var(--mono);
@@ -693,7 +714,7 @@ main {
   padding: 12px 16px 14px;
   border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
   backdrop-filter: blur(14px);
   box-shadow: 0 12px 40px #0002;
 }
@@ -722,7 +743,7 @@ main {
   gap: 16px;
   font: 12px var(--mono);
   margin-bottom: 8px;
-  color: var(--muted);
+  color: var(--ink);
 }
 .hud-tabs [data-now="true"] {
   color: var(--ink);
@@ -977,7 +998,7 @@ kbd {
   width: 35px;
   height: 20px;
   border-radius: 20px;
-  background: #999;
+  background: var(--muted);
   position: relative;
 }
 .toggle i:after {
@@ -1217,6 +1238,11 @@ small {
   background: none;
   text-decoration: underline;
   text-underline-offset: 5px;
+}
+/* Otherwise the recorder below covers the bottom of the ring */
+.use-head > button:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 .use[data-open="true"] {
   padding-bottom: 16px;
@@ -1483,7 +1509,7 @@ details[open] > summary svg {
   margin-top: 18px;
 }
 .feel h3,
-.switches h3,
+.switches h2,
 .part-of h3 {
   font-size: 13px;
   margin-bottom: 10px;
@@ -1912,12 +1938,14 @@ progress::-moz-progress-bar {
 }
 .places b {
   grid-row: 2;
+  margin-top: 4px;
   font: 14px var(--mono);
   color: var(--ink);
 }
 .places span {
-  grid-row: 2;
-  align-self: center;
+  grid-row: 1;
+  grid-column: 2;
+  white-space: nowrap;
 }
 .places [data-now="true"] {
   border-color: var(--ink);
@@ -2392,6 +2420,9 @@ progress::-moz-progress-bar {
   .hud-tabs em {
     width: 100%;
   }
+  .hud :is(.h, .hl) {
+    display: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -2405,4 +2436,3 @@ progress::-moz-progress-bar {
   font-size: 32px;
   letter-spacing: -0.04em;
 }
-

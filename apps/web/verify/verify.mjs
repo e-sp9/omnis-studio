@@ -10,6 +10,7 @@
 // --url        check a deployed site instead of serving dist locally
 //              (use with --quick after a deploy)
 // --dist       check another build than apps/web/dist (served the same way)
+// --only       run only the checks whose name has this text (never a full pass)
 //
 // Exit code 0 only when every gate passes.
 import { createRequire } from "node:module";
@@ -19,9 +20,9 @@ import path from "node:path";
 import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
-import { contrast, layout } from "./visual.mjs";
-import { checkIndicators, inspectionArrows, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { cornerPicking, edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
+import { contrast, layout, still } from "./visual.mjs";
+import { checkIndicators, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
+import { connections, cornerPicking, edit, fileErrors, firmware, liveRules, oldFiles, pads, saved, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
 import { checkBlocked, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
@@ -30,6 +31,7 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
 const quick = flag("--quick");
+const only = opt("--only");
 const OUT = path.resolve(
   opt("--out") ??
     (process.env.OMNIS_SCRATCH ? path.join(process.env.OMNIS_SCRATCH, "verify") : path.join(tmpdir(), "omnis-verify")),
@@ -140,20 +142,17 @@ try {
       ]) {
     await check(`${width}x${height}`, { viewport: { width, height } }, async (page) => {
       await open(page, "3d");
-      await page.locator(".device > button").filter({ hasText: "デモ接続中" }).waitFor();
+      await page.locator(".device").filter({ hasText: "デモ接続中" }).waitFor();
+      // What is new is known without asking
+      await page.locator(".device").filter({ hasText: "更新あり" }).waitFor();
       assert.equal(await page.locator(".cap").count(), 40);
       assert.ok(
         await page.evaluate(
           () => document.fonts.check('14px "Geist Variable"') && document.fonts.check('12px "IBM Plex Mono"'),
         ),
       );
-      await inspect(page, "keymap", 40);
+      await inspect(page, "start", 40);
       if (!quick) {
-        if (width === 390) {
-          await page.locator(".slots button").last().click();
-          await inspect(page, "hold", 40);
-          await page.locator(".slots button").first().click();
-        }
         await layers(page, "3d");
         await page.locator(".camera").getByText("立体").click();
         await inspect(page, "profile", 40);
@@ -169,25 +168,23 @@ try {
         await page.locator(".theme").click();
         await inspect(page, "flat", 40);
         await layers(page, "2d");
-        await page.locator(".camera").getByText("俯瞰").click();
-      }
-      for (const part of ["dial", "ball"]) {
-        await page.locator(`[data-part="${part}"]`).click();
-        await page.locator(".inspect .axis").waitFor();
-        await inspect(page, part, part === "dial" ? 4 : 0);
-        await page.locator(".back").click();
-      }
-      await page.locator("nav").getByText("ファームウェア").click();
-      await inspect(page, "firmware");
-      await page.locator("nav").getByText("キーマップ").click();
-      if (width === 1440 || quick) await edit(page, core, desktop);
-      else {
-        await page.locator(".categories").getByText("操作").click();
-        await page.locator(".palette").getByText("音声切替").click();
-        await inspect(page, "pending", 40);
       }
     });
+    for (const [state, go] of Object.entries(states)) {
+      if (quick && !["key", "guard", "dial", "device", "tester"].includes(state)) continue;
+      for (const theme of quick || width !== 1440 ? ["light"] : ["light", "dark"]) {
+        await check(`${width}x${height} ${state} ${theme}`, { viewport: { width, height } }, async (page) => {
+          await open(page, "3d", `?fast=1&theme=${theme}`);
+          await go(page);
+          await inspect(page, `${state}-${theme}`);
+        });
+      }
+    }
   }
+  await check("all seven areas, undo, redo, export and import", {}, async (page) => {
+    await open(page, "3d");
+    await edit(page, core, desktop);
+  });
   if (!quick) {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} keyboard navigation`, { viewport }, async (page) => {
@@ -195,10 +192,6 @@ try {
         await keyboard(page, gate);
       });
     }
-    await check("3D arrow navigation in profile and detail", {}, async (page) => {
-      await open(page, "3d");
-      await inspectionArrows(page);
-    });
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} picks both clicks, voice bar, macro bar and drum`, { viewport }, async (page) => {
         await open(page, "3d");
@@ -227,13 +220,13 @@ try {
         await page.locator('.flat[data-loading="true"]').waitFor();
         assert.equal(await page.locator(".legend:visible").count(), 40);
         await page.locator('[data-key="12"]').press("Enter");
-        await page.locator('[data-option="0"]').press("Enter");
-        await page.locator('[data-key="12"]').focus();
+        await page.keyboard.press("1");
+        await saved(page);
       } finally {
         resolve();
       }
       await page.locator('[data-ready="3d"]').waitFor();
-      assert.equal(await page.locator('[data-key="12"]:focus').textContent(), "Esc");
+      assert.equal(await page.locator('[data-key="12"]:focus').textContent(), "1");
     });
     await check("model timeout keeps the editor in 2D", {}, async (page) => {
       // Simulate a stalled body after a successful HTTP response. Let the
@@ -256,16 +249,34 @@ try {
       await page.locator('.flat[data-loading="false"]').waitFor({ timeout: 15_000 });
       assert.equal(await page.evaluate(() => window.modelError), "TimeoutError");
       assert.equal(await page.locator(".legend:visible").count(), 40);
-      await page.locator('[data-option="0"]').press("Enter");
-      assert.equal(await page.locator('[data-key="13"]').textContent(), "Esc");
+      await page.locator('[data-key="13"]').click();
+      await page.keyboard.press("1");
+      await saved(page);
+      assert.equal(await page.locator('[data-key="13"]').textContent(), "1");
     });
-    await check("shortcuts and unsupported keys during capture", {}, async (page) => {
+    await check("shortcuts while a key is being recorded", {}, async (page) => {
       await open(page, "3d");
       await shortcuts(page);
     });
     await check("persistent JSON and saved draft errors", {}, async (page) => {
       await open(page, "3d");
       await fileErrors(page, core);
+    });
+    await check("files and drafts of version 1 with 39 keys", {}, async (page) => {
+      await open(page, "3d");
+      await oldFiles(page, core);
+    });
+    await check("tester and desktop preview", {}, async (page) => {
+      await open(page, "3d");
+      await tester(page, core);
+    });
+    await check("drum and ball pads follow the settings", {}, async (page) => {
+      await open(page, "3d");
+      await pads(page);
+    });
+    await check("Bluetooth destinations and battery type", {}, async (page) => {
+      await open(page, "3d");
+      await connections(page);
     });
     await check("WebGL unavailable", { noWebGL: true }, async (page) => {
       await page.addInitScript(() => {
@@ -287,13 +298,15 @@ try {
       await page.locator(".accessories button").last().click();
       await page.locator(".switches button").first().click();
       await noMotion(page);
-      await page.locator("nav").getByText("ファームウェア").click();
+      await page.locator(".test").click();
+      await noMotion(page);
+      await page.locator(".device").click();
       await page.locator(".firmware .primary").click();
       await page.locator("progress").waitFor();
       await noMotion(page);
     });
     await check("firmware progress, interruption, recovery", {}, async (page) => {
-      await open(page, "3d", "?view=firmware&demo=trial&fast=1");
+      await open(page, "3d", "?view=firmware&fast=1");
       await firmware(page);
     });
     await check("unsupported browser", {}, async (page) => {
@@ -304,9 +317,9 @@ try {
       await open(page, "3d");
       await page.locator("footer [role=status]").filter({ hasText: "WebHID と WebUSB" }).waitFor();
       await inspect(page, "unsupported", 40);
-      await page.locator("nav").getByText("ファームウェア").click();
+      await page.locator(".device").click();
       await page
-        .locator("aside")
+        .locator(".firmware")
         .getByText(/WebHID と WebUSB/)
         .waitFor();
     });
@@ -328,6 +341,7 @@ if (fail.length) throw Error("Failed: " + fail.join(", "));
 log(`PASS ${Object.keys(report.gates).length} checks · ${OUT}`);
 
 async function check(name, { noWebGL, ...options }, run) {
+  if (only && !name.includes(only)) return;
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     serviceWorkers: "block",
@@ -393,7 +407,7 @@ async function open(page, mode, query = "?fast=1") {
 }
 
 async function layers(page, mode) {
-  const buttons = page.locator(".layers > div:first-child button");
+  const buttons = page.locator(".tabs button");
   for (const index of [1, 2, 3]) {
     await buttons.nth(index).click();
     const result = await page.evaluate(layout);
@@ -420,7 +434,7 @@ async function noMotion(page) {
   assert.deepEqual(moving, { timed: [], active: 0, flat: true });
 }
 
-async function inspect(page, state, legends = 0) {
+async function inspect(page, state, legends = null) {
   const { width, height } = page.viewportSize();
   const id = `${width}x${height}-${state}`;
   await page.mouse.move(0, 0);
@@ -429,17 +443,17 @@ async function inspect(page, state, legends = 0) {
     window.scrollTo(0, 0);
     document.querySelector(".inspector").scrollTop = 0;
     await document.fonts.ready;
-    await Promise.allSettled(document.getAnimations().map((a) => a.finished));
   });
+  await page.evaluate(still);
   const geometry = await page.evaluate(layout);
   const screen = (report.screens[id] = { geometry });
   gate(id + " layout", geometry.controls > 0 && !geometry.issues.length, geometry);
   const sizes = await page.evaluate(targetSizes);
-  gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && sizes.keys === legends &&
-    (width !== 390 || !legends || sizes.legendMinimum >= 11), sizes);
-  if (width === 390 && ["keymap", "profile", "flat", "dial"].includes(state)) {
+  gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && (legends === null || sizes.keys === legends) &&
+    (width !== 390 || sizes.legendMinimum === null || sizes.legendMinimum >= 11), sizes);
+  if (width === 390 && ["start", "profile", "flat"].includes(state)) {
     const hits = await page.evaluate(mobileHits);
-    gate(id + " visible hit masks contain 24 x 24 CSS px", hits.count === (state === "dial" ? 5 : 42) && !hits.small.length, hits);
+    gate(id + " visible hit masks contain 24 x 24 CSS px", hits.count === 42 && !hits.small.length, hits);
   }
   if (quick) return;
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
@@ -451,20 +465,22 @@ async function inspect(page, state, legends = 0) {
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
   if (legends === 40 && width === 390) {
-    const label = page.locator(".hold-label");
-    const before = state === "hold" ? await label.boundingBox() : null;
     await page.locator(".hands button:last-child").click();
     assert.ok(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft > 0));
-    if (state === "hold") {
-      assert.ok(before && before.x >= 0 && before.x + before.width <= width);
-      assert.deepEqual(await label.boundingBox(), before);
-    }
     await page.screenshot({ path: path.join(OUT, id + "-right.png") });
     rows.push(...(await contrast(page)));
     await page.locator(".hands button:first-child").click();
     assert.equal(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft), 0);
     await page.mouse.move(0, 0);
   }
+  // The rest of a long panel, a screenful at a time
+  const panel = page.locator(".inspector");
+  while (await panel.evaluate((el) => {
+    const before = el.scrollTop;
+    el.scrollTop += el.clientHeight * 0.85;
+    return el.scrollTop > before + 1;
+  })) rows.push(...(await contrast(page)));
+  await panel.evaluate((el) => (el.scrollTop = 0));
   if (await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     rows.push(...(await contrast(page)));
@@ -475,7 +491,7 @@ async function inspect(page, state, legends = 0) {
   const issues = rows.filter((r) => r.ratio < r.threshold);
   const count = new Set(caps.map((r) => r.key)).size;
   const min = (rows) => (rows.length ? +Math.min(...rows.map((r) => r.ratio)).toFixed(2) : null);
-  gate(id + " WCAG AA", !issues.length && rows.length > 10 && count === legends, {
+  gate(id + " WCAG AA", !issues.length && rows.length > 10 && (legends === null || count === legends), {
     lines: rows.length,
     keys: count,
     minimum: min(rows),

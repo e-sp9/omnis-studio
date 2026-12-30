@@ -26,7 +26,7 @@ function Axis({ st, dial }: { st: Studio; dial: boolean }) {
       viewBox="-100 -100 200 200"
       aria-hidden="true"
       fill="none"
-      stroke="white"
+      stroke="currentColor"
       strokeWidth="1"
     >
       {dial ? (
@@ -54,18 +54,12 @@ function Axis({ st, dial }: { st: Studio; dial: boolean }) {
               [length + 10, 0],
               [0, -length - 10],
             ].map(([x, y], i) => (
-              <text
+              <path
                 key={i}
                 transform={`translate(${x} ${y}) scale(${horizontal} ${vertical}) rotate(${-angle})`}
-                y="3.4"
-                textAnchor="middle"
-                stroke="none"
-                fill="white"
-                fontSize="10"
-                fontWeight="550"
-              >
-                {p.swap !== !!i ? "Y" : "X"}
-              </text>
+                d={p.swap !== !!i ? "M-3 -4L0 0 3 -4M0 0V4" : "M-3 -4 3 4M3 -4-3 4"}
+                strokeWidth="1.5"
+              />
             ))}
           </g>
         </>
@@ -189,7 +183,8 @@ export function Stage({ st }: { st: Studio }) {
     if (angle) setAngle(null);
   }, [ui.sel, updating, ui.layer, ui.slot, d]);
   const look = JSON.stringify(params.current);
-  useLayoutEffect(redraw, [flat, ready, look]);
+  // The keys cannot be picked during an update: afterwards, find them again
+  useLayoutEffect(redraw, [flat, ready, look, updating]);
   const changes = pending(s);
   const select = (id: Target, options?: Parameters<typeof act.select>[1]) => {
     if (angle) setAngle(null);
@@ -198,7 +193,8 @@ export function Stage({ st }: { st: Studio }) {
   };
   const inspect = !flat && !!angle;
   useEffect(() => {
-    if (sel !== null) setCursor(sel);
+    // Only when it moves: a held arrow outruns updates that change nothing
+    if (sel !== null && sel !== cursor) setCursor(sel);
   }, [sel]);
   useLayoutEffect(() => {
     const board = area.current!;
@@ -280,13 +276,15 @@ export function Stage({ st }: { st: Studio }) {
               const free = key !== null && ui.move !== null && canOpen(d, ui.move.target, key.id) && key.id !== ui.move.from;
               const action =
                 binding &&
-                (hold
+                (hold && binding.hold !== "None"
                   ? binding.hold
                   : binding.tap === "None" && binding.hold !== "None"
                     ? binding.hold
                     : binding.tap);
               const unassignedMacro = key?.name === "macro" && binding?.tap === "None" && binding.hold === "None";
               const text = kept ? `0${layer + 1}` : unassignedMacro ? "Macro" : action === "Space" && id !== 34 ? "␣" : action ? short(action, s.draft.mode) : "";
+              // Setting a long press: names without one step back
+              const quiet = hold && binding?.hold === "None" && id !== sel;
               const dirty = changes.some((u) =>
                 u.kind === "key"
                   ? u.layer === layer && u.id === id
@@ -297,7 +295,7 @@ export function Stage({ st }: { st: Studio }) {
               return (
                 <button
                   key={id}
-                  className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 ? "long" : ""} ${kept ? "kept" : ""} ${ui.move && !free ? "taken" : ""}`}
+                  className={`part ${key ? "cap" : id} ${dirty ? "dirty" : ""} ${text.length > 2 && !/^F1\d$/.test(text) ? "long" : ""} ${quiet ? "quiet" : ""} ${kept ? "kept" : ""} ${ui.move && !free ? "taken" : ""}`}
                   data-part={id}
                   data-key={key?.id}
                   data-plane={key?.plane}
@@ -305,12 +303,13 @@ export function Stage({ st }: { st: Studio }) {
                   aria-label={
                     kept
                       ? `${title} · 押している間 0${layer + 1} が開くキー`
-                      : text && !title.includes(text)
+                      : text && !title.split(" ").includes(text)
                         ? text + " · " + title
                         : title
                   }
                   title={title}
                   aria-pressed={chosen.includes(id)}
+                  aria-disabled={(key !== null && ui.move !== null && !free) || undefined}
                   tabIndex={!updating && at === id ? 0 : -1}
                   disabled={updating}
                   onPointerEnter={() => {
@@ -342,7 +341,7 @@ export function Stage({ st }: { st: Studio }) {
                       {text}
                     </span>
                   ) : null}
-                  {!key && (id === sel || flat) && <Axis st={st} dial={id === "dial"} />}
+                  {!key && (sel === "dial" || sel === "ball" || flat) && <Axis st={st} dial={id === "dial"} />}
                 </button>
               );
             })}

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { still } from "./visual.mjs";
 
 // Measure CSS boxes, including controls below the fold and on the other hand.
 // layout() separately scrolls each target into view and hit-tests its centre.
@@ -88,14 +89,14 @@ function indicators() {
     mark.backgroundColor,
     mark.boxShadow,
   );
-  for (const selector of ["nav [aria-current]", ".categories [aria-pressed=true]", ".slots [aria-pressed=true]"]) {
+  for (const selector of [".categories [aria-pressed=true]"]) {
     const el = document.querySelector(selector);
     const style = getComputedStyle(el);
     check(selector, style.boxShadow !== "none", style.boxShadow, surface(el));
   }
-  for (const selector of [".os [aria-pressed=true]", ".camera [aria-pressed=true]"]) {
-    const el = document.querySelector(selector);
-    check(selector, !!el.offsetWidth, getComputedStyle(el).backgroundColor, surface(el.parentElement));
+  for (const selector of [".camera [aria-pressed=true]", ".segments [aria-pressed=true]", ".toggle i"]) {
+    const el = [...document.querySelectorAll(selector)].find((el) => el.checkVisibility());
+    check(selector, !!el?.offsetWidth, getComputedStyle(el).backgroundColor, surface(el.parentElement));
   }
   const swatch = document.querySelector(".cases [aria-pressed=true] i");
   check(
@@ -104,7 +105,7 @@ function indicators() {
     getComputedStyle(swatch).outlineColor,
     surface(swatch.parentElement),
   );
-  const layer = document.querySelector(".layers > div:first-child [aria-pressed=true]");
+  const layer = document.querySelector(".tabs [aria-pressed=true]");
   const line = getComputedStyle(layer, "::after");
   check("layer", parseFloat(line.height) >= 1, line.backgroundColor, surface(layer));
   for (const el of document.querySelectorAll("button:enabled, #search, summary")) {
@@ -133,6 +134,11 @@ function indicators() {
 }
 
 export async function checkIndicators(page, gate) {
+  // A key with its hold settings and the list open shows every kind of mark
+  await page.locator('[data-key="34"]').click();
+  await page.locator(".use-head button", { hasText: "長押し" }).first().click();
+  await page.locator(".inspector").getByRole("button", { name: "一覧から選ぶ" }).click();
+  await page.locator(".more > summary").click();
   for (const mode of ["3d", "2d"]) {
     if (mode === "2d") await page.locator(".camera").getByText("2D").click();
     for (const theme of ["light", "dark"]) {
@@ -140,7 +146,7 @@ export async function checkIndicators(page, gate) {
       for (const color of ["CHARCOAL", "OFF-WHITE"]) {
         await page.getByRole("button", { name: color }).click();
         await page.keyboard.press("Tab");
-        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+        await page.evaluate(still);
         const rows = await page.evaluate(indicators);
         const board = rows.filter(({ name }) => name.startsWith("board "));
         const minimum = Math.min(...rows.map((r) => r.ratio));
@@ -162,78 +168,95 @@ const focus = async (page, selector) => {
   }, selector);
   assert.equal(current, null, "Expected focus on " + selector + ", got " + current);
 };
-const activate = async (page, selector) => page.locator(selector).press("Enter");
+const activate = async (page, selector) => page.locator(selector).first().press("Enter");
 
+// The whole of an edit, an update and a question, without a mouse. What had
+// the focus often goes away with the action; it must land somewhere useful.
 export async function keyboard(page, gate) {
   const { width } = page.viewportSize();
   const key = (id) => `[data-key="${id}"]`;
-  const device = ".device > button";
   const press = (key) => page.keyboard.press(key);
-  await activate(page, device);
-  await press("Tab");
-  await focus(page, ".device select");
-  const menu = await page.evaluate(targetSizes);
-  assert.deepEqual(menu.small, []);
+  const within = (selector) => focus(page, `${selector} *`);
+  await activate(page, ".device");
+  await page.locator(".firmware").waitFor();
+  await focus(page, ".device");
+  assert.deepEqual((await page.evaluate(targetSizes)).small, []);
   await press("Escape");
-  await focus(page, device);
+  await page.locator(".start").waitFor();
+  await focus(page, ".device");
+  // Arrows walk over the drawing; Enter chooses, then the next key is assigned
+  await page.locator(key(13)).focus();
+  await press("ArrowRight");
+  await focus(page, key(14));
+  assert.equal(await page.locator('.part[aria-pressed="true"]').count(), 0);
+  await press("ArrowLeft");
   await press("Enter");
-  await activate(page, ".device .capture");
-  await page.locator(".device .disconnected").waitFor();
-  await focus(page, device);
-  await activate(page, ".commit .primary");
-  await page.locator(".device .connected").waitFor();
+  await page.locator('.record[aria-pressed="true"]').waitFor();
+  await press("x");
+  await page.locator(key(13)).filter({ hasText: "X" }).waitFor();
   await focus(page, key(13));
-  await activate(page, ".identity .bare");
-  await focus(page, ".empty button");
-  await press("Enter");
+  await press("Escape");
+  await page.locator(".start").waitFor();
   await focus(page, key(13));
+  // Typing finds a key
   await press("j");
   await focus(page, key(16));
   if (width === 390) assert.ok(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft > 0));
-  await press("f");
-  await focus(page, key(13));
+  await press("d");
+  await focus(page, key(12));
   if (width === 390) assert.equal(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft), 0);
   await press("ArrowLeft");
-  await focus(page, key(12));
-  await press("Escape");
+  await focus(page, key(11));
   await press("/");
   await page.locator("#search:focus").waitFor();
-  assert.equal(await page.locator(key(12)).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(key(11)).getAttribute("aria-pressed"), "true");
   await press("Escape");
-  await focus(page, key(12));
+  await focus(page, key(11));
   await press("/");
   await page.keyboard.type("Backspace");
   await press("Enter");
-  await focus(page, key(12));
-  await activate(page, ".commit summary");
-  assert.deepEqual((await page.evaluate(targetSizes)).small, []);
-  await press("Tab");
-  await focus(page, ".commit .popover button");
-  await press("Escape");
-  await focus(page, ".commit summary");
-  await press("Enter");
-  await press("Tab");
-  await press("Enter");
-  await focus(page, key(12));
-  await activate(page, ".accessories button:last-child");
-  await activate(page, ".back");
-  await focus(page, key(12));
+  await focus(page, key(11));
+  await page.locator(key(11)).filter({ hasText: "⌫" }).waitFor();
+  // History: the button that has nothing left to do passes the focus on
+  await activate(page, ".history button:first-child");
   await activate(page, ".history button:first-child");
   await focus(page, ".history button:last-child");
   await press("Enter");
-  await focus(page, ".history button:first-child");
-  await activate(page, ".commit .primary");
-  await page.locator(".commit > span").waitFor();
-  await focus(page, key(12));
-  await activate(page, "nav button:last-child");
-  await activate(page, ".firmware .primary");
-  await focus(page, ".firmware h2");
-  await page.getByText("キーマップに戻る").waitFor();
-  await focus(page, ".firmware .primary");
   await press("Enter");
-  await focus(page, key(12));
+  await focus(page, ".history button:first-child");
+  // The question before a layer closes
+  await page.locator(key(34)).press("Enter");
+  await press("Escape");
+  await activate(page, ".use:not([data-open=true]) .use-head button");
+  await page.locator('.record[aria-pressed="true"]').waitFor();
+  await press("a");
+  await focus(page, ".guard .primary");
+  await press("Tab");
+  await focus(page, ".guard .capture");
+  await press("Enter");
+  await page.locator(".free").first().waitFor();
+  await within(".studio");
+  await page.locator(key(35)).press("Enter");
+  await page.locator(".guard").waitFor({ state: "detached" });
+  await focus(page, key(35));
+  await activate(page, ".identity .bare");
+  await page.locator(".start").waitFor();
+  await within(".board-area");
+  // An update from start to finish
+  await activate(page, ".device");
+  // Once the edits above are written
+  await activate(page, ".firmware .primary:enabled");
+  await focus(page, ".firmware h3");
+  await page.getByText("左右とも最新です").waitFor();
+  await within(".studio");
+  await activate(page, ".identity .bare");
+  await page.locator(".start").waitFor();
+  await within(".studio");
   gate(`${width} keyboard focus follows actions and never falls to body`, true);
 
+  await page.locator(key(12)).press("Enter");
+  await press("Escape");
+  // The list stays open from the search above
   for (const [category, columns] of [
     [1, 3],
     [2, 6],
@@ -250,7 +273,7 @@ export async function keyboard(page, gate) {
     await press("ArrowUp");
     await focus(page, '[data-option="0"]');
     await press("Tab");
-    await focus(page, ".advance button");
+    await focus(page, ".choices .toggle");
     await press("Shift+Tab");
     await focus(page, '[data-option="0"]');
   }
@@ -262,32 +285,15 @@ export async function keyboard(page, gate) {
   await press("ArrowDown");
   await focus(page, '[data-option="1"]');
   await press("Tab");
-  await focus(page, ".advance button");
+  await focus(page, ".choices .toggle");
   gate(`${width} palette is one Tab stop with arrow navigation in lists and grids`, true);
 }
 
-export async function inspectionArrows(page) {
-  for (const [selector, from, arrow, to] of [
-    [".camera button:nth-child(2)", "13", "ArrowLeft", 12],
-    [".camera button:nth-child(2)", "12", "ArrowUp", 2],
-    [".accessories button:last-child", "ball", "ArrowLeft", 39],
-    [".accessories button:first-child", "dial", "ArrowLeft", 31],
-    [".accessories button:first-child", "dial", "ArrowRight", 39],
-    [".accessories button:first-child", "dial", "ArrowUp", 32],
-  ]) {
-    await activate(page, selector);
-    const part = page.locator(`.board-area [data-part="${from}"]`);
-    await part.press(arrow);
-    await focus(page, `[data-part="${to}"][aria-pressed=true]`);
-  }
-  await page.keyboard.press("ArrowDown");
-  await focus(page, '[data-part="dial"][aria-pressed=true]');
-}
-
 // Traverse both hands without refocusing the board between keystrokes.
-// The route crosses the enlarged ball and drum views as well as the split.
+// The route crosses the drum and the ball as well as the split.
 export async function traverseBoard(page) {
-  await page.locator('[data-part="13"]').focus();
+  await page.locator('[data-part="13"]').press("Enter");
+  await page.keyboard.press("Escape");
   const visited = new Set(["13"]);
   for (const [direction, count] of [
     // Left rows, thumbs and the stacked clicks, then across the voice bar.

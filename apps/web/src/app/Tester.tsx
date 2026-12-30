@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { layerOf, type Settings } from "@omnis/core";
 import { Board, layerKind, layerNames, legend } from "@omnis/ui/proof";
 import { Badges, Toggle } from "./Controls";
@@ -39,12 +39,17 @@ export function TesterPanel({ st }: { st: Studio }) {
   const d = s.draft;
   const { play } = tester;
   const [running, setRunning] = useState(false);
+  // Off the button that opened this: Space and Enter are keys to try here
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => title.current?.focus({ preventScroll: true }), []);
   return (
     <>
       <div className="identity">
         <div>
           <div className="eyebrow">書き込みはしません</div>
-          <h2>入力テスター</h2>
+          <h2 ref={title} tabIndex={-1}>
+            入力テスター
+          </h2>
         </div>
         <button className="bare" aria-label="テスターを閉じる" onClick={() => act.open("tester")}>
           <Icon name="close" />

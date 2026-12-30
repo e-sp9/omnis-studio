@@ -62,8 +62,9 @@ try {
       const res = await page.goto(server.url + "/");
       const csp = res.headers()["content-security-policy"];
       // Exercise the same edit and settings validation on both builds.
-      await page.locator(".palette").getByText("Esc",{exact:true}).click();
-      await page.locator(".commit .primary").click();
+      await page.locator('[data-key="13"]').click();
+      await page.keyboard.press("x");
+      await page.locator('[data-key="13"]').filter({hasText:"X"}).waitFor();
       await page.locator(".commit > span").filter({hasText:"反映済み"}).waitFor();
       const violations = await page.evaluate(() => window.__csp);
       results[name] = { dist, cspHeader: csp, violations: violations.length, samples: violations.slice(0, 3), consoleErrors };

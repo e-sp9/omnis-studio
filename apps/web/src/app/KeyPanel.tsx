@@ -16,7 +16,7 @@ export const place = (id: number) =>
     .split(" · ")
     .slice(1, 3)
     .join("・")
-    .replace(/（.*?）| ?1[.].*u/g, "");
+    .replace(/（.*?）| ?1[.].*u| [\d.]+ mm/g, "");
 
 // Whole keys for a purpose: the short press, and the long one if it has any
 const presets: readonly (readonly [string, string, (m: Mode) => { tap: string; hold?: string }])[] = [

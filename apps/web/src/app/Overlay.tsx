@@ -25,8 +25,12 @@ function arrange(links: readonly Link[], spots: Record<string, Spot>) {
       const taken = (rows[row] ??= []);
       const free = (x: number) => taken.every((t) => x + half + gap <= t.from || x - half - gap >= t.to);
       const want = Math.max(low, Math.min(middle(l), high));
-      // Beside the last one if there is no room above the keys themselves
-      const x = [want, Math.max(want, ...taken.map((t) => t.to + gap + half))].find((x) => x <= high && free(x)) ?? (row > 3 ? want : null);
+      // No room above the keys themselves: beside the last one if they are
+      // close together, else below it, clear of the lines to both sides
+      const at = l.ids.map((id) => spots[id]?.x ?? want);
+      const wide = Math.max(...at) - Math.min(...at) > 2 * own.w;
+      const beside = wide ? want : Math.max(want, ...taken.map((t) => t.to + gap + half));
+      const x = [want, beside].find((x) => x <= high && free(x)) ?? (row > 3 ? want : null);
       if (x === null) continue;
       taken.push({ from: x - half, to: x + half });
       placed[l.id] = { ...own, x: Math.round(x), y: 19 + row * 30 };
@@ -53,7 +57,12 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
       const r = el.getBoundingClientRect();
       next[name] = { x: Math.round(r.x - box.x + r.width / 2), y: Math.round(r.y - box.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height) };
     };
-    for (const el of area.current.querySelectorAll("[data-key]")) add(el.getAttribute("data-key")!, el);
+    for (const el of area.current.querySelectorAll("[data-key]")) {
+      const id = el.getAttribute("data-key")!;
+      add(id, el);
+      const name = el.querySelector(".legend");
+      if (name?.textContent) add(`name${id}`, name);
+    }
     for (const el of root.current.querySelectorAll("[data-link]")) add(el.getAttribute("data-link")!, el);
     // The part that can be seen: on phones, one hand of the two
     const pane = area.current.parentElement!;
@@ -81,7 +90,7 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
           {
             id: `combo${at}`,
             ids: c.keys,
-            label: `${comboText(d, c.keys, layer)}  ${legend(c.out, d.mode)}`,
+            label: `${comboText(d, c.keys, layer)}  ${legend(c.out, d.mode).replace("Bksp", "⌫")}`,
             title: `${comboText(d, c.keys, layer)} の同時押しを選ぶ`,
             on: testing
               ? fired?.kind === "combo" && c.keys.every((id) => fired.ids.includes(id)) && c.keys.some((id) => down.includes(id))
@@ -96,9 +105,11 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
   if (ui.sel === "combo" && ui.link && ui.link.at === null && ui.link.keys.length > 1)
     links.push({ id: "new", ids: ui.link.keys, label: `${comboText(d, ui.link.keys, layer)}  新しい同時押し`, title: "", on: true });
   // Numbers and Symbols together open Nav
-  if (d.tri && layer === 3) {
+  if (d.tri && (layer === 0 || layer === 3)) {
     const ids = [1, 2].flatMap((l) => anchors(d, l)[0]?.ids ?? []);
-    links.push({ id: "tri", ids, label: `${ids.map((id) => keyName(d, id)).join(" ＋ ")} でも開く`, title: "", on: true });
+    const names = ids.map((id) => keyName(d, id)).join(" ＋ ");
+    const on = layer === 3 || (typeof ui.sel === "number" && ids.includes(ui.sel));
+    if (ids.length === 2) links.push({ id: "tri", ids, label: layer ? `${names} でも開く` : `${names}  04 Nav`, title: "", on });
   }
   if (ui.sel === "device") {
     const ids = profileKeys(st);
@@ -121,6 +132,14 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
   return (
     <div className="overlay" ref={root}>
       <svg aria-hidden="true">
+        {/* A line stops short of the names it passes */}
+        <mask id="names" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+          <rect width="100%" height="100%" fill="#fff" />
+          {keys.map(({ id }) => {
+            const n = spots[`name${id}`];
+            return n && <rect key={id} x={n.x - n.w / 2 - 3} y={n.y - n.h / 2 - 1} width={n.w + 6} height={n.h + 2} rx="4" />;
+          })}
+        </mask>
         {lines.map((l) => {
           const chip = chips[l.id];
           return (
@@ -137,7 +156,7 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
                   const from = way ? `M${chip.x + (way * chip.w) / 2} ${chip.y}` : `M${x} ${chip.y + chip.h / 2}`;
                   return (
                     <g key={id}>
-                      <path d={way ? `${from}Q${x} ${chip.y} ${x} ${y}` : `${from}L${x} ${y}`} />
+                      <path mask="url(#names)" d={way ? `${from}Q${x} ${chip.y} ${x} ${y}` : `${from}L${x} ${y}`} />
                       <circle cx={x} cy={y} r="3" />
                     </g>
                   );
@@ -149,7 +168,7 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
       <div className="links">
         {links.map((l) =>
           l.open ? (
-            <button key={l.id} data-link={l.id} style={at(l.id)} aria-pressed={l.on} aria-label={l.title} onClick={l.open}>
+            <button key={l.id} data-link={l.id} style={at(l.id)} aria-pressed={l.on} title={l.title} onClick={l.open}>
               {l.label}
             </button>
           ) : (
@@ -173,7 +192,7 @@ export function Overlay({ st, area, follow }: { st: Studio; area: RefObject<HTML
             className="tag"
             data-risk={ui.guard?.lost.includes(t.target)}
             style={style}
-            aria-label={`「${keyName(d, t.id)}」を押している間に開く ${layerNames[t.target]} を表示`}
+            aria-label={`${t.text} ${layerNames[t.target]} を表示（「${keyName(d, t.id)}」を押している間に開く）`}
             title={layerNames[t.target]}
             onClick={() => act.layer(t.target)}
           >

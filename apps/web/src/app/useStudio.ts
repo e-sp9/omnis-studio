@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   canOpen,
   captureKey,
@@ -167,8 +168,8 @@ function focusKind(): FocusKind {
   if (!a || a === document.body || a === document.documentElement) return "none";
   if (a.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return "text";
   if (a.closest(".board-area [data-part]")) return "board";
-  if (a.matches(":focus-visible")) return "keyboard";
-  return "control";
+  if (!a.matches("button, summary, a")) return "none";
+  return a.matches(":focus-visible") ? "keyboard" : "control";
 }
 
 // The assignment the recorder and the list write to
@@ -680,9 +681,12 @@ export function useStudio() {
       if (recording === "wait") return;
       if (!u.fwGo && ((mod && key === "k") || (!typing && !mod && e.key === "/"))) {
         e.preventDefault();
-        if (typeof u.sel !== "number" && u.sel !== "combo") arm({ ...calm, sel: u.lastKey, slot: "tap", list: true });
-        else setUI({ list: true });
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#search")?.select());
+        // On the screen at once, so that the next key typed is part of the search
+        flushSync(() => {
+          if (typeof u.sel !== "number" && u.sel !== "combo") arm({ ...calm, sel: u.lastKey, slot: "tap", list: true });
+          else setUI({ list: true });
+        });
+        document.querySelector<HTMLInputElement>("#search")?.select();
         return;
       }
       if (e.key === "Escape") {

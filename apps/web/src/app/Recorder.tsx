@@ -26,6 +26,8 @@ const labels: Record<string, string> = {
   Nav: "Nav",
   Toggle: "音声切替",
   PTT: "音声入力",
+  Profile: "接続先を替える",
+  Link: "USB / 無線",
 };
 export const word = (a: string, mode: Settings["mode"]) => labels[a] ?? paletteLabel(a, mode);
 
@@ -42,7 +44,7 @@ export function Recorder({ st, label }: { st: Studio; label: string }) {
       <button
         className="record"
         aria-pressed={ui.capture}
-        aria-label={`${label}の割り当て: ${describe(value, mode)}。${ui.capture ? "キーを押してください" : "押してから、割り当てるキーを打ちます"}`}
+        title={`${label}の割り当て: ${describe(value, mode)}`}
         onClick={() => act.arm({ capture: !ui.capture })}
       >
         {ui.capture && showing.length > 0 ? (

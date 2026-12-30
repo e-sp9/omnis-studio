@@ -243,7 +243,7 @@ export function PointerPanel({ st }: { st: Studio }) {
             }
           />
           <div className="switches">
-            <h3>Nav を押している間のスクロール</h3>
+            <h2>Nav を押している間のスクロール</h2>
             <Slider
               label="スクロールの速さ"
               min={16}
@@ -314,7 +314,7 @@ export function PointerPanel({ st }: { st: Studio }) {
           )}
           <Toggle text="回す向きを反対にする" on={drum.reverse} set={(v) => act.edit((d) => (d.drum.reverse = v))} />
           <div className="switches wheel">
-            <h3>回したときの動き</h3>
+            <h2>回したときの動き</h2>
             {(["normal", "shift", "nav"] as const).map((slot, i) => {
               const way = drumDirections[dial[slot]];
               return (

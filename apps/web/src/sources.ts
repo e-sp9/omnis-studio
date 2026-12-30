@@ -18,7 +18,8 @@ export type Backend = {
 
 const mock = new MockOmnisTransport({
   device: { link: "未接続" },
-  writeDelayMs: 280,
+  // About one report each way and one item written to Flash
+  writeDelayMs: 60,
 });
 
 export const backend: Backend = {

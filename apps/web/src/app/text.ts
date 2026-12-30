@@ -12,7 +12,7 @@ import {
 import { bindingText, layerNames, legend, modLabel } from "@omnis/ui/proof";
 
 const compact: Record<string, string> = {
-  Profile: "Prof",
+  Profile: "接続先",
   Numbers: "Num",
   Symbols: "Sym",
   Nav: "Nav",
@@ -20,6 +20,7 @@ const compact: Record<string, string> = {
   Right: "R",
   Middle: "M",
   Toggle: "Mic",
+  PTT: "発話",
   Mac: "Mac",
   Windows: "Win",
   None: "–",
@@ -40,7 +41,7 @@ const compact: Record<string, string> = {
 // The few characters that fit on a keycap
 export function short(action: string, mode: Mode) {
   if (mode === "Windows" && ["Alt", "Primary", "GUI"].includes(action)) return legend(action, mode);
-  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "順").replace("Shift+", "⇧").replaceAll("+", mode === "Windows" ? "" : "+");
+  return compact[action] ?? legend(action, mode).replace("次だけ ", "次").replace("手順 ", "手順").replace("Shift+", "⇧").replace("Bksp", "⌫").replace("Enter", "↵").replaceAll("+", mode === "Windows" ? "" : "+");
 }
 export const keyText = (d: Settings, layer: number, id: number) => {
   const b = d.layers[layer][id];
