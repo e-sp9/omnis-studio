@@ -82,7 +82,36 @@ export const states = {
     await key(page, 2).click({ modifiers: ["Shift"] });
     await list(page);
     await palette(page, "Esc").click();
-    await page.locator(".links").getByText("W ＋ E").waitFor();
+    await joined(page, 1, 2).filter({ hasText: "Esc" }).waitFor();
+  },
+  // As many as there can be: neighbours, both hands, a corner, three keys
+  combos: async (page, core) => {
+    await importSettings(page, core, withCombos(core, crowd));
+    await page.locator(".combos-open").click();
+    await page.locator(".combos > li").nth(crowd.length - 1).waitFor();
+    await page.locator(".combos > li .out").first().click();
+    await page.locator(".combos > li[data-open=true] .record").waitFor();
+  },
+  "combo-keys": async (page) => {
+    await key(page, 3).click();
+    await button(page, "＋ 同時押し").click();
+    await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+  },
+  "combo-out": async (page) => {
+    await page.locator(".combos-open").click();
+    await button(page, "＋ 同時押しを追加").click();
+    await key(page, 16).click();
+    await key(page, 17).click();
+    await guide(page, "出すキーを押してください");
+  },
+  held: async (page) => {
+    await page.keyboard.down("Space");
+    await shows(page, "02 Numbers");
+  },
+  wireless: async (page) => {
+    await page.locator(".device").click();
+    await button(page, "無線").click();
+    await page.locator(".firmware").getByText("更新には USB ケーブルを使います").waitFor();
   },
   special: async (page) => {
     await layer(page, 3).click();
@@ -96,7 +125,7 @@ export const states = {
   layer: async (page) => {
     await layer(page, 3).click();
     await page.locator(".start .toggle").click();
-    await page.locator(".links").getByText("でも開く").waitFor();
+    await page.locator(".links [data-link=tri]").waitFor();
   },
   locked: async (page) => {
     await layer(page, 1).click();
@@ -147,46 +176,58 @@ export const states = {
 const together = (page, ...codes) => Promise.all(codes.map((code) => page.keyboard.down(code)));
 const view = (page, name) => page.locator(".camera").getByText(name, { exact: true }).click();
 const near = (page, part) => page.locator(`.board-area[data-detail="${part}"][data-settled="true"]`).waitFor();
-// From a corner to all the keys, where there is a camera
+// From a corner to all the keys, where there is a model
 const stepBack = async (page) => {
-  if (await page.locator(".board-area[data-detail]").count()) await view(page, "俯瞰");
+  if (await page.locator(".board-area[data-detail]").count()) await page.getByRole("button", { name: "全体を表示" }).click();
 };
 const whole = (page) => page.locator(".board-area:not([data-detail])").waitFor();
+// The name of a combo on the drawing, by its keys
+export const joined = (page, ...ids) => page.locator(`.links [data-keys="${ids.join(" ")}"]`);
+export const guide = (page, text) => page.locator(".guide").filter({ hasText: text }).waitFor();
+// The layer on the drawing and in the bar above it
+export const shows = (page, name) => page.waitForFunction((name) => document.querySelector('.tabs [aria-pressed="true"]')?.innerText.replace(/\s+/g, " ").trim() === name, name);
 const corner = [[30, "ドラム手前の上"], [31, "ドラム手前の下"], [32, "音声入力バー"], [39, "マクロバー"]];
 
 // Click through the depth-tested surfaces, including the keys around the
-// drum: in each view of the whole keyboard, then brought close.
+// drum: from the whole keyboard in both views, then from close by.
 export async function cornerPicking(page) {
   const pick = async (id, label) => {
     if (id === 39) assert.equal(await key(page, id).textContent(), "Macro");
     await key(page, id).click();
     await selected(page, id);
     assert.ok((await page.locator(".identity h2").textContent()).includes(label));
+    // No longer waiting for a key, then no longer on this one
+    await press(page, "Escape");
     await press(page, "Escape");
   };
   const part = async (name) => {
     await page.locator(`[data-part="${name}"]`).click();
     await page.locator(`.inspector[data-of="${name}"]`).waitFor();
   };
-  for (const mode of ["俯瞰", "立体", "2D"]) {
+  for (const mode of ["2D", "立体"]) {
+    await view(page, mode);
     for (const [id, label] of corner) {
-      // Choosing the first one brings the corner close; step back again
-      await view(page, mode);
+      // Nothing is chosen any more: the whole keyboard is there again
       await whole(page);
       await pick(id, label);
     }
-    await part("dial");
-    await view(page, mode);
-    await whole(page);
-    await part("ball");
-    await view(page, mode);
+    for (const name of ["dial", "ball"]) {
+      await whole(page);
+      await part(name);
+      if (mode === "立体") await near(page, name);
+      await press(page, "Escape");
+    }
   }
-  await part("dial");
-  await view(page, "部位拡大");
-  await near(page, "dial");
-  for (const [id, label] of corner) await pick(id, label);
+  // From one part of the corner to the next, without stepping back
   await part("dial");
   await near(page, "dial");
+  for (const [id, label] of corner) {
+    await key(page, id).click();
+    await selected(page, id);
+    await near(page, "dial");
+    assert.ok((await page.locator(".identity h2").textContent()).includes(label));
+    await part("dial");
+  }
   await key(page, 39).click();
   await press(page, "x");
   await legendIs(page, 39, "X");
@@ -238,12 +279,71 @@ async function painted(page, part) {
   return { x: box.x + (at.x[0] + at.x[1]) / 2, y: box.y + (at.y[0] + at.y[1]) / 2, width: at.x[1] - at.x[0], height: at.y[1] - at.y[0] };
 }
 
-// The drum and the ball come close at once, and every other view is one
+// There are two views and no more, neither of which can be turned: a pointer
+// pulled over the drawing, a wheel or a key with it moves nothing.
+export async function fixedView(page) {
+  assert.deepEqual(await page.locator(".camera button").allInnerTexts(), ["立体", "2D"]);
+  assert.equal(await page.locator(".camera [aria-pressed=true]").innerText(), "立体");
+  for (const gone of ["俯瞰", "部位拡大", "視点を戻す"]) assert.equal(await page.getByText(gone).count(), 0, gone);
+  const places = () =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll(".part, .links > *, .tag")].map((el) => {
+          const r = el.getBoundingClientRect();
+          return [el.dataset.part ?? el.dataset.link ?? el.textContent, [r.x, r.y, r.width, r.height].map((v) => +v.toFixed(2)).join()];
+        }),
+      ),
+    );
+  const picture = async () => (await page.locator(".board-area canvas").screenshot({ animations: "disabled" })).toString("base64");
+  const box = await page.locator(".board-area").boundingBox();
+  const at = (x, y) => [box.x + box.width * x, box.y + box.height * y];
+  for (const mode of ["立体", "2D"]) {
+    await view(page, mode);
+    await page.mouse.move(0, 0);
+    // The lights under the thumbs go out 2.6 s after connecting
+    await page.waitForTimeout(2800);
+    const looks = mode === "立体" ? await picture() : null;
+    for (const [from, to, button, held] of [
+      // From the case, the space between the hands, a key and the ball
+      [[0.5, 0.9], [0.8, 0.4], "left"],
+      [[0.5, 0.3], [0.1, 0.8], "left"],
+      [[0.16, 0.36], [0.6, 0.85], "left"],
+      [[0.62, 0.55], [0.2, 0.2], "left"],
+      [[0.5, 0.9], [0.7, 0.6], "right"],
+      [[0.5, 0.9], [0.7, 0.6], "middle"],
+      [[0.5, 0.9], [0.7, 0.6], "left", "Shift"],
+    ]) {
+      // Shift goes down on the drawing too, and stays where it is
+      if (held) await page.keyboard.down(held);
+      const before = await places();
+      await page.mouse.move(...at(...from));
+      await page.mouse.down({ button });
+      await page.mouse.move(...at(...to), { steps: 8 });
+      assert.deepEqual(await places(), before, `${mode}: nothing moves with the pointer`);
+      await page.mouse.up({ button });
+      assert.deepEqual(await places(), before, `${mode}: nothing has moved after it`);
+      if (held) await page.keyboard.up(held);
+    }
+    await page.mouse.move(0, 0);
+    // A key that was pulled at has the focus, and shows it from the next key on
+    await page.evaluate(() => document.activeElement.blur());
+    if (looks) assert.ok((await picture()) === looks, "the model is drawn as before");
+    const before = await places();
+    await page.mouse.move(...at(0.5, 0.8));
+    await page.mouse.wheel(120, 240);
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await places(), before, `${mode}: nothing moves with the wheel`);
+    assert.equal(await page.locator(".part[aria-pressed=true]").count(), 0, "a pull chooses nothing");
+  }
+}
+
+// The drum and the ball come close at once, and the whole keyboard is one
 // click away. What is drawn over them stays on them.
 export async function closeUp(page) {
   const names = () => page.locator(".camera button").allInnerTexts();
   const pressed = () => page.locator(".camera [aria-pressed=true]").innerText();
-  assert.deepEqual(await names(), ["俯瞰", "立体", "2D"]);
+  const back = page.getByRole("button", { name: "全体を表示" });
+  assert.equal(await back.count(), 0);
   await page.evaluate(() => {
     const { uniform1f } = WebGLRenderingContext.prototype;
     WebGLRenderingContext.prototype.uniform1f = function (at, v) {
@@ -266,8 +366,9 @@ export async function closeUp(page) {
     }, part);
     assert.equal(at, later);
     await near(page, part);
-    assert.deepEqual(await names(), ["部位拡大", "俯瞰", "立体", "2D"]);
-    assert.equal(await pressed(), "部位拡大");
+    // The same two views as ever
+    assert.deepEqual(await names(), ["立体", "2D"]);
+    assert.equal(await pressed(), "立体");
     const over = async () => {
       const mark = await page.locator(`[data-part="${part}"] .axis`).evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -281,29 +382,33 @@ export async function closeUp(page) {
     };
     const { size: large, share } = await over();
     if (part === "ball") assert.ok(share > 0.9 && share < 1, `the reticle fills the ball without leaving it: ${share.toFixed(2)}`);
-    for (const [name, ready] of [["俯瞰", "3d"], ["立体", "3d"], ["2D", "2d"]]) {
-      await view(page, name);
-      await whole(page);
-      await page.locator(`.board-area[data-ready="${ready}"]`).waitFor();
-      assert.equal(await pressed(), name);
-      // Still the same part, tuned in the same panel
-      await page.locator(`.inspector[data-of="${part}"]`).waitFor();
-      if (ready === "3d") assert.ok((await over()).size < large * 0.95, "the close-up is larger");
-      await view(page, "部位拡大");
-      await near(page, part);
-    }
+    // Back to the whole keyboard, with the same part in the same panel
+    await back.click();
+    await whole(page);
+    await page.locator(`.inspector[data-of="${part}"]`).waitFor();
+    assert.ok((await over()).size < large * 0.95, "the close-up is larger");
+    // Chosen again, it comes close again; laid flat, it stays as it is
+    await page.locator(".accessories button")[button]().click();
+    await near(page, part);
+    await view(page, "2D");
+    await page.locator('.board-area[data-ready="2d"]').waitFor();
+    await whole(page);
+    assert.equal(await back.count(), 0);
+    await view(page, "立体");
+    await near(page, part);
     await over();
   }
-  // Turned by hand, then back with the keyboard: the focus has a place to be
+  // Another key brings the whole keyboard back by itself
+  await page.locator(".accessories button").first().click();
+  await near(page, "dial");
   await press(page, "Escape");
-  await page.locator(".start").waitFor();
-  const box = await page.locator(".board-area").boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 20);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height - 60, { steps: 4 });
-  await page.mouse.up();
-  await page.getByRole("button", { name: "視点を戻す" }).press("Enter");
-  await page.locator(".camera [aria-pressed=true]:focus").waitFor();
+  await whole(page);
+  await key(page, 32).click();
+  await near(page, "dial");
+  await press(page, "Escape");
+  await press(page, "f");
+  await whole(page);
+  await selected(page, 13);
 }
 
 // The plots say in numbers what the pads do
@@ -346,6 +451,41 @@ export function longest(core, mode) {
 export async function importSettings(page, core, settings) {
   await upload(page, core.settingsFile(settings));
   await status(page, "設定を読み込みました");
+}
+
+// Settings with these combos on Base: what each does, then its keys
+export function withCombos(core, list) {
+  const s = core.defaults();
+  s.combos = s.combos.map((_, i) => (list[i] ? { layer: 0, keys: list[i].slice(1), out: list[i][0] } : null));
+  return s;
+}
+// The four in the picture this was asked for with, and as many as there can be
+export const four = [["Tab", 10, 11], ["Esc", 0, 1], ["Kana", 12, 13], ["Lang", 13, 16]];
+export const crowd = [["Lang", 13, 16], ["Eisu", 2, 3], ["Kana", 6, 7], ["Bksp", 12, 22], ["Primary+Shift+4", 16, 17, 18], ["Middle", 30, 31], ["PTT", 14, 32], ["Enter", 10, 13]];
+
+// Press the name of every combo on the drawing: each opens that one. Gives
+// back those that have no button of their own, where the keys leave no room.
+export async function openByName(page, list) {
+  const labels = [];
+  for (const [, ...ids] of list) {
+    const name = joined(page, ...ids);
+    if ((await name.getAttribute("data-label")) === "true") {
+      labels.push(await name.innerText());
+      await name.evaluate((el) => el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }));
+      const { x, y } = await middle(name);
+      await page.mouse.move(x, y);
+      await page.waitForFunction((n) => document.querySelectorAll(".cap.marked").length === n, ids.length);
+      await page.mouse.click(x, y);
+    } else await name.click();
+    await page.waitForFunction((ids) => ids.length === document.querySelectorAll('.cap[aria-pressed="true"]').length && ids.every((id) => document.querySelector(`[data-key="${id}"][aria-pressed="true"]`)), ids);
+    await page.locator('.inspector[data-of="combo"]').waitFor();
+    await press(page, "Escape");
+    await press(page, "Escape");
+    await page.locator(".start").waitFor();
+  }
+  await page.mouse.move(0, 0);
+  await page.locator(".board-scroll").evaluate((el) => (scrollTo(0, 0), (el.scrollLeft = 0)));
+  return labels;
 }
 
 // What `window.board` holds, against the settings it should have
@@ -592,7 +732,7 @@ export async function comboRenumbered(page, core) {
   await saved(page);
   const both = (out) => like(theirs, (s) => (s.combos[2] = { layer: 0, keys: [1, 2], out }));
   await holds(page, core, both("Esc"));
-  await page.locator(".pair[aria-label='W ＋ E を同時に押す']").waitFor();
+  await page.getByLabel("W ＋ E を同時に押す").waitFor();
   await list(page);
   await palette(page, "Backspace").click();
   await saved(page);
@@ -823,7 +963,7 @@ export async function edit(page, core, desktop) {
   await key(page, 12).click({ modifiers: ["Shift"] });
   await list(page);
   await palette(page, "Esc").click();
-  await page.locator(".links").getByText("S ＋ D").waitFor();
+  await joined(page, 11, 12).filter({ hasText: "Esc" }).waitFor();
   want.combos[1] = { layer: 0, keys: [11, 12], out: "Esc" };
   await slider(page, "同時とみなす時間の差").press("ArrowRight");
   want.feel.comboMs = 50;
@@ -1267,4 +1407,531 @@ export async function firmware(page) {
   await step(5);
   await page.locator(".identity .bare").click();
   await page.locator(".start").waitFor();
+}
+
+const marked = (page) => page.locator(".cap.marked").evaluateAll((all) => all.map((el) => +el.dataset.key).sort((a, b) => a - b));
+const middle = (locator) =>
+  locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height };
+  });
+// What a row of the list says, key by key
+export const row = (page, n) => page.locator(".combos > li").nth(n);
+const caps = (locator) => locator.locator(".pair kbd").allInnerTexts();
+// Chosen by what it is for
+export const preset = async (scope, text) => {
+  const presets = scope.locator("details.presets");
+  if (!(await presets.evaluate((el) => el.open))) await presets.locator("summary").click();
+  await presets.locator("button", { hasText: text }).click();
+};
+const kept = async (page) => JSON.parse(await download(page));
+const combosOf = async (page) => (await kept(page)).combos ?? [];
+
+// Combos: seen on the drawing without choosing anything, listed in one place
+// with names that tell the keys apart, and made in two steps.
+export async function combos(page, core) {
+  const open = page.locator(".combos-open");
+  assert.match(await open.innerText(), /^同時押し\s*1$/);
+  await importSettings(page, core, withCombos(core, four));
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  assert.match(await open.innerText(), /^同時押し\s*4$/);
+
+  // On the drawing, with nothing chosen
+  await page.locator(".start").waitFor();
+  for (const mode of ["立体", "2D"]) {
+    await view(page, mode);
+    assert.equal(await page.locator(".bridge").count(), 4);
+    for (const [i, [, a, b]] of four.entries()) {
+      const [name, one, two] = [await middle(joined(page, a, b)), await middle(key(page, a)), await middle(key(page, b))];
+      assert.equal(await joined(page, a, b).innerText(), ["Tab", "Esc", "かな", "入力切替"][i]);
+      const off = Math.hypot(name.x - (one.x + two.x) / 2, name.y - (one.y + two.y) / 2);
+      if (i < 3) assert.ok(off < one.width, `${mode}: the name is between its keys, ${off.toFixed(0)} px from the middle`);
+      else assert.ok(name.x > one.x + one.width && name.x < two.x - two.width, `${mode}: between the hands`);
+    }
+    // A line of its own from F to J, over no other key's name
+    const crossed = await page.locator(".bridge.far path").evaluateAll((paths) => {
+      const legends = [...document.querySelectorAll(".legend b")].map((el) => {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        return [el.textContent, r.getBoundingClientRect()];
+      });
+      return paths.flatMap((p) => {
+        const m = p.getScreenCTM();
+        return Array.from({ length: 200 }, (_, i) => p.getPointAtLength((p.getTotalLength() * i) / 199).matrixTransform(m)).flatMap((q) =>
+          legends.filter(([, r]) => q.x > r.left && q.x < r.right && q.y > r.top + r.height * 0.2 && q.y < r.bottom - r.height * 0.2).map(([text]) => text),
+        );
+      });
+    });
+    assert.deepEqual(crossed, [], `${mode}: the line crosses no name`);
+    // Pointed at, all of its keys light up at once
+    await joined(page, 13, 16).hover();
+    await page.waitForFunction(() => document.querySelectorAll(".cap.marked").length === 2);
+    assert.deepEqual(await marked(page), [13, 16]);
+    assert.equal(await page.locator(".bridge.on").count(), 1);
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => !document.querySelector(".cap.marked"));
+    // Pressed, it opens for editing
+    await joined(page, 13, 16).click();
+    await page.getByLabel("F ＋ J を同時に押す").waitFor();
+    assert.equal(await page.locator('.cap[aria-pressed="true"]').count(), 2);
+    await press(page, "Escape");
+    await press(page, "Escape");
+    await page.locator(".start").waitFor();
+  }
+  await view(page, "立体");
+
+  // J types F as well: which F is which is said in the list and on the drawing
+  await key(page, 16).click();
+  await press(page, "f");
+  // The keyboard knows the keys of a combo by what they type, so this waits
+  await status(page, "同時押しに使うキーには、それぞれ別の割り当てが必要です");
+  await page.locator(".inspector").getByText("左 F ＋ 右 F の同時押し").waitFor();
+  await open.click();
+  assert.deepEqual(await Promise.all([0, 1, 2, 3].map((n) => caps(row(page, n)))), [["A", "S"], ["Q", "W"], ["D", "左 F"], ["左 F", "右 F"]]);
+  assert.match(await joined(page, 13, 16).getAttribute("aria-label"), /左 F ＋ 右 F/);
+  await row(page, 3).hover();
+  assert.deepEqual(await marked(page), [13, 16]);
+  await page.mouse.move(0, 0);
+  await row(page, 0).getByRole("button", { name: "A ＋ S の同時押しを編集" }).focus();
+  assert.deepEqual(await marked(page), [10, 11]);
+  await page.getByRole("button", { name: "取り消す" }).click();
+  await legendIs(page, 16, "J");
+  await saved(page);
+  await press(page, "Escape");
+  await open.click();
+  assert.deepEqual(await caps(row(page, 3)), ["F", "J"]);
+
+  // What one does, its layer and the whole of it, changed in its row
+  await row(page, 1).locator(".out").click();
+  await press(page, "Delete");
+  await saved(page);
+  assert.equal(await row(page, 1).locator(".out").innerText(), "Delete");
+  await preset(row(page, 1), "英数入力にする");
+  await joined(page, 0, 1).filter({ hasText: "英数" }).waitFor();
+  await row(page, 0).getByLabel("A ＋ S が働くレイヤー").selectOption({ label: "Numbers" });
+  await shows(page, "02 Numbers");
+  await page.locator('.links [data-keys="10 11"]').waitFor();
+  await layer(page, 0).click();
+  assert.equal(await joined(page, 10, 11).count(), 0);
+  // Pointing at it shows the layer it is on, for as long
+  await row(page, 3).hover();
+  await shows(page, "02 Numbers");
+  await page.mouse.move(0, 0);
+  await shows(page, "01 Base");
+  await row(page, 1).getByRole("button", { name: /の同時押しを消す/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".combos > li").length === 3);
+  await saved(page);
+  assert.deepEqual((await combosOf(page)).filter(Boolean), [
+    { layer: 1, keys: [10, 11], out: "Tab" },
+    { layer: 0, keys: [0, 1], out: "Eisu" },
+    { layer: 0, keys: [13, 16], out: "Lang" },
+  ]);
+
+  // A new one in two steps, by the mouse
+  await button(page, "＋ 同時押しを追加").click();
+  await guide(page, "同時に押すキーを図から 2〜3 個選んでください");
+  await key(page, 17).click();
+  await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+  await key(page, 18).click();
+  await guide(page, "出すキーを押してください");
+  await preset(page, "かな入力にする");
+  await joined(page, 17, 18).filter({ hasText: "かな" }).waitFor();
+  assert.equal(await page.locator(".guide").count(), 0);
+  // Three keys pressed on the keyboard in use, and then the one to send
+  await button(page, "一覧").click();
+  await button(page, "＋ 同時押しを追加").click();
+  for (const code of ["KeyX", "KeyC", "KeyV"]) await page.keyboard.down(code);
+  await page.waitForFunction(() => document.querySelectorAll(".cap.marked").length === 3);
+  for (const code of ["KeyX", "KeyC", "KeyV"]) await page.keyboard.up(code);
+  await guide(page, "出すキーを押してください");
+  assert.deepEqual(await caps(page.locator(".step").first()), ["X", "C", "V"]);
+  await press(page, "Backspace");
+  await joined(page, 21, 22, 23).filter({ hasText: "⌫" }).waitFor();
+  // From a key: it is the first one already
+  await key(page, 3).click();
+  await button(page, "＋ 同時押し").click();
+  await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+  assert.deepEqual(await caps(page.locator(".step").first()), ["R", "？"]);
+  await key(page, 4).click();
+  await press(page, "Home");
+  await joined(page, 3, 4).filter({ hasText: "Home" }).waitFor();
+  await saved(page);
+  // Given up, nothing is left of it
+  const before = await combosOf(page);
+  await key(page, 8).click();
+  await button(page, "＋ 同時押し").click();
+  await page.locator(".guide button", { hasText: "やめる" }).click();
+  await selected(page, 8);
+  assert.equal(await page.locator(".guide").count(), 0);
+  assert.deepEqual(await combosOf(page), before);
+  assert.match(await open.innerText(), /^同時押し\s*6$/);
+
+  // Written by hand with the same keys twice: the first one counts, and there
+  // is none left that cannot be reached
+  const twice = JSON.parse(core.settingsFile(withCombos(core, four)));
+  twice.combos = [{ layer: 0, keys: [0, 1], out: "Esc" }, { layer: 0, keys: [1, 0], out: "Tab" }, { layer: 1, keys: [0, 1], out: "Del" }];
+  await upload(page, JSON.stringify(twice));
+  await status(page, "同じキーの同時押しが重なっていたため、あとの 1 件は除きました");
+  assert.deepEqual((await combosOf(page)).filter(Boolean), [twice.combos[0], twice.combos[2]]);
+}
+
+// The layer on screen while a key is held, on the keyboard in use or on the
+// drawing, and not while the same keys are typed for something else.
+export async function heldLayers(page, core) {
+  const base = () => shows(page, "01 Base");
+  const want = core.defaults();
+  want.tri = true;
+  want.layers[0][0].tap = "Once:Symbols";
+  want.combos[1] = { layer: 1, keys: [0, 1], out: "Esc" };
+  await importSettings(page, core, want);
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  for (const mode of ["立体", "2D"]) {
+    await view(page, mode);
+    for (const [code, name, id, legend] of [["Space", "02 Numbers", 1, "2"], ["Enter", "03 Symbols", null], ["AltRight", "04 Nav", null]]) {
+      await page.keyboard.down(code);
+      await shows(page, name);
+      if (id !== null) {
+        assert.equal(await key(page, id).innerText(), legend);
+        // The combos of that layer, and only those
+        assert.deepEqual(await page.locator(".links [data-keys]").evaluateAll((all) => all.map((el) => el.dataset.keys)), ["0 1"]);
+        // The key that is down is shown as such
+        await page.locator('.cap.marked[data-key="34"]').waitFor();
+      }
+      await page.keyboard.up(code);
+      await base();
+      assert.equal(await key(page, 1).innerText(), "W");
+    }
+  }
+  await view(page, "立体");
+  // Both at once open Nav; back one by one
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Enter");
+  await shows(page, "04 Nav");
+  await page.keyboard.up("Enter");
+  await shows(page, "02 Numbers");
+  await page.keyboard.up("Space");
+  await base();
+  // For the next key only
+  await press(page, "Escape");
+  await press(page, "q");
+  await shows(page, "03 Symbols");
+  await press(page, "r");
+  await base();
+  await press(page, "Escape");
+  await press(page, "Escape");
+  // Pressed for a moment it is the key itself, found on the drawing; held, it
+  // chooses nothing. The button that was clicked last is not pressed again.
+  await page.locator(".cases button").last().click();
+  await page.locator(".cases button").first().click();
+  await page.locator(".combos-open").click();
+  await page.keyboard.down("Space");
+  await shows(page, "02 Numbers");
+  await page.keyboard.up("Space");
+  await base();
+  await page.locator('.inspector[data-of="combos"]').waitFor();
+  await press(page, "Escape");
+  await page.evaluate(() => document.activeElement.blur());
+  await press(page, "Space");
+  await selected(page, 34);
+  await press(page, "Escape");
+  // A key with the focus is chosen by a short press, and kept as it is by a
+  // long one
+  await key(page, 12).focus();
+  await page.keyboard.down("Enter");
+  await shows(page, "03 Symbols");
+  await page.keyboard.up("Enter");
+  await base();
+  assert.equal(await page.locator('.cap[aria-pressed="true"]').count(), 0);
+  await press(page, "Enter");
+  await selected(page, 12);
+  await press(page, "Escape");
+  await press(page, "Escape");
+  // Nothing was written by any of it
+  assert.equal(await download(page), core.settingsFile(want));
+
+  // A layer chosen above stays; a held key only shows another one meanwhile
+  await layer(page, 2).click();
+  await page.keyboard.down("Space");
+  await shows(page, "02 Numbers");
+  await page.keyboard.up("Space");
+  await shows(page, "03 Symbols");
+  await key(page, 5).click();
+  await selected(page, 5);
+  await shows(page, "03 Symbols");
+  await press(page, "Escape");
+  await layer(page, 0).click();
+  await press(page, "Escape");
+
+  // Held on the drawing: the key itself, and the number under it
+  const hold = async (locator, name) => {
+    const at = await middle(locator);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await shows(page, name);
+    await page.waitForTimeout(350);
+    await page.mouse.up();
+    await base();
+    assert.equal(await page.locator('.cap[aria-pressed="true"]').count(), 0);
+  };
+  await hold(key(page, 34), "02 Numbers");
+  await hold(key(page, 38), "03 Symbols");
+  const tag = (text) => page.locator(".tag", { hasText: text });
+  await hold(tag("04"), "04 Nav");
+  // A short press on the number goes there to stay
+  await tag("03").last().click();
+  await shows(page, "03 Symbols");
+  await layer(page, 0).click();
+
+  // Not while a stroke is recorded: Space is what is assigned
+  const quiet = async (code, ms = 450) => {
+    await page.keyboard.down(code);
+    await page.waitForTimeout(ms);
+    assert.match(await page.locator('.tabs [aria-pressed="true"]').innerText(), /Base/);
+    await page.keyboard.up(code);
+    await base();
+  };
+  await key(page, 13).click();
+  await page.locator('.record[aria-pressed="true"]').waitFor();
+  await quiet("Space");
+  await legendIs(page, 13, "␣");
+  // Nor while something is typed
+  await press(page, "Escape");
+  await press(page, "/");
+  await page.locator("#search:focus").waitFor();
+  await quiet("Space");
+  assert.equal(await page.locator("#search").inputValue(), " ");
+  await press(page, "Escape");
+  await press(page, "Escape");
+  // Nor while the keys of a combo are chosen: Space is one of them
+  await page.locator(".combos-open").click();
+  await button(page, "＋ 同時押しを追加").click();
+  await quiet("Space");
+  await page.locator(".step .pair kbd", { hasText: "Space" }).waitFor();
+  // Nor stuck when the window goes away with the key down
+  await page.locator(".guide button").click();
+  await press(page, "Escape");
+  await page.keyboard.down("Space");
+  await shows(page, "02 Numbers");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await base();
+  await page.keyboard.up("Space");
+}
+
+// A press of a key Playwright has no name for, with its release
+const strike = (page, code, name, more = {}) =>
+  page.evaluate(
+    ({ code, name, more }) => {
+      const at = document.activeElement ?? document.body;
+      for (const type of ["keydown", "keyup"]) at.dispatchEvent(new KeyboardEvent(type, { code, key: name, bubbles: true, cancelable: true, ...more }));
+    },
+    { code, name, more },
+  );
+
+// One key for English and one for Japanese: chosen by use, from the list, by
+// the search, by pressing them, and as what a combo sends
+export async function languages(page, core) {
+  await page.evaluate((s) => window.board.load(s), core.defaults());
+  const want = core.defaults();
+  const base = want.layers[0];
+  await key(page, 35).click();
+  // All three next to each other
+  const offered = await page.locator(".presets button").allTextContents();
+  const at = ["英数入力にする", "かな入力にする", "日本語と英字の切り替え"].map((text) => offered.findIndex((t) => t.includes(text)));
+  assert.ok(at[0] >= 0 && at[1] === at[0] + 1 && at[2] === at[1] + 1, offered.join(" / "));
+  await preset(page, "英数入力にする");
+  await legendIs(page, 35, "英数");
+  base[35] = { tap: "Eisu", hold: "None" };
+  await key(page, 36).click();
+  await preset(page, "かな入力にする");
+  await legendIs(page, 36, "かな");
+  base[36] = { tap: "Kana", hold: "None" };
+  // The keys of a Japanese keyboard, as browsers report them. On a Mac the
+  // press can come without its release, or the other way round.
+  for (const [id, code, name, legend, action] of [
+    [20, "Lang2", "Eisu", "英数", "Eisu"],
+    [21, "Lang1", "KanaMode", "かな", "Kana"],
+    [22, "Lang2", "Alphanumeric", "英数", "Eisu"],
+    [23, "NonConvert", "NonConvert", "無変換", "Muhenkan"],
+    [24, "Convert", "Convert", "変換", "Henkan"],
+  ]) {
+    await key(page, id).click();
+    await page.locator('.record[aria-pressed="true"]').waitFor();
+    await strike(page, code, name);
+    await legendIs(page, id, legend);
+    base[id].tap = action;
+  }
+  // The list, and what someone would search for
+  await key(page, 25).click();
+  await list(page);
+  await page.locator(".categories button", { hasText: "操作" }).click();
+  for (const text of ["英数", "かな", "変換", "無変換", "入力切替"]) await palette(page, text).waitFor();
+  for (const [typed, text] of [["えいすう", "英数"], ["kana", "かな"], ["ime", "英数"], ["無変換", "無変換"]]) {
+    await page.locator("#search").fill(typed);
+    await page.locator(".palette button").filter({ hasText: new RegExp(`^${text}`) }).first().waitFor();
+  }
+  await page.locator("#search").fill("かな");
+  await page.locator(".palette button").first().click();
+  await legendIs(page, 25, "かな");
+  base[25].tap = "Kana";
+  // Two combos, the left hand for English and the right one for Japanese
+  for (const [slot, a, b, text, out, legend] of [[1, 12, 13, "英数入力にする", "Eisu", "英数"], [2, 16, 17, "かな入力にする", "Kana", "かな"]]) {
+    await key(page, a).click();
+    await button(page, "＋ 同時押し").click();
+    await key(page, b).click();
+    await preset(page, text);
+    await joined(page, a, b).filter({ hasText: legend }).waitFor();
+    want.combos[slot] = { layer: 0, keys: [a, b], out };
+  }
+  await saved(page);
+  const file = await download(page);
+  assert.equal(file, core.settingsFile(want));
+  // Tried here, as the keyboard would send them
+  await page.locator(".test").click();
+  await together(page, "KeyD", "KeyF");
+  await page.locator(".log li:first-child[data-kind=combo]").filter({ hasText: "英数" }).waitFor();
+  await page.keyboard.up("KeyD");
+  await page.keyboard.up("KeyF");
+  assert.ok((await page.locator(".hud [data-key='35'] text").allTextContents()).includes("英数"));
+  assert.ok((await page.locator(".hud [data-key='36'] text").allTextContents()).includes("かな"));
+  // On a real keyboard: LANG2 is 0x91, LANG1 is 0x90, and they come back
+  await press(page, "Escape");
+  await page.locator(".device").click();
+  await joinBoard(page);
+  await real(page);
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  await holds(page, core, want);
+  const code = (id) => page.evaluate(([row, col]) => window.board.keymap[0][row][col], core.matrix[id]);
+  assert.deepEqual([await code(35), await code(36), await code(23), await code(24)], [0x91, 0x90, 0x8b, 0x8a]);
+  assert.equal(await download(page), file);
+}
+
+// Without a cable, the two ways there are: over the HID of the system once it
+// is paired, and by the service for Web Bluetooth. The keyboard takes every
+// setting; only new firmware asks for the cable.
+export async function wireless(page, core, way) {
+  const board = (f, arg) => page.evaluate(f, arg);
+  const badge = (text) => page.locator(".device .wire", { hasText: text }).waitFor();
+  const cable = "キー配置や感度の変更は無線のまま反映されます。ファームウェア本体の更新を行うときだけ、左手を USB ケーブルでつないでください。";
+
+  // In the demo first: over the air, changes are written all the same
+  await badge("USB");
+  await page.locator(".device").click();
+  await button(page, "無線").click();
+  await badge("無線");
+  await page.locator(".firmware").getByText(cable).waitFor();
+  assert.equal(await page.locator(".firmware .primary").count(), 0);
+  await key(page, 0).click();
+  await press(page, "Escape");
+  await page.locator(".record").click();
+  await press(page, "Backspace");
+  await legendIs(page, 0, "⌫");
+  await saved(page);
+  // With the cable in, the update is there as before
+  await page.locator(".device").click();
+  await button(page, "USB ケーブルをつなぐ（デモ）").click();
+  await badge("USB");
+  await page.locator(".firmware .primary", { hasText: "左右をまとめて更新する" }).waitFor();
+  assert.equal(await page.locator(".firmware").getByText(cable).count(), 0);
+  await page.getByRole("button", { name: "取り消す" }).click();
+  await legendIs(page, 0, "Q");
+  await saved(page);
+  await page.locator(".device").click();
+
+  // The keyboard on the desk, with no cable in it
+  await board((s) => {
+    window.board.load(s);
+    window.board.plugged = false;
+    window.board.paired = true;
+  }, core.defaults());
+  await button(page, way === "hid" ? "お手元の Omnis をつなぐ" : "無線（Bluetooth）で探してつなぐ").click();
+  await real(page);
+  await badge("無線");
+  await page.locator(".joining").getByText("無線でつながっています").waitFor();
+  await page.locator(".firmware").getByText(cable).waitFor();
+  const want = core.defaults();
+  await key(page, 14).click();
+  await press(page, "Meta+Shift+Digit4");
+  want.layers[0][14].tap = "Primary+Shift+4";
+  await key(page, 12).click();
+  await key(page, 13).click({ modifiers: ["Shift"] });
+  await press(page, "Escape");
+  await preset(page, "かな入力にする");
+  want.combos[1] = { layer: 0, keys: [12, 13], out: "Kana" };
+  await saved(page);
+  await page.locator(".accessories button").first().click();
+  await page.getByRole("switch", { name: "回す向きを反対にする" }).click();
+  want.drum.reverse = true;
+  await stepBack(page);
+  // Several strokes on one key: 62 reports for the macros alone
+  await key(page, 39).click();
+  await press(page, "a");
+  await button(page, "＋ 連続手順").click();
+  await press(page, "b");
+  await press(page, "Escape");
+  want.layers[0][39].tap = "Macro:1";
+  want.macros[0] = { steps: [{ press: "A" }, { press: "B" }] };
+  await saved(page);
+  await holds(page, core, want);
+  await press(page, "Escape");
+  await press(page, "Escape");
+  await page.locator(".start").waitFor();
+
+  // A finger on the keyboard, and the layer is on screen
+  await board(() => window.board.press(34));
+  await shows(page, "02 Numbers");
+  await page.locator('.cap.marked[data-key="34"]').waitFor();
+  await board(() => window.board.release(34));
+  await shows(page, "01 Base");
+  await board(() => window.board.press(38));
+  await shows(page, "03 Symbols");
+  await board(() => window.board.release(38));
+  await shows(page, "01 Base");
+  // Its keys are chosen for a combo by pressing them there
+  await page.locator(".combos-open").click();
+  await button(page, "＋ 同時押しを追加").click();
+  await page.locator(".guide").filter({ hasText: "Omnisで同時に押しても選べます" }).waitFor();
+  await board(() => window.board.press(6, 7));
+  await page.waitForFunction(() => document.querySelectorAll(".cap.marked").length === 2);
+  await board(() => window.board.release(6, 7));
+  await guide(page, "出すキーを押してください");
+  await preset(page, "英数入力にする");
+  want.combos[2] = { layer: 0, keys: [6, 7], out: "Eisu" };
+  await saved(page);
+  await holds(page, core, want);
+
+  // Out of reach while something is changed, and back: it goes on by itself
+  await board(() => window.board.walkOff());
+  await status(page, "Omnis との接続が切れました");
+  await page.locator(".device").filter({ hasText: "未接続" }).waitFor();
+  await key(page, 15).click();
+  await press(page, "x");
+  await legendIs(page, 15, "X");
+  want.layers[0][15].tap = "X";
+  await board(() => window.board.comeBack());
+  await real(page);
+  await badge("無線");
+  await pending(page, 1);
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+  if (way !== "hid") return;
+  // The cable goes in for an update: the same keyboard, without choosing it
+  // again
+  await board(() => window.board.plug());
+  await badge("USB");
+  await key(page, 15).click();
+  await press(page, "z");
+  want.layers[0][15].tap = "Z";
+  await saved(page);
+  await holds(page, core, want);
+  await board(() => window.board.unplug());
+  await badge("無線");
+  await key(page, 15).click();
+  await press(page, "y");
+  want.layers[0][15].tap = "Y";
+  await saved(page);
+  await holds(page, core, want);
 }

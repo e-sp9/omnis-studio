@@ -23,7 +23,7 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { closeUp, comboRenumbered, connections, cornerPicking, discardAfterTimeout, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { closeUp, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos } from "./scenarios.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -174,11 +174,18 @@ try {
       await inspect(page, "start", 40);
       if (!quick) {
         await layers(page, "3d");
-        await page.locator(".camera").getByText("立体").click();
-        await inspect(page, "profile", 40);
-        await layers(page, "profile");
-        await page.locator(".camera").getByText("俯瞰").click();
-        await page.locator(".cap").first().waitFor();
+        // What is pressed together, on the drawing with nothing chosen: the
+        // four of the owner, then as many as there can be
+        for (const [name, list] of [["four", four], ["crowd", crowd]]) {
+          await importSettings(page, core, withCombos(core, list));
+          for (const [mode, text] of [["2d", "2D"], ["3d", "立体"]]) {
+            await page.locator(".camera").getByText(text).click();
+            await inspect(page, `${name}-${mode}`, 40);
+            const labels = await openByName(page, list);
+            // With room to spare each is a button of its own
+            gate(`${width}x${height}-${name}-${mode} names of combos open them`, width < 1440 || !labels.length, { labels });
+          }
+        }
         await page.locator(".theme").click();
         await page.getByRole("button", { name: "OFF-WHITE" }).click();
         await inspect(page, "offwhite-dark", 40);
@@ -195,7 +202,7 @@ try {
       for (const theme of quick || width !== 1440 ? ["light"] : ["light", "dark"]) {
         await check(`${width}x${height} ${state} ${theme}`, { viewport: { width, height } }, async (page) => {
           await open(page, "3d", `?fast=1&theme=${theme}`);
-          await go(page);
+          await go(page, core);
           await inspect(page, `${state}-${theme}`);
         });
       }
@@ -217,16 +224,23 @@ try {
       ]) {
     await check(`${width}x${height} long names and close-ups`, { viewport: { width, height } }, async (page) => {
       await open(page, "3d");
+      const views = [["solid", "立体"], ["flat", "2D"]];
       for (const mode of ["Windows", "Mac"]) {
         await importSettings(page, core, longest(core, mode));
-        for (const [name, view] of [["top", "俯瞰"], ["profile", "立体"], ["flat", "2D"]]) {
+        for (const [name, view] of views) {
           await page.locator(".camera").getByText(view).click();
           await measure(page, `${mode}-${name}`, 40);
         }
       }
+      await importSettings(page, core, withCombos(core, crowd));
+      for (const [name, view] of views) {
+        await page.locator(".camera").getByText(view).click();
+        await measure(page, `crowd-${name}`, 40);
+      }
+      await page.locator(".camera").getByText("立体").click();
       for (const part of ["dial", "ball"]) {
         await page.locator(`.accessories button`)[part === "dial" ? "first" : "last"]().click();
-        await page.locator(".camera").getByText("部位拡大").click();
+        await page.locator(`.board-area[data-detail="${part}"]`).waitFor();
         await measure(page, `close-${part}`);
       }
     });
@@ -235,6 +249,30 @@ try {
     await open(page, "3d");
     await edit(page, core, desktop);
   });
+  // The six points raised on the published studio
+  await check("combos on the drawing, in the list and new in two steps", {}, async (page) => {
+    await open(page, "3d");
+    await combos(page, core);
+  });
+  await check("the layer on screen follows the keys that are held", {}, async (page) => {
+    await open(page, "3d");
+    await heldLayers(page, core);
+  });
+  await check("one key for English and one for Japanese", {}, async (page) => {
+    await page.addInitScript({ content: await fakeKeyboard() });
+    await open(page, "3d");
+    await languages(page, core);
+  });
+  await check("two fixed views, whatever is pulled over them", {}, async (page) => {
+    await open(page, "3d");
+    await fixedView(page);
+  });
+  for (const way of ["hid", "bluetooth"])
+    await check(`a real keyboard without a cable: ${way === "hid" ? "WebHID" : "Web Bluetooth"}`, {}, async (page) => {
+      await page.addInitScript({ content: await fakeKeyboard() });
+      await open(page, "3d");
+      await wireless(page, core, way);
+    });
   if (!quick) {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} keyboard navigation`, { viewport }, async (page) => {
@@ -253,7 +291,7 @@ try {
       });
       await check(`${viewport.width} arrows reach all 42 targets and return`, { viewport }, async (page) => {
         await open(page, "3d");
-        for (const mode of ["俯瞰", "立体", "2D"]) {
+        for (const mode of ["立体", "2D"]) {
           await page.locator(".camera").getByText(mode).click();
           await traverseBoard(page);
         }
@@ -398,8 +436,7 @@ try {
     });
     await check("unsupported browser", {}, async (page) => {
       await page.addInitScript(() => {
-        delete Navigator.prototype.hid;
-        delete Navigator.prototype.usb;
+        for (const api of ["hid", "usb", "bluetooth"]) delete Navigator.prototype[api];
       });
       await open(page, "3d");
       await page.locator("footer [role=status]").filter({ hasText: "このブラウザでは Omnis をつなげません" }).waitFor();
@@ -408,7 +445,7 @@ try {
       await inspect(page, "unsupported", 40);
       await page.locator(".device").click();
       await page.locator(".joining").getByText("パソコンの Chrome か Edge で開いてください").waitFor();
-      assert.equal(await page.getByRole("button", { name: "お手元の Omnis をつなぐ" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: /つなぐ$/ }).filter({ hasNotText: "デモ" }).count(), 0);
     });
     await check("unwritten changes across tabs", {}, async (page) => {
       await open(page, "3d");
