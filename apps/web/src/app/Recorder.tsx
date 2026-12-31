@@ -9,7 +9,7 @@ import { modsFor } from "./text";
 const group = (name: string) => groups.find((g) => g[0] === name)![1];
 const categories = [
   ["基本", ["Esc", "Tab", "Enter", "Bksp", "Del", "Space", "Shift", "Ctrl", "Alt", "GUI", "↑", "None", "←", "↓", "→"]],
-  ["英数", [...group("文字"), ...group("数字")]],
+  ["文字", [...group("文字"), ...group("数字")]],
   ["記号", group("記号")],
   [
     "操作",
@@ -28,6 +28,14 @@ const labels: Record<string, string> = {
   PTT: "音声入力",
   Profile: "接続先を替える",
   Link: "USB / 無線",
+};
+// What else someone may look for, as it is read or by what it is for
+const also: Record<string, string> = {
+  Eisu: "えいすう 英語 半角",
+  Kana: "カナ ひらがな 日本語",
+  Lang: "にゅうりょくきりかえ 英語 日本語",
+  Henkan: "へんかん",
+  Muhenkan: "むへんかん",
 };
 export const word = (a: string, mode: Settings["mode"]) => labels[a] ?? paletteLabel(a, mode);
 
@@ -53,6 +61,10 @@ export function Recorder({ st, label }: { st: Studio; label: string }) {
               <kbd key={m}>{modLabel(m, mode)}</kbd>
             ))}
             <kbd className="blank">…</kbd>
+          </span>
+        ) : ui.capture && ui.slot === "out" && value === "None" ? (
+          <span className="badges">
+            <kbd className="blank">？</kbd>
           </span>
         ) : (
           <Badges action={value} mode={mode} />
@@ -106,7 +118,7 @@ function List({ st, value }: { st: Studio; value: string }) {
   const results = (
     clean
       ? actions
-          .filter((a) => [a, describe(a, mode), word(a, mode)].some((v) => v.toLowerCase().includes(clean)))
+          .filter((a) => [a, describe(a, mode), word(a, mode), also[a] ?? ""].some((v) => v.toLowerCase().includes(clean)))
           .sort((a, b) => Number(b.toLowerCase().startsWith(clean)) - Number(a.toLowerCase().startsWith(clean)))
       : categories[category][1]
   ).filter(allowed);

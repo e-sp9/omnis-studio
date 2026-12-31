@@ -22,16 +22,17 @@ export const csp = [
 ];
 export const cspValue = csp.map(([name, values]) => `${name} ${values.join(" ")}`).join("; ");
 
-// Phase 2 talks to the keyboard through WebHID and WebUSB, so those stay
-// allowed for this origin. Everything the studio never uses is switched off.
-// bluetooth=() blocks Web Bluetooth: if the studio ever reaches the keyboard
-// over BLE from the browser, change it to (self).
+// The studio reaches the keyboard through WebHID (a cable, or Bluetooth once
+// it is paired), Web Bluetooth (without the pairing of the system) and WebUSB
+// (new firmware), so those are allowed for this origin and for no frame in it.
+// They are browser APIs, not requests: connect-src has no part in them.
+// Everything the studio never uses is switched off.
 export const permissions = [
   ["hid", "(self)"],
+  ["bluetooth", "(self)"],
   ["usb", "(self)"],
   ["clipboard-write", "(self)"],
   ["serial", "()"],
-  ["bluetooth", "()"],
   ["camera", "()"],
   ["microphone", "()"],
   ["geolocation", "()"],

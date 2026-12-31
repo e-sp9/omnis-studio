@@ -149,6 +149,21 @@ describe("what version 2 adds, in the HUD", () => {
     expect(shown).toContain("W ＋ E  Esc");
     expect(shown).not.toContain("⌘⇧4");
   });
+  it("shows 英数 and かな on their keys and as what a combo does", () => {
+    const s = defaults();
+    s.layers[0][35] = { tap: "Eisu", hold: "None" };
+    s.layers[0][36] = { tap: "Kana", hold: "Shift" };
+    s.combos[1] = { layer: 0, keys: [12, 13], out: "Eisu" };
+    s.combos[2] = { layer: 0, keys: [16, 17], out: "Kana" };
+    expect(names(s)).toEqual(["F ＋ J  入力切替", "D ＋ F  英数", "J ＋ K  かな"]);
+    const read = readSettingsFile(settingsFile(s));
+    expect(read).toEqual({ ok: true, settings: s });
+    const shown = hud(status({ format: 1, name: "a.json", importedAt: 1, settings: JSON.parse(settingsFile(s)) }), 0);
+    expect(shown).toContain('data-label="英数"');
+    expect(shown).toContain('data-label="かな / Shift"');
+    expect(shown).toContain("D ＋ F  英数");
+    expect(shown).toContain("J ＋ K  かな");
+  });
   it("names keys that change with a modifier where they are, and the two keys that open Nav", () => {
     const s = defaults();
     s.combos.fill(null);

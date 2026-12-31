@@ -18,6 +18,9 @@ const HID: Record<string, number> = { Enter: 0x28, Esc: 0x29, Bksp: 0x2a, Tab: 0
 [..."-=[]\\"].forEach((c, i) => (HID[c] = 0x2d + i));
 [...";'`,./"].forEach((c, i) => (HID[c] = 0x33 + i));
 for (let i = 1; i <= 12; i++) HID["F" + i] = 0x39 + i;
+// The language keys of a Japanese keyboard: LANG1 and LANG2 (かな and 英数 on a
+// Mac, IME on and off on Windows), and 変換 and 無変換 beside its space bar
+Object.assign(HID, { Kana: 0x90, Eisu: 0x91, Henkan: 0x8a, Muhenkan: 0x8b });
 export const hidUsage: Readonly<Record<string, number>> = HID;
 export const chordKeys = Object.keys(HID);
 

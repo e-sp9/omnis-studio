@@ -18,3 +18,4 @@ export * from "./persist";
 export * from "./hid";
 export * from "./dfu";
 export * from "./device";
+export * from "./bluetooth";

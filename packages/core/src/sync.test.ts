@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   compile,
+  cut,
   defaults,
   diff,
   initialSync,
@@ -282,6 +283,15 @@ describe("changes that are only valid together (PR #24 review, Major 5)", () => 
     s = run(s, { type: "edit", draft: assign(s.draft, 0, 13, "J") }, { type: "commit" });
     while (s.writing) s = ok(s);
     expect([keys(s), s.failure]).toEqual([[], null]);
+  });
+  it("leaves nothing behind when what was not valid is set back", () => {
+    // J becomes F, next to the F of the same combo, and then J again
+    let s = fail(sync(attached(), { type: "edit", draft: assign(defaults(), 0, 16, "F") }));
+    expect([keys(s), cut(s).tried]).toEqual([["key:0:16"], undefined]);
+    s = sync(s, { type: "undo" });
+    expect([keys(s), s.failure, s.held, s.writing]).toEqual([[], null, false, null]);
+    // And the next change is written as it is made
+    expect(sync(s, { type: "edit", draft: assign(defaults(), 0, 0, "Esc") }).writing!.units.map(unitKey)).toEqual(["key:0:0"]);
   });
 });
 

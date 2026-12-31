@@ -14,7 +14,11 @@ import { batteryNames, bindingText, comboText, layerNames, legend, modLabel } fr
 // The four modifiers a computer has, in the order of its keyboard's row
 export const modsFor = (mode: Mode): Mod[] => ["Primary", "Alt", mode === "Mac" ? "Ctrl" : "GUI", "Shift"];
 
-export const unsupported = "このブラウザでは Omnis をつなげません。パソコンの Chrome か Edge で開いてください。デモはこのまま使えます。";
+// How the settings travel right now
+export const wayText = (link: Device["link"]) => (link === "BLE" ? "無線" : "USB");
+
+export const noWay = "このブラウザでは Omnis をつなげません。パソコンの Chrome か Edge で開いてください。";
+export const unsupported = `${noWay}デモはこのまま使えます。`;
 
 export function writeNotice(s: SyncState, message: string, otherTab = false, ioError = "") {
   if (s.failure) return s.failure.reason;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JS module shared with the build and the checks
-import { csp, cspValue, headersFile, permissions, security } from "../../deploy/headers.mjs";
+import { csp, cspValue, headersFile, permissions, permissionsValue, security } from "../../deploy/headers.mjs";
 
 describe("response headers", () => {
   it("limits the generated site-wide CSP to local resources and Cloudflare Web Analytics", () => {
@@ -22,9 +22,12 @@ describe("response headers", () => {
     ]);
     for (const [name, , why] of csp) expect([name, why.length > 10]).toEqual([name, true]);
   });
-  it("keeps WebHID and WebUSB open for this origin", () => {
-    expect(permissions).toContainEqual(["hid", "(self)"]);
-    expect(permissions).toContainEqual(["usb", "(self)"]);
+  it("keeps the three ways to the keyboard open for this origin only, and nothing else but the clipboard", () => {
+    const open = permissions.filter(([, who]: [string, string]) => who !== "()");
+    expect(open).toEqual([["hid", "(self)"], ["bluetooth", "(self)"], ["usb", "(self)"], ["clipboard-write", "(self)"]]);
+    expect(permissionsValue.split(", ").filter((p: string) => p.startsWith("bluetooth"))).toEqual(["bluetooth=(self)"]);
+    // They are not requests, so the policy for those stays as tight as it was
+    expect(cspValue).toContain("connect-src 'self';");
   });
   it("caches each hashed asset for good, never a pattern, and leaves index.html to revalidate", () => {
     const file: string = headersFile(["assets/index-ab12.js", "assets/jost-cd34.woff2", "index.html", "licenses/jost-OFL.txt"]);

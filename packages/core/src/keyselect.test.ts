@@ -70,6 +70,14 @@ describe("choosing a key by pressing it", () => {
     expect(pickKey(s, { key: "w" }, ctx({ focus: "control" }))).toMatchObject({ id: 1 });
     expect(pickKey(s, { key: "w" }, ctx({ focus: "board" }))).toMatchObject({ id: 1 });
   });
+  it("finds a key by a language key, and leaves one that nothing has to the computer", () => {
+    const own = structuredClone(s);
+    own.layers[0][20].tap = "Eisu";
+    const eisu = { key: "Eisu", code: "Lang2" };
+    expect(pickKey(own, eisu, ctx({}))).toMatchObject({ kind: "select", id: 20 });
+    expect(pickKey(own, eisu, ctx({ layer: 1 }))).toMatchObject({ kind: "missing", elsewhere: { layer: 0, ids: [20] } });
+    expect(pickKey(s, eisu, ctx({}))).toEqual({ kind: "ignore", reason: "reserved" });
+  });
   it("names keys the way the editor does", () => {
     expect(["a", "Z", " ", "PageDown", "Delete", "Escape", "Unidentified"].map(actionOf)).toEqual([
       "A",
@@ -110,6 +118,22 @@ describe("pressing a key to assign it", () => {
   ] as const)("leaves %o alone (%s)", (input, kind) => expect(captureKey({ type: "keydown", ...input }, notRecording, "Mac")).toMatchObject({ kind }));
   it("assigns plain keys", () => {
     expect(["q", " ", "ArrowUp", "F5", "Backspace", "7", ";"].map((k) => run([down(k)])[0])).toEqual(["Q", "Space", "↑", "F5", "Bksp", "7", ";"]);
+  });
+  it.each([
+    // Chrome and Firefox on a Mac, with the IME off and on
+    [{ key: "Eisu", code: "Lang2" }, "Eisu"],
+    [{ key: "Eisu", code: "Lang2", keyCode: 229 }, "Eisu"],
+    [{ key: "Alphanumeric", code: "" }, "Eisu"],
+    [{ key: "KanaMode", code: "Lang1" }, "Kana"],
+    [{ key: "KanjiMode", code: "Lang1" }, "Kana"],
+    [{ key: "Process", code: "Lang1", keyCode: 229 }, "Kana"],
+    // A Japanese keyboard on Windows
+    [{ key: "Convert", code: "Convert" }, "Henkan"],
+    [{ key: "Process", code: "NonConvert", keyCode: 229 }, "Muhenkan"],
+  ])("takes a language key in one press: %o", (input, action) => {
+    expect(run([down(input.key, input)])).toEqual([action]);
+    // While a word is being composed the key belongs to the IME
+    expect(run([down(input.key, { ...input, isComposing: true })])).toEqual(["pass"]);
   });
   it("takes a whole shortcut in one press", () => {
     expect(run([down("Meta", m), down("Shift", { ...m, ...h }), down("$", { ...m, ...h, code: "Digit4" }), up("Shift", m), up("Meta")])).toEqual(["wait", "wait", "Primary+Shift+4", "pass", "pass"]);

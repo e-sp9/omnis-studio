@@ -1,7 +1,7 @@
 import { macroAction, macroSlot } from "./actions";
 import { keys } from "./layout";
 import { mapActions, playedSlots, slotsIn } from "./macros";
-import { limits, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
+import { limits, sameKeys, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
 import { compile } from "./vial";
 
 // The smallest pieces a write is made of. Everything one key does travels
@@ -115,7 +115,7 @@ export const unsent = (device: Settings, draft: Settings, tried?: Settings | nul
 // A combo by its layer and keys: its number changes when edits meet another
 // keyboard. -1 when there is none.
 const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
-export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && pressed(x) === pressed(c));
+export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && sameKeys(x, c));
 
 // `to` with one unit taken from `from`. Settings are never changed in place,
 // so everything else can be shared.
@@ -248,20 +248,25 @@ const codes = (s: Settings) => {
   const { keymap, morse } = compile(s);
   return keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? morse[code & 255].join() : String(code))));
 };
-// `from`, what the keyboard held, once a write to `tried` was cut off: without
-// what `draft` has that the write may have taken along, so that it counts as
-// an edit to bring back. All macros are one buffer, a combo is kept by the
-// keycodes of its keys and is taken out while they change, and a new mode or
-// long press time gives other keys new codes as well. What was sent and set
-// back on screen since counts too.
-export function atRisk(from: Settings, draft: Settings, tried: Settings | null): Settings {
-  const sent = tried ? diff(from, tried) : [];
-  if (!tried || !sent.length) return from;
-  const next = sent.filter((u) => !differs(from, draft, u)).reduce((s, u) => applyUnit(s, tried, u), from);
+// What a write from `from` to `tried` can take along besides what it is for,
+// when it is cut off. All macros are one buffer (`steps`), a combo is kept by
+// the keycodes of its keys and is taken out while they change, and a new mode
+// (`all`) or long press time gives other keys new codes as well (`moved`).
+function alongWith(from: Settings, tried: Settings, sent: Unit[]) {
   const all = from.mode !== tried.mode;
   const steps = all || sent.some((u) => u.kind === "macro");
   const [was, now] = [codes(from), codes(tried)];
   const moved = (layer: number, id: number) => was[layer][id] !== now[layer][id] || differs(from, tried, { kind: "key", layer, id });
+  return { all, steps, was, moved };
+}
+// `from`, what the keyboard held, once a write to `tried` was cut off: without
+// what `draft` has that the write may have taken along, so that it counts as
+// an edit to bring back. What was sent and set back on screen since counts too.
+export function atRisk(from: Settings, draft: Settings, tried: Settings | null): Settings {
+  const sent = tried ? diff(from, tried) : [];
+  if (!tried || !sent.length) return from;
+  const { all, steps, moved } = alongWith(from, tried, sent);
+  const next = sent.filter((u) => !differs(from, draft, u)).reduce((s, u) => applyUnit(s, tried, u), from);
   const without = <T>(list: T[], shown: T[], empty: T, gone: (v: T, i: number) => boolean) =>
     list.map((v, i) => (gone(v, i) && same(v, shown[i]) ? empty : v));
   return {
@@ -271,4 +276,31 @@ export function atRisk(from: Settings, draft: Settings, tried: Settings | null):
     combos: without(next.combos, draft.combos, null, (c) => all || !!c?.keys.some((id) => moved(c.layer, id))),
     swaps: without(next.swaps, draft.swaps, null, () => all),
   };
+}
+// Whether a keyboard that holds `now` can be the one that held `from` until a
+// write to `tried` was cut off (null: it was not, and still holds `from`).
+// Whatever that write had nothing to do with has to be there as it was.
+export function leftBy(from: Settings, tried: Settings | null, now: Settings): boolean {
+  const other = diff(from, now);
+  if (!tried || !other.length) return !other.length;
+  const sent = diff(from, tried);
+  const { all, steps, was, moved } = alongWith(from, tried, sent);
+  const own = new Set(sent.map(unitKey));
+  const is = codes(now);
+  return other.every((u) => {
+    if (own.has(unitKey(u))) return true;
+    switch (u.kind) {
+      case "key":
+        // (In another mode the same code can go by another name)
+        return moved(u.layer, u.id) || is[u.layer][u.id] === was[u.layer][u.id];
+      case "macro":
+        return steps;
+      case "combo":
+        return all || !!from.combos[u.slot]?.keys.some((id) => moved(from.combos[u.slot]!.layer, id));
+      case "swap":
+        return all;
+      default:
+        return false;
+    }
+  });
 }

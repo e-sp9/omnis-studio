@@ -61,7 +61,8 @@ export function follow(down: Map<string, number>, e: Stroke, busy = false) {
 
 // Runs the settings on screen as the keyboard would. It works without a
 // keyboard: presses come from the keyboard in use or from the drawing.
-export function useTester(settings: Settings, on: boolean) {
+// "test" writes down what comes out; "follow" only knows which layer is open.
+export function useTester(settings: Settings, mode: "test" | "follow" | "off") {
   const engine = useRef<Engine | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = useRef(0);
@@ -69,17 +70,19 @@ export function useTester(settings: Settings, on: boolean) {
   const down = useRef(new Map<string, number>());
   const [play, setPlay] = useState(still);
   useEffect(() => {
-    engine.current = on ? new Engine(settings) : null;
+    engine.current = mode === "off" ? null : new Engine(settings);
     down.current.clear();
-    setPlay((p) => (on ? { ...still, log: p.log } : still));
+    setPlay((p) => (mode === "test" ? { ...still, log: p.log } : still));
     return () => clearTimeout(timer.current);
-  }, [settings, on]);
+  }, [settings, mode]);
+  const logs = useRef(false);
+  logs.current = mode === "test";
 
   const controls = useMemo(() => {
     function show(fired: Fired[]) {
       const e = engine.current;
       if (!e) return;
-      const entries = fired.map((f) => ({ ...f, n: ++count.current })).reverse();
+      const entries = logs.current ? fired.map((f) => ({ ...f, n: ++count.current })).reverse() : [];
       setPlay((p) => ({
         down: e.held,
         layer: e.layer,

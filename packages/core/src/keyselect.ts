@@ -14,6 +14,7 @@ export type FocusKind = "text" | "keyboard" | "control" | "board" | "none";
 
 export type KeyInput = {
   key: string;
+  code?: string;
   keyCode?: number;
   isComposing?: boolean;
   repeat?: boolean;
@@ -100,6 +101,18 @@ const reserved = new Set([
   "Unidentified",
 ]);
 
+// The language keys of a Japanese keyboard. Browsers and systems name them in
+// several ways, and some report them like a key the IME has taken (229), so
+// where the key is counts as much as what it is called.
+const language: Record<string, string> = {
+  Lang1: "Kana", KanaMode: "Kana",
+  Lang2: "Eisu", Eisu: "Eisu", Alphanumeric: "Eisu",
+  Convert: "Henkan", NonConvert: "Muhenkan",
+};
+const languageOf = (e: KeyInput) => language[e.code ?? ""] ?? language[e.key] ?? null;
+// The IME has it: a composition is going on, or it took the key
+const composing = (e: KeyInput) => !!e.isComposing || ((e.keyCode === 229 || e.key === "Process") && !languageOf(e));
+
 // The assignment a key press stands for, or null when it has none
 export function actionOf(key: string): string | null {
   if (key === " ") return "Space";
@@ -132,7 +145,7 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
     ({ kind: "ignore", reason }) as const;
   if (!c.enabled) return ignore("off");
   if (c.blocked) return ignore("blocked");
-  if (e.isComposing || e.keyCode === 229) return ignore("composing");
+  if (composing(e)) return ignore("composing");
   if (e.repeat) return ignore("repeat");
   if (e.ctrlKey || e.metaKey || e.altKey) return ignore("shortcut");
   if (reserved.has(e.key) || /^F\d{1,2}$/.test(e.key)) return ignore("reserved");
@@ -140,7 +153,8 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
   if ((c.focus === "control" || c.focus === "board") && activates.has(e.key))
     return ignore("focus");
   if (c.focus === "board" && moves.has(e.key)) return ignore("focus");
-  const action = actionOf(e.key);
+  const own = languageOf(e);
+  const action = own ?? actionOf(e.key);
   if (!action) return ignore("unknown");
   const here = find(s, c.layer, action);
   if (!here) {
@@ -149,6 +163,8 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
       const hit = layer === c.layer ? null : find(s, layer, action);
       if (hit) elsewhere = { layer, ids: hit.ids };
     }
+    // Pressed to change the input source of the computer
+    if (own && !elsewhere) return ignore("reserved");
     return { kind: "missing", action, elsewhere };
   }
   // Pressing the same key again moves on to the next key with that assignment
@@ -172,11 +188,11 @@ export function pickKey(s: Settings, e: KeyInput, c: PickContext): Pick {
 // - Two or more modifiers released without a key are kept: macOS takes some
 //   shortcuts (Cmd+Shift+4) before the page sees the last key. The next key
 //   completes them.
+// - 英数, かな, 変換 and 無変換 are keys like any other.
 // - Tab, IME composition and key repeat pass through. Esc cancels. Undo and
 //   redo always undo and redo; those two are chosen from the list instead.
 export type CaptureInput = KeyInput & {
   type: "keydown" | "keyup" | "blur";
-  code?: string;
   shiftKey?: boolean;
 };
 export type Recording = {
@@ -208,6 +224,8 @@ const codes: Record<string, string> = {
   Semicolon: ";", Quote: "'", Backquote: "`", Comma: ",", Period: ".", Slash: "/",
 };
 function baseKey(e: CaptureInput): string | null {
+  const own = languageOf(e);
+  if (own) return own;
   const name = captureNames[e.key] ?? e.key;
   if (/^[a-z]$/i.test(name)) return name.toUpperCase();
   if (name.length > 1 && Object.hasOwn(hidUsage, name)) return name;
@@ -233,7 +251,7 @@ export function captureKey(e: CaptureInput, rec: Recording, mode: Mode): Capture
       return { kind: "wait", rec: { down: [], seen: [], kept: chordMods.filter((m) => rec.seen.includes(m) || rec.kept.includes(m)) } };
     return { kind: "assign", action: single[e.key], rec: notRecording };
   }
-  if (e.isComposing || e.keyCode === 229 || e.key === "Process") return pass(clear);
+  if (composing(e)) return pass(clear);
   if (e.repeat) return pass(rec);
   if (e.key === "Escape") return { kind: "cancel", rec: notRecording };
   if (e.key === "Tab" || isHistory(e)) return pass(clear);

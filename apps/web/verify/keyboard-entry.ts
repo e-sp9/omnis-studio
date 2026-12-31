@@ -1,12 +1,20 @@
-import { FakeKeyboard } from "../../../packages/core/src/fake-keyboard";
+import { desk, FakeKeyboard } from "../../../packages/core/src/fake-keyboard";
 
 // The keyboard the end-to-end checks plug in: the same one the unit tests of
-// the transport use, offered to the page as navigator.hid and navigator.usb.
+// the transport use, offered to the page as navigator.hid, navigator.usb and
+// navigator.bluetooth.
 const board = new FakeKeyboard();
 // Chosen on an earlier visit, for a check that loads the page again. What was
 // written to the keyboard by then is still on it.
 board.permitted = sessionStorage.getItem("permitted") !== null;
 board.plugged = sessionStorage.getItem("unplugged") === null;
+// Anything else it should start with, such as over the air and out of reach
+Object.assign(board, JSON.parse(sessionStorage.getItem("starts") ?? "{}"));
+// A second one that looks the same, in a drawer until a check takes it out
+const other = Object.assign(new FakeKeyboard(), { plugged: false, chooser: "cancel" });
+const { holds, ...second } = JSON.parse(sessionStorage.getItem("other") ?? "{}");
+if (holds) other.load(holds);
+Object.assign(other, second);
 const kept = sessionStorage.getItem("board");
 if (kept) {
   const { macros, behavior, records, ...tables } = JSON.parse(kept);
@@ -21,6 +29,11 @@ addEventListener("pagehide", () => {
   const plain = { keymap, morse, combos, macros: [...macros], behavior: [...behavior], records: [...records].map(([id, d]) => [id, [...d]]) };
   sessionStorage.setItem("board", JSON.stringify(plain));
 });
-Object.defineProperty(navigator, "hid", { value: board.hid, configurable: true });
+Object.defineProperty(navigator, "hid", { value: desk(board, other), configurable: true });
 Object.defineProperty(navigator, "usb", { value: board.usb, configurable: true });
-Object.assign(window, { board });
+// A browser without Web Bluetooth ("api"), or one that shows a page none of the
+// devices it was allowed to use ("list")
+const without = sessionStorage.getItem("without");
+const { requestDevice } = board.bluetooth;
+Object.defineProperty(navigator, "bluetooth", { value: without === "api" ? undefined : without === "list" ? { requestDevice } : board.bluetooth, configurable: true });
+Object.assign(window, { board, other });

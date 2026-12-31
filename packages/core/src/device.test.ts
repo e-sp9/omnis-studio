@@ -193,6 +193,20 @@ describe("changes that are only valid together (PR #24 review, Major 5)", () => 
     expect(seen).toEqual(Array(2).fill([0, 0, 0, 0, 0]));
     expect(board.combos[0]).toEqual([F_J[1], F_J[0], 0, 0, 0x12c]);
   });
+  it("shows a combo that is there twice once, and takes the other away with the next write", async () => {
+    const board = new FakeKeyboard(change((d) => (d.combos[1] = { layer: 0, keys: [10, 11], out: "Tab" })));
+    // Another tool put the same keys in slot 5, the other way round
+    board.combos[5] = [board.combos[1][1], board.combos[1][0], 0, 0, 0x29];
+    const slots = board.records.get(blocks.comboLayers)!.slice();
+    slots[5] = 0;
+    board.records.set(blocks.comboLayers, slots);
+    const { t } = await open(board);
+    const s = await t.read();
+    expect(s.combos.map((c) => c?.out ?? null)).toEqual(["Lang", "Tab", ...Array(6).fill(null)]);
+    await t.write(change((d) => (d.combos[1] = null), s));
+    expect(board.combos.slice(1)).toEqual(Array(7).fill([0, 0, 0, 0, 0]));
+    expect((await open(board)).t.snapshot().settings.combos.filter(Boolean)).toHaveLength(1);
+  });
   it("sends one key at a time wherever that is possible", async () => {
     const { t } = await open();
     const s = load(await attach(t), change((d) => [5, 6, 13, 14, 16].forEach((id) => (d.layers[0][id].tap = ["F1", "F2", "J", "F3", "F"][[5, 6, 13, 14, 16].indexOf(id)]))));

@@ -32,6 +32,8 @@ export type Params = {
   pose: Pose;
   // Red and pressed in
   selected: readonly Target[];
+  // Red where they stand
+  marked: readonly number[];
   // Pressed in, without a colour: keys that keep a layer open
   held: readonly number[];
   white: boolean;
@@ -152,7 +154,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
   const hit = picking(gl);
   const drum = parts.indexOf(wheel) + 1;
   let clipped = "";
-  function draw({ pose, selected, held, white, lit, press, active, hover }: Params, area: HTMLElement) {
+  function draw({ pose, selected, marked, held, white, lit, press, active, hover }: Params, area: HTMLElement) {
     if (!gl) return;
     const width = area.clientWidth,
       height = area.clientHeight;
@@ -199,7 +201,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
         const { kind, id, side, name, rot, pos } = part;
         const sign = side === "left" ? 1 : -1;
         if (pose.pan * sign < -0.97) continue;
-        const yaw = rad(pose.yaw - sign * pose.spread);
+        const yaw = rad(-sign * pose.spread);
         const c = Math.cos(yaw),
           s = Math.sin(yaw);
         function rotate(x: number, y: number, z: number) {
@@ -254,7 +256,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
         } else {
           const cap = kind === "key";
           const red =
-            (focus && cap) || (kind === "lamp" && (lit || active === side)) || (kind === "dial" && focus);
+            ((focus || marked.includes(id)) && cap) || (kind === "lamp" && (lit || active === side)) || (kind === "dial" && focus);
           const dark = kind === "dial" || kind === "lamp" || kind === "switch";
           let tone = dark
             ? kind === "dial"

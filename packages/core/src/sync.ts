@@ -4,6 +4,7 @@ import {
   atRisk,
   diff,
   differs,
+  leftBy,
   rebase,
   unitKey,
   unsent,
@@ -36,7 +37,8 @@ import { compile } from "./vial";
 // - Nobody knows how far a failed write got. What it was sending stays
 //   unwritten, even when it is set back on screen, until a write ends well:
 //   that one reads the keyboard first and corrects all that differs. A discard
-//   starts such a write by itself.
+//   starts such a write by itself. Settings that no keyboard can hold are never
+//   sent: set back on screen, nothing of them is left.
 // - Units go out one at a time as long as the keyboard can hold what is
 //   there in between. When two keys of a combo trade places, or one macro
 //   shrinks to make room for another, it cannot: then the next units of the
@@ -154,9 +156,13 @@ export const pending = (s: SyncState) => unsent(s.device, s.draft, s.tried);
 // What the keyboard holds of an unwritten unit, or may hold
 export const onKeyboard = (s: SyncState, u: Unit) => (s.tried && !differs(s.device, s.draft, u) ? s.tried : s.device);
 
-// `tried`, with the write on its way: it may be cut off at any moment
+const unfit = (s: Settings): string | undefined => compile(s).problems[0];
+
+// `tried`, with the write on its way: it may be cut off at any moment. What
+// does not fit is turned down before anything is sent.
 function attempt(s: SyncState): Settings | null {
   const { device, tried, writing } = s;
+  if (writing && unfit(writing.target)) return tried;
   const sent = writing?.units.filter((u) => differs(device, writing.target, u)) ?? [];
   return sent.length ? sent.reduce((to, u) => applyUnit(to, writing!.target, u), tried ?? device) : tried;
 }
@@ -166,6 +172,16 @@ export const cut = (s: SyncState): Cut => {
   const tried = attempt(s);
   return { ...(tried && { tried }), ...(diff(s.base, s.device).length && { base: s.base }) };
 };
+
+// What is known of the keyboard that a write was cut off on, and may be without
+// a combo or a macro since: what it held (`device`), and what was on its way
+// there (`tried`), unless that has been read since. Null when nothing is left
+// to bring back.
+export type Owed = { device: Settings; tried: Settings | null };
+export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s) } : null);
+// Whether a keyboard that holds `now` can be that one. Any other one must not
+// use up what is left for it.
+export const isOwed = ({ device, tried }: Owed, now: Settings) => leftBy(device, tried, now);
 
 // What edits, those on screen or `to`, were made against, for the next time a
 // keyboard is attached
@@ -221,8 +237,6 @@ function release(s: SyncState): SyncState {
     next = { ...next, held: true };
   return next;
 }
-
-const unfit = (s: Settings): string | undefined => compile(s).problems[0];
 
 // Start the next write if nothing is in flight
 function pump(s: SyncState): SyncState {

@@ -9,6 +9,7 @@ describe("RMK 0.9.0 keycodes", () => {
   it.each([
     ["A", 0x04], ["!", 0x21e], ["Primary+Shift+4", 0xa21], ["Primary", 0xe3], ["Ctrl+Alt", 0x1e2], ["PTT", 0x1e2],
     ["Lang", 0x12c], ["Toggle", 0x52c], ["Numbers", 0x5221], ["Once:Nav", 0x5283], ["Once:Shift", 0x52a2], ["Macro:3", 0x7702],
+    ["Eisu", 0x91], ["Kana", 0x90], ["Muhenkan", 0x8b], ["Henkan", 0x8a], ["Shift+Kana", 0x290],
     ["CapsWord", 0x7c73], ["Repeat", 0x7c79], ["Profile", 0x7e03], ["Left", 0xd1], ["None", 0],
   ])("%s is %i on a Mac", (action, code) => expect(keycode(action, "Mac")).toBe(code));
   it("follows the mode", () => {
@@ -102,6 +103,26 @@ describe("reading a keyboard back", () => {
     // The new one takes the slot the first key gave up
     expect(next.keymap[0][2]).toBe(first.keymap[0][0]);
     expect(next.morse).toHaveLength(3);
+  });
+});
+describe("英数 and かな", () => {
+  it("come back from everywhere they can be put, on both systems", () => {
+    for (const mode of ["Mac", "Windows"] as const) {
+      const s = { ...defaults(), mode };
+      s.layers[0][34] = { tap: "Eisu", hold: "Numbers" };
+      s.layers[0][38] = { tap: "Kana", hold: "Symbols" };
+      s.layers[0][39] = { tap: "Muhenkan", hold: "Henkan", double: "Kana" };
+      s.combos[1] = { layer: 0, keys: [10, 11], out: "Eisu" };
+      s.combos[2] = { layer: 0, keys: [18, 19], out: "Kana" };
+      s.macros[0] = { steps: [{ press: "Kana" }, { press: "A" }, { press: "Eisu" }] };
+      s.swaps[0] = { mod: "Shift", key: "Kana", out: "Eisu" };
+      const c = compile(s);
+      expect([34, 38].map((id) => c.keymap[0][id])).toEqual([0x4191, 0x4290]);
+      expect([1, 2].map((i) => c.combos[i][4])).toEqual([0x91, 0x90]);
+      expect([...c.macros.subarray(0, 9)]).toEqual([1, 1, 0x90, 1, 1, 4, 1, 1, 0x91]);
+      const { keymap, morse, combos, macros } = c;
+      expect(decompile({ keymap, morse, combos, macros, ...s.feel }, decodeBlocks(encodeBlocks(s)))).toEqual(s);
+    }
   });
 });
 describe("the custom reports", () => {

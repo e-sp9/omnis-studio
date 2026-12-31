@@ -86,14 +86,16 @@ export function Slider({
 }
 
 const full: Record<string, string> = { Bksp: "Backspace", Del: "Delete" };
+const badges = (action: string, mode: Mode) => (chordParts(action, mode) ?? [slotLabel(action, mode)]).map((p) => full[p] ?? p);
+// What is read on them
+export const badgeText = (action: string, mode: Mode) => (action === "None" ? "なし" : badges(action, mode).join(""));
 // An assignment as the keys to press
 export function Badges({ action, mode }: { action: string; mode: Mode }) {
   if (action === "None") return <span className="badges none">なし</span>;
-  const parts = chordParts(action, mode) ?? [slotLabel(action, mode)];
   return (
     <span className="badges">
-      {parts.map((p, i) => (
-        <kbd key={i}>{full[p] ?? p}</kbd>
+      {badges(action, mode).map((p, i) => (
+        <kbd key={i}>{p}</kbd>
       ))}
     </span>
   );

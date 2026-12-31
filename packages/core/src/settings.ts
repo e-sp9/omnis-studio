@@ -42,6 +42,9 @@ export function label(action: string, mode: Mode) {
   const map: Record<string, string> = shortcuts[mode];
   return map[action] ?? action;
 }
+// Words that version 1 did not have: the input source (switched, or set to
+// one), one word in capitals, and the last key again
+const later = ["Lang", "Eisu", "Kana", "Henkan", "Muhenkan", "CapsWord", "Repeat"];
 const actions = [
   ...new Set([
     ...base,
@@ -68,10 +71,7 @@ const actions = [
     "Ctrl+Shift",
     "Ctrl+Option+Space",
     "Ctrl+Shift+Space",
-    // Input source, one word at a time, and the last key again
-    "Lang",
-    "CapsWord",
-    "Repeat",
+    ...later,
   ]),
 ];
 export { actions };
@@ -111,6 +111,12 @@ const combo = z.strictObject({
   out: action,
 });
 export type Combo = z.infer<typeof combo>;
+// The same keys on the same layer can do one thing only. A file written by
+// hand, or another tool, may say it twice: the first one counts, as it does on
+// the keyboard, and the slot of the other is free.
+export const sameKeys = (a: Pick<Combo, "layer" | "keys">, b: Pick<Combo, "layer" | "keys">) =>
+  a.layer === b.layer && a.keys.length === b.keys.length && a.keys.every((id) => b.keys.includes(id));
+const once = (list: (Combo | null)[]) => list.map((c, i) => (c && list.slice(0, i).some((o) => o && sameKeys(o, c)) ? null : c));
 // Another result for a key while a modifier is held
 const swap = z.strictObject({ mod: z.enum(swapMods), key: action, out: action });
 export type Swap = z.infer<typeof swap>;
@@ -171,7 +177,7 @@ export const settingsSchema = z.preprocess(
     layers: keymap,
     dial: z.strictObject({ normal: wheel, shift: wheel, nav: wheel }),
     pointer: pointer.transform(upright),
-    combos: slots(combo, limits.combos),
+    combos: slots(combo, limits.combos).transform(once),
     swaps: slots(swap, limits.swaps),
     macros: slots(macro, limits.macros),
     // Numbers and Symbols held together open Nav
@@ -330,7 +336,7 @@ export function packed(s: Settings) {
     macros: used(rest.macros),
   };
 }
-const version1 = new Set(actions.filter((a) => !["Lang", "CapsWord", "Repeat"].includes(a)));
+const version1 = new Set(actions.filter((a) => !later.includes(a)));
 // The file the Web Studio saves ("書き出す", omnis.json) and the
 // desktop app imports: the settings as JSON, indented by two spaces
 export const settingsFile = (settings: Settings) => JSON.stringify(packed(settings), null, 2);

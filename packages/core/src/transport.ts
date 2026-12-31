@@ -1,9 +1,11 @@
 import { battery, type Chemistry } from "./battery";
-import { decodeBlocks, encodeBlocks, fromReports, toReports, type BlockName } from "./custom";
+import { decodeBlocks, encodeBlocks, fromReports, still, toReports, type BlockName, type Live } from "./custom";
 import { decode, defaults, encode, type Settings } from "./settings";
 import { compile } from "./vial";
+import type { OtherKeyboard } from "./device";
 // The computer's link to the left hand and the left hand's to the right.
-// "USB" alone: the right hand does not answer.
+// "BLE": both links are wireless. "USB" alone: the right hand does not answer
+// (its voltage is 0, also when the computer's link is wireless).
 export const links = ["USB + BLE", "BLE", "未接続", "USB"] as const;
 export const optical = [
   "初期化中",
@@ -78,7 +80,7 @@ export function updateBlock(d: Device, update: Update): Block | null {
 }
 export const blockText: Record<Block, string> = {
   "same-version": "現在のバージョンと更新ファイルが同じです。",
-  "no-usb": "左手を USB で接続し、左右の BLE 接続を確認してください。",
+  "no-usb": "ファームウェアの更新には USB 接続が必要です。左手を USB で接続し、左右の BLE 接続を確認してください。",
   "charge-only":
     "充電専用ケーブルです。データ通信対応の USB ケーブルに交換してください。",
   battery: "電池残量不足です。電池を交換してください。",
@@ -116,21 +118,31 @@ export type Update = {
   // update and written back after it. False if that did not work.
   restored?: boolean;
 };
-export type Snapshot = { device: Device; settings: Settings; update: Update };
+// `session`: the number of this connection. A new one begins with every keyboard
+// that is connected, and with every other way to the same one.
+export type Snapshot = { device: Device; settings: Settings; update: Update; session: number };
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;
   // Has to come from a click: the browser asks which keyboard to use. False
   // when nothing was chosen. Without `ask`, only a keyboard this page was
-  // allowed to use before.
-  connect(ask?: boolean): Promise<boolean>;
+  // allowed to use before. With `cable`, only one that answers over a cable.
+  // With `chosen`, that one and no other, although a write was cut off on
+  // another one (see device.ts).
+  connect(ask?: boolean, cable?: boolean, chosen?: OtherKeyboard | null): Promise<boolean>;
+  // Nothing brings it back but another `connect`
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;
   snapshot(): Snapshot;
+  // What is pressed on the keyboard, as it happens. Apart from the snapshot,
+  // because it changes with every key.
+  subscribeLive(cb: () => void): () => void;
+  live(): Live;
   read(): Promise<Settings>;
   // `reread`: a write before this one did not end well, so what the keyboard
-  // holds has to be read first
-  write(s: Settings, reread?: boolean): Promise<void>;
+  // holds has to be read first. `session`: the connection these settings were
+  // made for. On any other one they are refused.
+  write(s: Settings, reread?: boolean, session?: number): Promise<void>;
   // Bluetooth destinations, 0 to 2
   selectProfile(i: number): Promise<void>;
   pairProfile(i: number): Promise<void>;
@@ -206,6 +218,8 @@ export class MockOmnisTransport implements OmnisTransport {
   private buffer = new Uint8Array(100);
   private outcome: WriteOutcome = "ok";
   private kept: Settings | null = null;
+  private pressed: Live = still;
+  private watchers = new Set<() => void>();
   private delay: number;
   readonly writeTimeoutMs = 2500;
   constructor({
@@ -217,7 +231,7 @@ export class MockOmnisTransport implements OmnisTransport {
     settings?: Settings;
     writeDelayMs?: number;
   } = {}) {
-    this.state = { device: { ...initial, ...device }, settings, update: idle };
+    this.state = { device: { ...initial, ...device }, settings, update: idle, session: 0 };
     this.delay = writeDelayMs;
   }
   snapshot = () => this.state;
@@ -227,6 +241,19 @@ export class MockOmnisTransport implements OmnisTransport {
       this.listeners.delete(cb);
     };
   };
+  live = () => this.pressed;
+  subscribeLive = (cb: () => void) => {
+    this.watchers.add(cb);
+    return () => {
+      this.watchers.delete(cb);
+    };
+  };
+  // The keys of the virtual keyboard are pressed on another one, or on screen
+  simulatePress(pressed: Live) {
+    if (JSON.stringify(pressed) === JSON.stringify(this.pressed)) return;
+    this.pressed = pressed;
+    this.watchers.forEach((cb) => cb());
+  }
   private publish(patch: Partial<Snapshot>) {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((cb) => cb());
@@ -239,11 +266,18 @@ export class MockOmnisTransport implements OmnisTransport {
       this.publish({ device, update: rollback(u, blockText[code], code) });
     else this.publish({ device });
   }
+  // The way it was connected last, over the cable at first
+  private way: "USB + BLE" | "BLE" = "USB + BLE";
   async connect() {
-    this.simulate({ link: "USB + BLE" });
+    this.simulateWay(this.way);
     return true;
   }
+  simulateWay(link: "USB + BLE" | "BLE") {
+    this.way = link;
+    this.simulate({ link });
+  }
   async disconnect() {
+    this.simulatePress(still);
     this.simulate({ link: "未接続" });
   }
   async read() {

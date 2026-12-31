@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actions, defaults, diff, initial, initialSync, keys, notRecording, type Settings } from "@omnis/core";
+import { actions, defaults, diff, initial, initialSync, keys, limits, notRecording, OtherKeyboard, type Settings } from "@omnis/core";
 import { everything } from "../../../../packages/core/src/everything";
-import { ComboPanel, KeyPanel } from "./KeyPanel";
+import { ComboPanel, CombosPanel } from "./Combos";
+import { KeyPanel } from "./KeyPanel";
 import { DevicePanel } from "./Device";
 import { PointerPanel } from "./Pointer";
 import { TesterPanel } from "./Tester";
@@ -12,15 +13,19 @@ import { changeText } from "./text";
 import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
-vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
+vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
+const { registeredAt } = await import("./useStudio");
 
 function studio(draft: Settings, ui: Partial<Studio["ui"]> = {}): Studio {
   return {
-    ui: { sel: null, slot: "tap", layer: 0, step: 0, swapMod: "Shift", link: null, linking: false, move: null, guard: null, rec: notRecording, list: false, capture: false, advance: false, fwGo: false, physical: true, hud: true, ...ui },
+    ui: { sel: null, slot: "tap", layer: 0, step: 0, swapMod: "Shift", link: null, linking: false, move: null, guard: null, rec: notRecording, list: false, capture: false, advance: false, fwGo: false, physical: true, hud: true, peek: null, mark: [], ...ui },
     s: { ...initialSync(defaults()), draft },
     act: {},
     linked: true,
-    supported: true,
+    supported: { hid: true, bluetooth: true },
+    real: null,
+    layer: ui.layer ?? 0,
+    held: [],
     snap: {
       device: initial,
       update: { stage: "check", version: "0.9.0", target: "0.9.1", progress: 0, slot: "A" },
@@ -44,6 +49,7 @@ describe("the words on the panels", () => {
         }
     for (const link of [{ keys: [1], at: null }, { keys: [13, 16], at: 0 }, { keys: [1, 2], at: null }])
       expect(words(renderToStaticMarkup(<ComboPanel st={studio(s, { sel: "combo", slot: "out", link })} />))).not.toMatch(inside);
+    expect(words(renderToStaticMarkup(<CombosPanel st={studio(s, { sel: "combos" })} />))).not.toMatch(inside);
     for (const sel of ["dial", "ball"] as const) expect(words(renderToStaticMarkup(<PointerPanel st={studio(s, { sel })} />))).not.toMatch(inside);
     expect(words(renderToStaticMarkup(<DevicePanel st={studio(s, { sel: "device" })} />))).not.toMatch(inside);
     expect(words(renderToStaticMarkup(<TesterPanel st={studio(s, { sel: "tester" })} />))).not.toMatch(inside);
@@ -69,10 +75,10 @@ describe("the words on the panels", () => {
 
 describe("the way to the keyboard on the desk", () => {
   const panel = (p: Partial<Studio>) => {
-    const st = { ...studio(defaults(), { sel: "device" }), real: false, joining: false, ...p } as Studio;
+    const st = { ...studio(defaults(), { sel: "device" }), joining: false, ...p } as Studio;
     return renderToStaticMarkup(<DevicePanel st={st} />);
   };
-  const latest = { settings: defaults(), device: { ...initial, link: "USB" as const }, update: { stage: "check" as const, version: "0.9.0", target: "0.9.0", progress: 0, reason: "", slot: "A" as const } };
+  const latest = { session: 1, settings: defaults(), device: { ...initial, link: "USB + BLE" as const }, update: { stage: "check" as const, version: "0.9.0", target: "0.9.0", progress: 0, reason: "", slot: "A" as const } };
   it("starts in the demo, which says so, and says what to choose", () => {
     const html = panel({});
     expect(html).toContain("いまはデモです");
@@ -81,24 +87,200 @@ describe("the way to the keyboard on the desk", () => {
     expect(panel({ joining: true })).toMatch(/disabled="">設定を読み出しています/);
   });
   it("names a browser that can, instead of a button that cannot work", () => {
-    const html = panel({ supported: false });
+    const html = panel({ supported: { hid: false, bluetooth: false } });
     expect(html).toContain("パソコンの Chrome か Edge で開いてください");
     expect(html).not.toContain("お手元の Omnis をつなぐ</button>");
+    expect(html).not.toContain("探してつなぐ</button>");
+    // Only one of the two ways
+    const air = panel({ supported: { hid: false, bluetooth: true } });
+    expect(air).not.toContain("お手元の Omnis をつなぐ</button>");
+    expect(air).toContain(">無線（Bluetooth）で探してつなぐ</button>");
   });
   it("says what to do when the cable is out, and that nothing is lost", () => {
-    const html = panel({ real: true, linked: false, snap: { ...latest, device: { ...initial, link: "未接続" } } });
+    const html = panel({ real: "hid", linked: false, snap: { ...latest, device: { ...initial, link: "未接続" } } });
     expect(html).toContain("接続が切れています");
     expect(html).toContain("変えた内容は画面に残っています");
     expect(html).not.toContain("デモ");
     // No level, and no destination to switch to
     expect(html.match(/<b>—<\/b>/g)).toHaveLength(2);
   });
+  const gone = { linked: false, snap: { ...latest, device: { ...initial, link: "未接続" as const } } };
+  it("offers both ways to a keyboard that is away, and says when only a click brings it back", () => {
+    for (const real of ["hid", "bluetooth"] as const) {
+      const html = panel({ real, ...gone });
+      expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+      expect(html).toContain(">無線（Bluetooth）で探してつなぐ</button>");
+      expect(html).toContain("自動でつながります");
+    }
+    const html = panel({ real: "bluetooth", byHand: true, ...gone });
+    expect(html).toContain("左手を Bluetooth の届く場所に戻してから、下のボタンでつないでください");
+    expect(html).not.toContain("自動でつながります");
+    // Connected, there is nothing to choose here
+    expect(panel({ real: "hid", snap: latest })).not.toContain("お手元の Omnis をつなぐ</button>");
+  });
+  it("does not give way to the demo while a write to a real keyboard is cut off, unless it is asked for twice", () => {
+    const owed = { owed: true, ...gone };
+    const html = panel(owed);
+    expect(html).toContain("書き込みの続きがあります");
+    expect(html).not.toMatch(/いまはデモです|デモ機を接続|仮想キーボード|ファームウェアの更新/);
+    expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+    expect(html).toContain(">無線（Bluetooth）で探してつなぐ</button>");
+    // Behind a line of its own, with what it costs
+    expect(html).toMatch(/<details[^>]*><summary>つながずにデモを使う.*書き込みの残り 0 件を、この画面から消します.*残りを消してデモを使う<\/button><\/details>/);
+    const none = panel({ ...owed, supported: { hid: false, bluetooth: false } });
+    expect(none).toContain("パソコンの Chrome か Edge で開いてください");
+    expect(none).not.toContain("デモはこのまま使えます");
+  });
+  it("asks which keyboard is meant when it is not the one a write was cut off on, and says what each answer costs", () => {
+    const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false, chosen: new OtherKeyboard("", []) } }), joining: false, owed: true, ...gone } as Studio;
+    const html = renderToStaticMarkup(<DevicePanel st={st} />);
+    expect(html).toContain("別の Omnis のようです");
+    expect(html).toContain("この Omnis には何も書き込んでいません。書き込みの残り 0 件は、この画面に残しています");
+    // In this order: nothing happens, nothing is lost, the rest is lost
+    expect(html).toMatch(/>つながずに戻る<\/button>.*>同じ Omnis として続ける<\/button>.*残りをこの画面から消します.*>残りを消してつなぐ<\/button>/);
+    expect(html).not.toMatch(/お手元の Omnis をつなぐ<\/button>|いまはデモです/);
+    expect(words(html)).not.toMatch(inside);
+  });
   it("shows nothing of the demo with a real keyboard, and makes up no level for a hand out of reach", () => {
-    const html = panel({ real: true, snap: { ...latest, device: { ...latest.device, right: 0 } } });
+    const html = panel({ real: "hid", snap: { ...latest, device: { ...latest.device, right: 0 } } });
     expect(html).not.toMatch(/デモ|仮想/);
     expect(html).toContain("公開中の更新はありません");
     expect(html.match(/<b>—<\/b>/g)).toHaveLength(1);
     expect(html).toContain("Omnis との接続を解除");
+  });
+});
+
+describe("Bluetooth, for everything but the firmware itself", () => {
+  const over = (link: "BLE" | "USB + BLE", p: Partial<Studio> = {}) => {
+    const st = { ...studio(defaults(), { sel: "device" }), joining: false, ...p } as Studio;
+    return renderToStaticMarkup(<DevicePanel st={{ ...st, snap: { ...st.snap, device: { ...initial, link } } }} />);
+  };
+  const cable = "キー配置や感度の変更は無線のまま反映されます。ファームウェア本体の更新を行うときだけ、左手を USB ケーブルでつないでください";
+  it("says that settings need no cable, and that an update does", () => {
+    const air = over("BLE");
+    expect(air).toContain("どちらでも、キー配置、同時押し、ドラムやボールの設定を変えられます");
+    expect(air).toContain(cable);
+    expect(air).not.toContain("左右をまとめて更新する");
+    expect(air).toMatch(/aria-pressed="true">無線<\/button>/);
+    const wire = over("USB + BLE");
+    expect(wire).not.toContain(cable);
+    expect(wire).toContain("左右をまとめて更新する");
+    expect(wire).toMatch(/aria-pressed="true">USB<\/button>/);
+  });
+  it("says how the keyboard on the desk is connected", () => {
+    expect(over("BLE", { real: "bluetooth" })).toContain("無線でつながっています");
+    expect(over("BLE", { real: "hid" })).toContain("ケーブルをつながずにこのまま変えられます");
+    expect(over("USB + BLE", { real: "hid" })).toContain("USB でつながっています");
+    const away = { linked: false, snap: { device: { ...initial, link: "未接続" }, update: { stage: "check", version: "0.9.0", target: "0.9.0", progress: 0, slot: "A" } } } as unknown as Partial<Studio>;
+    const lost = (real: "hid" | "bluetooth") => renderToStaticMarkup(<DevicePanel st={{ ...studio(defaults(), { sel: "device" }), joining: false, ...away, real } as Studio} />);
+    expect(lost("bluetooth")).toContain("左手を Bluetooth の届く場所に戻すと、自動でつながります");
+    expect(lost("bluetooth")).not.toContain("USB-C ケーブル");
+    expect(lost("hid")).toContain("USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと");
+  });
+});
+
+describe("choosing other keys for a combo", () => {
+  const panel = (keys: number[], more: object = {}) => {
+    const link = { keys, at: 0, ...more };
+    return renderToStaticMarkup(<ComboPanel st={studio(defaults(), { sel: "combo", slot: "out", link, linking: true })} />);
+  };
+  it("cannot end with a single key: only giving up is left, which keeps the ones it had", () => {
+    const html = panel([13], { of: [13, 16] });
+    expect(html).toMatch(/<button aria-pressed="true" disabled="">選び終わる<\/button><button>やめる<\/button>/);
+    expect(html).toContain("一緒に押すキーをもう 1 つ選んでください");
+  });
+  it("can end with two or three", () => {
+    for (const keys of [[13, 16], [13, 16, 17]]) {
+      const html = panel(keys);
+      expect(html).toMatch(/<button aria-pressed="true">選び終わる<\/button>/);
+      expect(html).not.toContain("やめる</button>");
+    }
+  });
+});
+
+describe("keys chosen for a new combo, on another layer", () => {
+  it("lead to the combo that layer has of them, in any order, and to no other", () => {
+    const d = defaults();
+    d.combos[2] = { layer: 1, keys: [16, 17], out: "Esc" };
+    expect(registeredAt(d, 1, [17, 16])).toBe(2);
+    // Free on the other layers, and with other keys
+    expect(registeredAt(d, 0, [16, 17])).toBe(-1);
+    expect(registeredAt(d, 1, [16, 17, 18])).toBe(-1);
+    // One key is no combo yet
+    expect(registeredAt(d, 1, [16])).toBe(-1);
+  });
+});
+
+describe("the list of combos", () => {
+  const four = () => {
+    const d = defaults();
+    d.combos = Array(limits.combos).fill(null);
+    d.combos[0] = { layer: 0, keys: [10, 11], out: "Tab" };
+    d.combos[1] = { layer: 0, keys: [0, 1], out: "Esc" };
+    d.combos[2] = { layer: 0, keys: [12, 13], out: "Kana" };
+    d.combos[3] = { layer: 0, keys: [13, 16], out: "Lang" };
+    return d;
+  };
+  const caps = (html: string) => [...html.matchAll(/<span class="pair">(.*?)<\/span>/g)].map((m) => [...m[1].matchAll(/<kbd>(.*?)<\/kbd>/g)].map((k) => k[1]));
+  const list = (d: Settings, p: Partial<Studio["ui"]> = {}) => renderToStaticMarkup(<CombosPanel st={studio(d, { sel: "combos", ...p })} />);
+  it("has a row for each, as keycaps, with what it does, its layer and a way to take it away", () => {
+    const html = list(four());
+    expect(caps(html)).toEqual([["A", "S"], ["Q", "W"], ["D", "F"], ["F", "J"]]);
+    expect(html).toContain(`4 / ${limits.combos}`);
+    for (const label of ["A ＋ S の同時押しを編集", "A ＋ S で出すキー Tab を変える", "A ＋ S が働くレイヤー", "A ＋ S の同時押しを消す", "D ＋ F で出すキー かな を変える"]) expect(html).toContain(`aria-label="${label}"`);
+  });
+  it("tells keys with the same letter apart by where they are", () => {
+    const d = four();
+    // J types F too, as in the owner's picture
+    d.layers[0][16].tap = "F";
+    expect(caps(list(d))).toEqual([["A", "S"], ["Q", "W"], ["D", "左 F"], ["左 F", "右 F"]]);
+    // Both on one hand
+    d.layers[0][16].tap = "J";
+    d.layers[0][3].tap = "F";
+    expect(caps(list(d)).at(-1)).toEqual(["中段 F", "J"]);
+  });
+  it("changes what one does in its row", () => {
+    const html = list(four(), { slot: "out", capture: true, link: { keys: [0, 1], at: 1 } });
+    const row = html.split("<li").find((r) => r.includes("Q ＋ W"))!;
+    expect(row).toContain('data-open="true"');
+    for (const text of ["英数入力にする", "かな入力にする", "日本語と英字の切り替え"]) expect(row).toContain(text);
+    expect(html.match(/class="recorder"/g)).toHaveLength(1);
+  });
+  it("is full at the number the keyboard has room for", () => {
+    const d = defaults();
+    d.combos = Array.from({ length: limits.combos }, (_, i) => ({ layer: 0, keys: [i, i + 10], out: "Tab" }));
+    const html = list(d);
+    expect(html).toMatch(/<button class="capture new" disabled="">/);
+    expect(html).toContain(`${limits.combos} 個までです`);
+    d.combos = Array(limits.combos).fill(null);
+    expect(list(d)).toContain("まだありません");
+  });
+  it("makes one in two steps: the keys, then what they do", () => {
+    const step = (link: Studio["ui"]["link"], linking: boolean) => renderToStaticMarkup(<ComboPanel st={studio(four(), { sel: "combo", slot: "out", link, linking })} />);
+    const none = step({ keys: [], at: null }, true);
+    expect(none).toContain("手元のキーボードの同じ位置で同時に押しても選べます");
+    // From a key: that one is there already
+    const one = step({ keys: [3], at: null, from: 3 }, true);
+    expect(caps(one)).toEqual([["R"]]);
+    expect(one).toContain("一緒に押すキーをもう 1 つ選んでください");
+    expect(one).not.toContain('class="record');
+    const two = step({ keys: [3, 4], at: null }, false);
+    expect(caps(two)).toEqual([["R", "T"]]);
+    expect(two).toContain('class="record');
+    expect(two).toContain("かな入力にする");
+    expect(two).not.toContain("この同時押しを消す");
+  });
+});
+
+describe("the uses offered for a key", () => {
+  it("have one key for English and one for Japanese next to the one that switches", () => {
+    const html = renderToStaticMarkup(<KeyPanel st={studio(defaults(), { sel: 1 })} id={1} />);
+    const at = ["英数入力にする", "かな入力にする", "日本語と英字の切り替え"].map((t) => html.indexOf(t));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    const d = defaults();
+    d.layers[0][1].tap = "Kana";
+    expect(words(renderToStaticMarkup(<KeyPanel st={studio(d, { sel: 1 })} id={1} />))).toContain("かな");
   });
 });
 

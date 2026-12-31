@@ -90,3 +90,49 @@ describe("keys the tester follows (PR #24 review, Minor 1)", () => {
     expect(t.e.held).toEqual([]);
   });
 });
+
+// The same engine says which layer is on screen while nothing is tested
+describe("the layer on screen while a key is held", () => {
+  const held = (t: ReturnType<typeof typing>, code: string, at: number) => {
+    t.press(code, at);
+    t.fired.push(...t.e.tick(at + 400));
+  };
+  it("opens with the thumb and closes when it is let go of", () => {
+    const t = typing();
+    for (const [code, layer] of [["Space", 1], ["Enter", 2], ["AltRight", 3]] as const) {
+      held(t, code, 1000 * layer);
+      expect(t.e.layer).toBe(layer);
+      t.release(code, 1000 * layer + 500);
+      expect(t.e.layer).toBe(0);
+    }
+  });
+  it("goes on to Nav when both are held, and back one by one", () => {
+    const d = defaults();
+    d.tri = true;
+    const t = typing(d);
+    held(t, "Space", 0);
+    held(t, "Enter", 500);
+    expect(t.e.layer).toBe(3);
+    t.release("Enter", 1000);
+    expect(t.e.layer).toBe(1);
+    t.release("Space", 1100);
+    expect(t.e.layer).toBe(0);
+  });
+  it("stays open for one key after a one-shot", () => {
+    const d = defaults();
+    d.layers[0][0].tap = "Once:Symbols";
+    const t = typing(d);
+    t.press("KeyQ", 0);
+    t.release("KeyQ", 40);
+    expect(t.e.layer).toBe(2);
+    t.press("KeyR", 100);
+    t.release("KeyR", 140);
+    expect(t.e.layer).toBe(0);
+  });
+  it("stays as it is while keys are typed for something else", () => {
+    const t = typing();
+    expect(t.press("Space", 0, { busy: true })).toBe(false);
+    t.fired.push(...t.e.tick(400));
+    expect([t.e.layer, t.e.held]).toEqual([0, []]);
+  });
+});

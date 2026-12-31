@@ -2,7 +2,7 @@ import { everything } from "./everything";
 import { describe, expect, it } from "vitest";
 import {
   actions, chord, decode, defaults, diff, encode, extras, isAction, macroSlot, modifiersOf, onceTarget, parseChord,
-  restoreDraft, saveDraft, settingsFile, settingsSchema, sync, initialSync, pending, unitKey, allUnits, applyUnit, type Settings,
+  comboAt, restoreDraft, saveDraft, settingsFile, settingsSchema, sync, initialSync, pending, unitKey, allUnits, applyUnit, type Settings,
   face, facing, rotation, upright, TILT, type Pointer,
 } from "./index";
 
@@ -31,6 +31,30 @@ describe("the words of an assignment", () => {
   });
 });
 
+describe("a combo that is there twice", () => {
+  const twice = () => {
+    const s = defaults();
+    s.combos[1] = { layer: 0, keys: [10, 11], out: "Tab" };
+    s.combos[2] = { layer: 0, keys: [11, 10], out: "Esc" };
+    s.combos[3] = { layer: 1, keys: [10, 11], out: "Del" };
+    s.combos[4] = { layer: 0, keys: [10, 11, 12], out: "Kana" };
+    s.combos[5] = { layer: 0, keys: [16, 13], out: "Eisu" };
+    return s;
+  };
+  it("keeps the first one, so that each can be chosen, changed and removed", () => {
+    const s = settingsSchema.parse(JSON.parse(JSON.stringify(twice())));
+    expect(s.combos.map((c) => c?.out ?? null)).toEqual(["Lang", "Tab", null, "Del", "Kana", null, null, null]);
+    s.combos.forEach((c, i) => c && expect(comboAt(s, c)).toBe(i));
+    // Read again it stays as it is
+    expect(decode(encode(s))).toEqual(s);
+  });
+  it("counts in no other way: another layer or a third key is another combo", () => {
+    const s = twice();
+    s.combos[2] = s.combos[5] = null;
+    expect(settingsSchema.parse(s)).toEqual(s);
+  });
+});
+
 describe("files of every version", () => {
   it.each([39, 40])("reads a version 1 file with %i keys and gives it what the firmware did then", (count) => {
     const s = settingsSchema.parse(old(count));
@@ -50,6 +74,12 @@ describe("files of every version", () => {
     s.mode = "Windows";
     s.layers[3][2].tap = "Esc";
     expect(JSON.parse(settingsFile(s)).version).toBe(1);
+  });
+  it.each(["Lang", "Eisu", "Kana", "Henkan", "Muhenkan"])("writes version 2 for %s, which version 1 has no word for", (word) => {
+    const s = defaults();
+    s.layers[0][39].tap = word;
+    expect(JSON.parse(settingsFile(s)).version).toBe(2);
+    expect(decode(settingsFile(s))).toEqual(s);
   });
   it("writes version 2 as soon as something new is used, and reads it back", () => {
     const s = everything();

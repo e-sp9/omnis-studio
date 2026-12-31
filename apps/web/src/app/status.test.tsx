@@ -6,7 +6,7 @@ import { Firmware } from "./Firmware";
 import { rollbackText, writeNotice } from "./text";
 import type { Studio } from "./useStudio";
 
-vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
+vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
 
 describe("pending edits in the footer", () => {
   it("keeps the failure visible until the failed key is restored on the keyboard", () => {
@@ -50,7 +50,7 @@ describe("firmware inspector", () => {
       s: initialSync(defaults()),
       act: {},
       linked: device.link !== "未接続",
-      supported: true,
+      supported: { hid: true, bluetooth: true },
       snap: {
         device: { ...initial, ...device },
         update: { stage: "check", version: "0.9.0", target: "0.9.1", progress: 0, slot: "A", ...update },

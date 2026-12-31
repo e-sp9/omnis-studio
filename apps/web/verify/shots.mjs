@@ -9,8 +9,9 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
-import { button, key, layer, list, more, palette, saved } from "./scenarios.mjs";
+import { across, button, crowd, four, guide, importSettings, joined, key, layer, list, more, palette, preset, row, saved, shows, withCombos, withSpace } from "./scenarios.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { still } from "./visual.mjs";
 
@@ -76,7 +77,7 @@ const shots = {
   // One click later: the whole keyboard, with the same panel
   "04_drum_whole": async (page) => {
     await page.locator(".accessories button").first().click();
-    await page.locator(".camera").getByText("俯瞰").click();
+    await page.locator(".whole").click();
   },
   // A key of the same corner
   "04_corner_key": async (page) => {
@@ -123,7 +124,150 @@ const shots = {
     await press(page, "Escape");
   },
   "09_phone_drum": async (page) => page.locator(".accessories button").first().click(),
+  // Combos on the drawing with nothing chosen, in both views
+  "10_combos_3d": (page) => combos(page, four),
+  "10_combos_2d": async (page) => {
+    await combos(page, four);
+    await flat(page);
+  },
+  "10_combos_offwhite": (page) => combos(page, four),
+  "10_combos_dark": (page) => combos(page, four),
+  "10_combos_eight_3d": (page) => combos(page, crowd),
+  "10_combos_eight_2d": async (page) => {
+    await combos(page, crowd);
+    await flat(page);
+  },
+  "10_combos_phone": (page) => combos(page, four),
+  // Eight across the hands, and keys of one hand that are far apart
+  "10_combos_across_3d": (page) => combos(page, across),
+  "10_combos_across_2d": async (page) => {
+    await combos(page, across);
+    await flat(page);
+  },
+  "10_combos_across_phone": (page) => combos(page, across),
+  "10_combos_q_space_3d": (page) => combos(page, withSpace["q-space"]),
+  "10_combos_q_space_2d": async (page) => {
+    await combos(page, withSpace["q-space"]);
+    await flat(page);
+  },
+  "10_combos_spaces_3d": (page) => combos(page, withSpace.spaces),
+  "10_combos_spaces_2d": async (page) => {
+    await combos(page, withSpace.spaces);
+    await flat(page);
+  },
+  // The list, one of them pointed at
+  "10_combos_list": async (page) => {
+    await combos(page, four);
+    await page.locator(".combos-open").click();
+    await row(page, 3).hover();
+    await page.locator(".cap.marked").first().waitFor();
+  },
+  // What one does, changed in its row
+  "10_combos_change": async (page) => {
+    await combos(page, four);
+    await page.locator(".combos-open").click();
+    await row(page, 1).locator(".out").click();
+    await row(page, 1).locator(".presets summary").click();
+  },
+  // Two keys that type the same
+  "10_combos_same_letter": async (page) => {
+    await combos(page, four);
+    await key(page, 16).click();
+    await press(page, "f");
+    await page.locator(".combos-open").click();
+    await joined(page, 13, 16).hover();
+  },
+  // A new one in two steps
+  "10_combos_add_1": async (page) => {
+    await combos(page, four);
+    await page.locator(".combos-open").click();
+    await button(page, "＋ 同時押しを追加").click();
+    await key(page, 17).click();
+    await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+  },
+  "10_combos_add_2": async (page) => {
+    await combos(page, four);
+    await page.locator(".combos-open").click();
+    await button(page, "＋ 同時押しを追加").click();
+    await key(page, 17).click();
+    await key(page, 18).click();
+    await guide(page, "出すキーを押してください");
+  },
+  "10_combos_from_key": async (page) => {
+    await combos(page, four);
+    await key(page, 3).click();
+    await button(page, "＋ 同時押し").click();
+    await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+  },
+  // Space held on the keyboard in use: Numbers for as long
+  "11_layer_held_3d": async (page) => {
+    await combos(page, four);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.down("Space");
+    await shows(page, "02 Numbers");
+  },
+  "11_layer_held_2d": async (page) => {
+    await flat(page);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.down("Enter");
+    await shows(page, "03 Symbols");
+  },
+  // One key for English and one for Japanese
+  "12_languages_key": async (page) => {
+    await languages(page);
+    await key(page, 35).click();
+    await press(page, "Escape");
+    await page.locator(".presets summary").click();
+  },
+  "12_languages_combo": async (page) => {
+    await languages(page);
+    await joined(page, 12, 13).click();
+    await page.locator(".presets summary").click();
+  },
+  // Over the air: the demo, a real keyboard with no cable, and an edit on it
+  "13_wireless_demo": async (page) => {
+    await page.locator(".device").click();
+    await button(page, "無線").click();
+    await page.locator(".device .wire", { hasText: "無線" }).waitFor();
+  },
+  "13_wireless_real_panel": (page) => air(page),
+  "13_wireless_real_update": async (page) => {
+    await air(page);
+    await page.locator(".firmware").evaluate(toTop);
+  },
+  "13_wireless_real_keymap": async (page) => {
+    await air(page);
+    await key(page, 12).click();
+    await key(page, 13).click({ modifiers: ["Shift"] });
+    await press(page, "Escape");
+    await preset(page, "かな入力にする");
+    await key(page, 14).click();
+    await press(page, "Meta+Shift+Digit4");
+    await saved(page);
+  },
 };
+async function combos(page, list) {
+  await importSettings(page, core, withCombos(core, list));
+  await page.locator(".commit .primary").click();
+  await saved(page);
+  await page.mouse.move(0, 0);
+}
+const flat = (page) => page.locator(".camera").getByText("2D").click();
+// Eisu and Kana under the thumbs, and as combos of either hand
+async function languages(page) {
+  const s = withCombos(core, [["Eisu", 12, 13], ["Kana", 16, 17]]);
+  s.layers[0][35].tap = "Eisu";
+  s.layers[0][36].tap = "Kana";
+  await importSettings(page, core, s);
+  await page.locator(".commit .primary").click();
+  await saved(page);
+}
+async function air(page) {
+  await page.evaluate(() => Object.assign(window.board, { plugged: false, paired: true }));
+  await page.locator(".device").click();
+  await button(page, "無線（Bluetooth）で探してつなぐ").click();
+  await page.locator(".joining").getByText("無線でつながっています").waitFor();
+}
 async function drum(page) {
   await page.locator(".accessories button").first().click();
   await button(page, "弾いてみる").click();
@@ -139,10 +283,11 @@ async function ball(page) {
 }
 async function join(page) {
   await page.locator(".device").click();
-  await page.locator(".joining button").click();
-  await page.locator(".joining").waitFor({ state: "detached" });
+  await button(page, "お手元の Omnis をつなぐ").click();
+  await page.locator(".joining").getByText("USB でつながっています").waitFor();
 }
 
+const core = (await runnerImport(path.join(webDir, "../../packages/core/src/index.ts"), { root: webDir, configFile: false, logLevel: "silent" })).module;
 const server = await serve();
 const browser = await chromium.launch({ headless: true, args: process.platform === "darwin" ? ["--enable-gpu"] : [] });
 try {
@@ -154,6 +299,7 @@ try {
       await page.addInitScript(() => {
         delete Navigator.prototype.hid;
         delete Navigator.prototype.usb;
+        delete Navigator.prototype.bluetooth;
       });
     await page.goto(`${server.url}/?theme=${name.includes("dark") ? "dark" : "light"}&case=${name.includes("offwhite") ? "offwhite" : "charcoal"}`);
     await page.locator('[data-ready="3d"][data-loading="false"]').waitFor();

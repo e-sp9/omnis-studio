@@ -1,8 +1,10 @@
 import { blockText, crc32, faults, initial, links, rollback, updateBlock, writing, PROFILES, type Cause, type Device, type OmnisTransport, type Profile, type Snapshot, type Update } from "./transport";
-import { PROTOCOL, profileOrders, services, u32, type Info } from "./custom";
+import { diff } from "./changes";
+import { decodeLive, PROTOCOL, profileOrders, services, still, u32, type Info, type Live } from "./custom";
 import { DFU, Dfu, type UsbApi, type UsbPort } from "./dfu";
-import { COLS, Keyboard, LAYERS, OMNIS, ROWS, sideMarker, speaks, Talk, VIAL, vialMarker, type Held, type HidApi, type HidPort } from "./hid";
+import { COLS, GONE, Keyboard, LAYERS, OMNIS, ROWS, sideMarker, speaks, Talk, VIAL, vialMarker, type Held, type HidApi, type HidPort } from "./hid";
 import { defaults, type Settings } from "./settings";
+import { isOwed, type Owed } from "./sync";
 
 // Firmware for both hands, from a published release
 export type FirmwareFiles = { version: string; left: Uint8Array; right: Uint8Array };
@@ -12,33 +14,86 @@ export type Memory = { get(): Settings | undefined; set(s: Settings): void };
 const text = {
   unready: "この Omnis のファームウェアは、Studio からの設定変更にまだ対応していません。",
   stranger: "選んだ機器は Omnis ではありません。",
+  same: "無線でつながっている Omnis が選ばれました。左手を USB ケーブルでつなぎ、もう一度選んでください。",
   busy: "キーボードを開けませんでした。ほかのタブやアプリが使っていないか確かめてください。",
   offline: "キーボードにつながっていないため、変更できません。つなぎ直してから、もう一度試してください。",
   updating: "ファームウェアの更新中は変更できません。更新が終わってから、もう一度試してください。",
+  moved: "キーボードとのつなぎ方が替わったため、途中でやめました。もう一度試してください。",
+  other: "書き込みが途中で切れた Omnis とは設定が違うため、つなぎませんでした。",
+  missing: "選んだ Omnis につなげませんでした。書き込みの残りは、この画面に残しています。ケーブルか Bluetooth の接続を確かめて、もう一度つないでください。",
+  several: "使える Omnis が 2 台以上あり、どれを選んだのか分かりませんでした。つなぐ 1 台だけを残して、もう一度つないでください。",
 };
+// A write was cut off, and this is not the keyboard it was for, as far as its
+// settings tell. Nothing was written to it. `ports`: which one it is, closed
+// again. Whoever says that it will do means this one (see `connect`).
+export class OtherKeyboard extends Error {
+  constructor(message: string, readonly ports: readonly HidPort[]) {
+    super(message);
+  }
+}
 const isOmnis = (p: HidPort) => p.productName.startsWith("Omnis");
-// Both interfaces are there
-const whole = (ports: HidPort[]) => ports.some((p) => speaks(p, VIAL)) && ports.some((p) => speaks(p, OMNIS));
 const sameDevice = (a: HidPort, b: HidPort) => a.vendorId === b.vendorId && a.productId === b.productId && a.productName === b.productName;
+// The ways to a keyboard, each with both interfaces: two devices over the
+// cable, one with both over Bluetooth. A keyboard can be there both ways.
+function ways(ports: HidPort[]): [vial: HidPort, side: HidPort][] {
+  const both = ports.filter((p) => speaks(p, VIAL) && speaks(p, OMNIS));
+  const rest = ports.filter((p) => !both.includes(p));
+  const sides = rest.filter((p) => speaks(p, OMNIS));
+  return [
+    ...both.map((p): [HidPort, HidPort] => [p, p]),
+    ...rest.filter((p) => speaks(p, VIAL)).flatMap((vial): [HidPort, HidPort][] => {
+      const at = sides.findIndex((p) => sameDevice(p, vial));
+      return at < 0 ? [] : [[vial, ...sides.splice(at, 1)] as [HidPort, HidPort]];
+    }),
+  ];
+}
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One report to the right hand: where the bytes go, then the bytes
 const PIECE = 25;
 const states = ["空き", "登録済み", "接続中", "ペアリング待ち"] as const;
 
-type Link = { ports: HidPort[]; talks: Talk[]; keyboard: Keyboard };
+// `live`: what it said is pressed, last of all. `held`: read already
+type Meeting = { ports: HidPort[]; talks: Talk[]; keyboard: Keyboard; live: Live; held?: Held };
+type Link = Meeting & { info: Info };
+// Which keyboard will do. `cable`: not one on the air. `same`: only the one in
+// use now, on another way. `asked`: someone chose it. `only`: the one that was
+// found, whatever else is there. `any`: also one that a write was not cut off
+// on, while there is such a write (see `owed`).
+type Wish = { cable?: boolean; same?: boolean; asked?: boolean; only?: boolean; any?: boolean };
+// Every connection of this page has a number of its own
+let sessions = 0;
 type Work = { files: FirmwareFiles; usb: UsbPort; dfu: Dfu | null; kept: Settings | null };
 
-// A real keyboard: Vial and the Omnis reports over WebHID, and firmware for
-// the left hand over WebUSB. Everything goes through one queue.
+// A real keyboard: Vial and the Omnis reports over WebHID, with a cable or
+// over Bluetooth, and firmware for the left hand over WebUSB. Everything goes
+// through one queue.
 export class WebOmnisTransport implements OmnisTransport {
   // Reads all of it again first if the write before this one went wrong
   readonly writeTimeoutMs = 20000;
   private state: Snapshot;
   private listeners = new Set<() => void>();
   private link: Link | null = null;
+  // Being opened, and not in use yet
+  private meeting: Meeting | null = null;
+  private pressed: Live = still;
+  private watchers = new Set<() => void>();
   private chosen: HidPort | null = null;
   // Any this page may use is opened once it is plugged in (see `expect`)
-  private expected = false;
+  private expected: "any" | "cable" | null = null;
+  // The other way this page has to a keyboard (see `pairWith`)
+  private partner: WebOmnisTransport | null = null;
+  // In use until the partner took over, so it may be wanted again
+  protected spare = false;
+  // Not the keyboard in use, or not the one that is waited for: only opened
+  // when it is asked for
+  protected others = new WeakSet<HidPort>();
+  // One more each time it is let go of: what was under way by then ends there,
+  // at the first step after whatever it waits for
+  private round = 0;
+  // What the page still has for a keyboard that a write was cut off on. Until
+  // that is written, no other one is used without a word: reading it would take
+  // the place of what is known of the first.
+  owed: () => Owed | null = () => null;
   // What the keyboard is known to hold; null after a write that did not end well
   private held: Held | null = null;
   private last: Promise<unknown> = Promise.resolve();
@@ -57,12 +112,15 @@ export class WebOmnisTransport implements OmnisTransport {
       device: { ...initial, link: "未接続", left: 0, right: 0, profiles: Array.from({ length: PROFILES }, () => ({ name: "", state: "空き" as const })) },
       settings: defaults(),
       update: { stage: "check", progress: 0, reason: "", slot: "A", version, target: version },
+      session: 0,
     };
-    api.hid?.addEventListener("disconnect", ({ device }) => this.link?.ports.includes(device) && this.lost());
-    api.hid?.addEventListener("connect", ({ device }) => {
-      // Plugged in again, or back after an update
-      if (!this.link && (this.expected || (this.chosen && sameDevice(device, this.chosen)))) void this.again();
+    api.hid?.addEventListener("disconnect", ({ device }) => {
+      if (this.meeting?.ports.includes(device)) void this.leave(this.meeting);
+      if (this.link?.ports.includes(device)) this.lost();
     });
+    // Plugged in again, or back after an update; or the cable has come to one
+    // that is connected over Bluetooth
+    api.hid?.addEventListener("connect", () => void this.again());
   }
   snapshot = () => this.state;
   subscribe = (cb: () => void) => {
@@ -71,6 +129,21 @@ export class WebOmnisTransport implements OmnisTransport {
       this.listeners.delete(cb);
     };
   };
+  live = () => this.pressed;
+  subscribeLive = (cb: () => void) => {
+    this.watchers.add(cb);
+    return () => {
+      this.watchers.delete(cb);
+    };
+  };
+  private feel(pressed: Live) {
+    if (pressed === this.pressed) return;
+    this.pressed = pressed;
+    this.watchers.forEach((cb) => cb());
+  }
+  private get wireless() {
+    return !!this.link?.info.wireless;
+  }
   private publish(patch: Partial<Snapshot>) {
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((cb) => cb());
@@ -81,65 +154,267 @@ export class WebOmnisTransport implements OmnisTransport {
     return next;
   }
 
-  // Asks which keyboard to use, unless this page may use one already
-  async connect(ask = true) {
+  // The two ways a page has: whichever is in use, it is only one of them. A
+  // cable takes over from the air by itself when it leads to the same keyboard.
+  pairWith(partner: WebOmnisTransport) {
+    this.partner = partner;
+    partner.partner = this;
+  }
+  // The connection there is, on either way
+  private get current() {
+    return this.link ?? this.partner?.link ?? null;
+  }
+  // Asks which keyboard to use, unless this page may use one already. With
+  // `cable`, or while it is connected over Bluetooth, this is about the cable.
+  // Throws `OtherKeyboard` for one that is not `owed` anything while another
+  // one is. With that as `chosen` it will do after all: that very one, and no
+  // other in its place when it is gone by then.
+  async connect(ask = true, cable = false, chosen: OtherKeyboard | null = null) {
     const { hid } = this.api;
     if (!hid) throw Error("このブラウザでは実機に接続できません。");
-    if (this.link) return true;
-    let found = await this.known();
-    if (!whole(found)) found = ask ? await hid.requestDevice({ filters: [VIAL, OMNIS] }) : [];
-    if (!found.length) return false;
-    await this.queue(() => this.open(found));
+    if (chosen) return this.accept([...chosen.ports], cable);
+    if (this.link && !(ask && this.wireless)) return true;
+    const wish = { cable: cable || !!this.link, asked: true };
+    const { round } = this;
+    // The browser shows its list only for a few seconds after the click
+    const known = await (ask ? Promise.race([this.known(), wait(2500).then((): HidPort[] => [])]) : this.known());
+    // Let go of meanwhile
+    if (round !== this.round) return false;
+    let other: unknown = null;
+    if (ways(known).length) {
+      try {
+        await this.take(known, wish, round);
+        return true;
+      } catch (e) {
+        // None of these is on a cable, or the one that is waited for: the list
+        // may have one that is
+        if (e instanceof OtherKeyboard) other = e;
+        if (!ask || !(wish.cable || other) || round !== this.round) throw e;
+      }
+    }
+    const found = ask
+      ? await hid.requestDevice({ filters: [VIAL, OMNIS] }).catch((e: unknown) => {
+          if (!other) throw e;
+          // Too long after the click there is no list any more. Then it can only
+          // be about the one that is there. Otherwise one was chosen, and that
+          // one is out of reach.
+          if (!(e instanceof Error && e.name === "SecurityError")) throw Error(text.missing);
+          throw ways(known).length > 1 ? Error(text.several) : other;
+        })
+      : [];
+    if (!found.length || round !== this.round) return false;
+    await this.take(found, { ...wish, only: true }, round);
+    return true;
+  }
+  private async accept(ports: HidPort[], cable: boolean) {
+    if (this.link?.ports.some((p) => ports.includes(p))) return true;
+    const { round } = this;
+    try {
+      await this.take(ports, { cable, asked: true, only: true, any: true }, round);
+    } catch {
+      if (round !== this.round) return false;
+      throw Error(text.missing);
+    }
     return true;
   }
   // It was not there: open it by itself when it is, like one that went away
   expect() {
-    this.expected = true;
+    this.waitFor("any");
+    this.partner?.standIn();
   }
-  private known = async () => ((await this.api.hid?.getDevices()) ?? []).filter(isOmnis);
+  private waitFor(what: "any" | "cable") {
+    this.expected = what;
+    this.look();
+  }
+  // Whether it is found again without anyone choosing it
+  get returns() {
+    return true;
+  }
+  // WebHID says by itself when something is plugged in
+  protected look() {
+    void this.again();
+  }
+  protected found() {}
+  // Whether this way can be a cable at all
+  protected readonly wires: boolean = true;
+  // The partner's keyboard went away, and this way may lead to it as well
+  protected standIn() {
+    this.waitFor(this.spare ? "any" : "cable");
+  }
+  // Not those in use already
+  private known = async () => ((await this.api.hid?.getDevices()) ?? []).filter((p) => isOmnis(p) && !this.link?.ports.includes(p));
+  // What may be opened now without being asked for
+  private get due(): Wish | null {
+    if (this.current) return this.wires && this.current.info.wireless ? { cable: true, same: true } : null;
+    return this.expected || this.chosen ? { cable: this.expected === "cable" } : null;
+  }
   // The two interfaces of one keyboard arrive one after the other
   private async again() {
+    const { round } = this;
+    if (!this.due) return;
     const ports = await this.known().catch(() => []);
-    if (this.link || !whole(ports)) return;
-    await this.queue(async () => {
-      if (!this.link) await this.open(ports);
-    }).catch(() => {});
+    if (round !== this.round || !this.due || !ways(ports).length) return;
+    await this.take(ports, null, round).catch(() => {});
   }
-  private async open(found: HidPort[]) {
+  // In its turn, and in that of the partner when it is the one in use: a write
+  // that is on its way comes to its end first, on the way it was made for.
+  // `wish`: null for whatever is due by then
+  private take(found: HidPort[], wish: Wish | null, round: number) {
+    return this.queue(async () => {
+      const run = async () => {
+        if (round !== this.round) throw Error(GONE);
+        const now = wish ?? this.due;
+        if (now) await this.open(found, now, round);
+      };
+      await (this.partner?.link ? this.partner.queue(run) : run());
+    });
+  }
+  // The first way that answers, or better, the one over the cable: it is the
+  // faster one, and only it can update. What is in use now stays until then.
+  private async open(found: HidPort[], { cable = false, same = false, asked = false, only = false, any = false }: Wish = {}, round = this.round) {
     if (!found.some(isOmnis)) throw Error(text.stranger);
+    // Let go of while it was waiting: nothing else is opened from here on
+    const on = () => {
+      if (round !== this.round) throw Error(GONE);
+    };
     // The browser may hand over only the interface that matched
-    const all = [...new Set([...found.filter(isOmnis), ...(await this.known())])];
-    const vial = all.find((p) => speaks(p, VIAL));
-    const side = vial && all.find((p) => speaks(p, OMNIS) && sameDevice(p, vial));
-    if (!vial || !side) throw Error(text.unready);
-    const talks = [...new Set([vial, side])].map((p) => new Talk(p, p === vial ? vialMarker : sideMarker, this.options.timeoutMs));
-    const keyboard = new Keyboard(talks[0], talks.at(-1)!);
-    const link: Link = { ports: [...new Set([vial, side])], talks, keyboard };
+    const known = only && ways(found).length ? [] : await this.known();
+    on();
+    const old = this.link;
+    const own = found.filter((p) => isOmnis(p) && !old?.ports.includes(p));
+    const there = ways(only ? this.whole(own, known) : [...new Set([...own, ...known])]);
+    const list = there.filter(([vial]) => asked || !this.others.has(vial));
+    // Looking for it may have connected those that are not wanted, too
+    await Promise.all(there.filter((way) => !list.includes(way)).flat().map((p) => p.close().catch(() => {})));
+    on();
+    if (!list.length) throw Error(old ? text.same : text.unready);
+    let next: Link | null = null;
+    let link: Link | null = null;
+    let problem: unknown;
+    const miss = (e: unknown) => void (problem = e instanceof OtherKeyboard ? e : (problem ?? e));
     try {
-      await Promise.all(talks.map((t) => t.open())).catch(() => {
-        throw Error(text.busy);
-      });
-      this.link = link;
-      this.chosen = vial;
-      this.expected = false;
-      if (!(await keyboard.greets())) throw Error(text.unready);
-      const info = await keyboard.info();
-      if (info.protocol !== PROTOCOL || info.layers !== LAYERS || info.rows !== ROWS || info.cols !== COLS) throw Error(text.unready);
-      this.held = await keyboard.load(this.options.memory?.get());
-      this.show(info);
+      for (const way of list) {
+        link = (await this.meet(way).catch(miss)) ?? null;
+        on();
+        if (!link) continue;
+        const wired = !link.info.wireless;
+        const twin = wired && !!this.current && (await this.alike(link));
+        on();
+        // Another one on a cable will do when it was asked for
+        const fits = wired ? twin || (!same && !(next && !next.info.wireless)) : !cable && !next;
+        const better = fits && (twin || any || (await this.awaited(link).catch(miss)) === true);
+        on();
+        await this.leave(better ? next : link);
+        if (better) next = link;
+        link = null;
+        if (better && wired && (twin || !this.current)) break;
+      }
+      if (!next) throw problem ?? Error(text.same);
+      const held = next.held ?? (await next.keyboard.load(this.options.memory?.get()));
+      await next.keyboard.watch();
+      // Let go of while it was read
+      on();
+      this.link = next;
+      this.held = held;
     } catch (e) {
-      this.link = null;
-      this.held = null;
-      await Promise.all(talks.map((t) => t.close()));
+      await Promise.all([this.leave(next), this.leave(link)]);
+      throw e;
+    } finally {
+      this.meeting = null;
+    }
+    [this.chosen] = next.ports;
+    for (const p of next.ports) this.others.delete(p);
+    this.expected = null;
+    this.spare = false;
+    this.found();
+    this.feel(next.live);
+    this.show(next.info, { session: ++sessions });
+    this.watch();
+    // (At once: the partner may be about to do the same)
+    await Promise.all([this.partner?.giveWay(), this.leave(old)]);
+    if (next.info.wireless) void this.partner?.again();
+  }
+  // The one that was chosen, with its other interface if that is missing. With
+  // several of those nobody can tell which one belongs to it.
+  private whole(own: HidPort[], known: HidPort[]) {
+    const [one] = own;
+    if (!one || ways(own).length) return own;
+    const missing = speaks(one, VIAL) ? OMNIS : VIAL;
+    const rest = known.filter((p) => !own.includes(p) && speaks(p, missing) && !speaks(p, missing === VIAL ? OMNIS : VIAL) && sameDevice(p, one));
+    if (rest.length > 1) throw Error(text.several);
+    return [...own, ...rest];
+  }
+  // Whether this is the keyboard in use, on another way. WebHID knows no serial
+  // number, so it has to hold the same settings, to the last byte, and to say the
+  // same of its firmware and of its Bluetooth destinations. The one in use is
+  // read as well, last of all: what it held when it was connected may have been
+  // changed since, over another connection. (`take` has seen to it that nothing
+  // else is said to it meanwhile. What it is known to hold stays as it is: that
+  // is what the screen shows, and what the next write goes out from.)
+  private async alike(link: Link) {
+    const from = this.link ? this : this.partner!;
+    const { keyboard } = from.link!;
+    const last = from.held?.settings;
+    const all = async (k: Keyboard) => {
+      const held = await k.load(last ?? from.options.memory?.get(), true);
+      const { version, slot, profile, profiles } = await k.info();
+      return { held, print: [held.print, version, slot, profile, ...profiles].join() };
+    };
+    // (Nobody can tell without an answer)
+    const there = await all(link.keyboard).catch(() => null);
+    const here = there && (await all(keyboard).catch(() => null));
+    if (here && here.print === there.print) {
+      link.held = there.held;
+      return true;
+    }
+    // The one in use may have gone away meanwhile: then what it held last counts
+    if (there && (here || (last && diff(last, there.held.settings).length))) for (const p of link.ports) this.others.add(p);
+    return false;
+  }
+  // Whether this can be the keyboard that is waited for, if there is one (see
+  // `owed`). One that restarts into new firmware comes back with no settings.
+  private async awaited(link: Link) {
+    const first = this.restarting ? null : this.owed();
+    if (!first) return true;
+    const { settings } = (link.held = await link.keyboard.load(first.device));
+    // A write that ended well by now has nothing left
+    const owed = this.owed();
+    if (!owed || isOwed(owed, settings)) return true;
+    for (const p of link.ports) this.others.add(p);
+    throw new OtherKeyboard(text.other, link.ports);
+  }
+  private async meet([vial, side]: [HidPort, HidPort]): Promise<Link> {
+    const { timeoutMs } = this.options;
+    const talks = [
+      new Talk(vial, VIAL, vialMarker, timeoutMs),
+      new Talk(side, OMNIS, sideMarker, timeoutMs, (report) => {
+        // Also what comes before it is in use: nobody says it again
+        link.live = decodeLive(report);
+        if (this.link === link) this.feel(link.live);
+      }),
+    ];
+    const link: Meeting = { ports: [...new Set([vial, side])], talks, keyboard: new Keyboard(talks[0], talks[1]), live: still };
+    this.meeting = link;
+    try {
+      for (const t of talks)
+        await t.open().catch(() => {
+          throw Error(text.busy);
+        });
+      if (!(await link.keyboard.greets())) throw Error(text.unready);
+      const info = await link.keyboard.info();
+      if (info.protocol !== PROTOCOL || info.layers !== LAYERS || info.rows !== ROWS || info.cols !== COLS) throw Error(text.unready);
+      return Object.assign(link, { info });
+    } catch (e) {
+      await this.leave(link);
       throw e;
     }
-    this.watch();
   }
+  private leave = async (link: Pick<Link, "talks"> | null) => void (await Promise.all(link?.talks.map((t) => t.close()) ?? []));
   private show(info: Info, patch: Partial<Snapshot> = {}) {
     const settings = this.held?.settings ?? this.state.settings;
     const { update } = this.state;
     const device: Device = {
-      link: info.right ? links[0] : "USB",
+      link: info.wireless ? "BLE" : info.right ? links[0] : "USB",
       left: info.millivolts[0],
       right: info.right ? info.millivolts[1] : 0,
       type: settings.power.battery,
@@ -168,19 +443,37 @@ export class WebOmnisTransport implements OmnisTransport {
     }, pairing ? pollMs / 15 : pollMs);
   }
   private lost() {
-    const talks = this.link?.talks ?? [];
+    void this.leave(this.link);
+    this.drop();
+    // The cable came out, and it may still be there over Bluetooth
+    if (this.restarting) void this.again();
+    else this.expect();
+  }
+  // Nothing is in use any more
+  private drop() {
     this.link = null;
     this.held = null;
     clearTimeout(this.timer);
-    for (const t of talks) void t.close();
+    this.feel(still);
     const device: Device = { ...this.state.device, link: "未接続" };
     if (writing(this.state.update.stage) && !this.restarting) this.fail(blockText["no-usb"], "no-usb", device);
     else this.publish({ device });
   }
+  // Lets go of it, and stops looking for one
   async disconnect() {
+    this.round++;
     this.chosen = null;
-    this.expected = false;
-    if (this.link) this.lost();
+    this.expected = null;
+    this.spare = false;
+    const { link, meeting } = this;
+    if (link) this.drop();
+    await Promise.all([this.leave(link), this.leave(meeting)]);
+  }
+  // The partner is in use now. This way is good for another time.
+  private async giveWay() {
+    const spare = this.spare || !!this.chosen;
+    await this.disconnect();
+    this.spare = spare;
   }
 
   private online() {
@@ -190,12 +483,18 @@ export class WebOmnisTransport implements OmnisTransport {
   private idle() {
     if (writing(this.state.update.stage)) throw Error(text.updating);
   }
+  // What was asked for on one connection is not done on the next: that may be
+  // another keyboard, and what it holds has to be read and shown first
+  private bound(session: number) {
+    if (this.link && session !== this.state.session) throw Error(text.moved);
+  }
   async read() {
     this.online();
     return structuredClone(this.state.settings);
   }
-  write(settings: Settings, reread = false) {
+  write(settings: Settings, reread = false, session = this.state.session) {
     return this.queue(() => {
+      this.bound(session);
       this.idle();
       if (reread) this.held = null;
       return this.store(settings);
@@ -211,7 +510,9 @@ export class WebOmnisTransport implements OmnisTransport {
     this.publish({ settings });
   }
   private order(what: keyof typeof profileOrders, i: number) {
+    const { session } = this.state;
     return this.queue(async () => {
+      this.bound(session);
       this.idle();
       const keyboard = this.online();
       await keyboard.order(services.profile, [profileOrders[what], i]);
@@ -226,7 +527,7 @@ export class WebOmnisTransport implements OmnisTransport {
   async prepare() {
     const { usb } = this.api;
     const { files } = this.options;
-    if (!usb || !files || !this.chosen) return false;
+    if (!usb || !files || !this.chosen || this.wireless) return false;
     const { vendorId, productId } = this.chosen;
     let port = (await usb.getDevices()).find((p) => p.vendorId === vendorId && p.productId === productId);
     if (!port) {
@@ -335,7 +636,7 @@ export class WebOmnisTransport implements OmnisTransport {
     for (;;) {
       if (Date.now() >= until) throw Error("更新したあと、左手が戻ってきませんでした。USB ケーブルをつなぎ直してください。");
       const ports = await this.known();
-      if (whole(ports) && (await this.open(ports).then(() => true, () => false))) break;
+      if (ways(ports).length && (await this.open(ports).then(() => true, () => false))) break;
       await wait(this.options.restartMs ? 20 : 500);
     }
     const info = await this.link!.keyboard.info();

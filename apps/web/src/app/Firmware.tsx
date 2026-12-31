@@ -41,6 +41,8 @@ export function Firmware({ st }: { st: Studio }) {
   const running = ui.fwGo && !manual && !rollback && !done;
   const failure = rollbackText(u.cause);
   const ready = linked && !code;
+  // Settings go over the air. The firmware itself needs the cable.
+  const air = linked && device.link === "BLE" && !running;
   const message = restarting
     ? "再起動しています"
     : quiet && linked
@@ -53,6 +55,8 @@ export function Firmware({ st }: { st: Studio }) {
         ? "左手をつなぎ直してください"
         : !linked
           ? "左手を USB でつないでください"
+          : air
+            ? "更新には USB ケーブルを使います"
           : running
             ? step >= 2
               ? "右手へ無線で転送しています"
@@ -129,6 +133,21 @@ export function Firmware({ st }: { st: Studio }) {
         <button className="primary" disabled={st.joining} onClick={act.connect}>
           {real ? "Omnis をつなぐ" : "デモ機を接続"}
         </button>
+      ) : air ? (
+        <>
+          <p>キー配置や感度の変更は無線のまま反映されます。ファームウェア本体の更新を行うときだけ、左手を USB ケーブルでつないでください。</p>
+          {!real ? (
+            <button className="capture" onClick={() => demo.simulateWay("USB + BLE")}>
+              USB ケーブルをつなぐ（デモ）
+            </button>
+          ) : (
+            st.supported.hid && (
+              <button className="capture" disabled={st.joining} onClick={() => act.connectReal("hid", true)}>
+                USB でつなぐ
+              </button>
+            )
+          )}
+        </>
       ) : done ? null : code ? (
         <p role="alert">{blockText(code, device)}</p>
       ) : manual ? (

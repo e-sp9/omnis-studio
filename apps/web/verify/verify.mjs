@@ -23,7 +23,8 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { closeUp, comboRenumbered, connections, cornerPicking, discardAfterTimeout, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
+import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -174,11 +175,21 @@ try {
       await inspect(page, "start", 40);
       if (!quick) {
         await layers(page, "3d");
-        await page.locator(".camera").getByText("立体").click();
-        await inspect(page, "profile", 40);
-        await layers(page, "profile");
-        await page.locator(".camera").getByText("俯瞰").click();
-        await page.locator(".cap").first().waitFor();
+        // What is pressed together, on the drawing with nothing chosen: the
+        // four of the owner, as many as there can be, all of them from one
+        // hand to the other, and those with Space
+        for (const [name, list] of [["four", four], ["crowd", crowd], ["across", across], ...Object.entries(withSpace)]) {
+          await importSettings(page, core, withCombos(core, list));
+          for (const [mode, text] of [["2d", "2D"], ["3d", "立体"]]) {
+            await page.locator(".camera").getByText(text).click();
+            await inspect(page, `${name}-${mode}`, 40);
+            const wrong = await namesAnswer(page);
+            gate(`${width}x${height}-${name}-${mode} each name answers for its own combo`, !wrong.length, { wrong });
+            const labels = await openByName(page, list);
+            // With room to spare each is a button of its own
+            gate(`${width}x${height}-${name}-${mode} names of combos open them`, width < 1440 || !labels.length, { labels });
+          }
+        }
         await page.locator(".theme").click();
         await page.getByRole("button", { name: "OFF-WHITE" }).click();
         await inspect(page, "offwhite-dark", 40);
@@ -195,7 +206,7 @@ try {
       for (const theme of quick || width !== 1440 ? ["light"] : ["light", "dark"]) {
         await check(`${width}x${height} ${state} ${theme}`, { viewport: { width, height } }, async (page) => {
           await open(page, "3d", `?fast=1&theme=${theme}`);
-          await go(page);
+          await go(page, core);
           await inspect(page, `${state}-${theme}`);
         });
       }
@@ -217,16 +228,35 @@ try {
       ]) {
     await check(`${width}x${height} long names and close-ups`, { viewport: { width, height } }, async (page) => {
       await open(page, "3d");
+      const views = [["solid", "立体"], ["flat", "2D"]];
       for (const mode of ["Windows", "Mac"]) {
         await importSettings(page, core, longest(core, mode));
-        for (const [name, view] of [["top", "俯瞰"], ["profile", "立体"], ["flat", "2D"]]) {
+        for (const [name, view] of views) {
           await page.locator(".camera").getByText(view).click();
           await measure(page, `${mode}-${name}`, 40);
         }
       }
+      await importSettings(page, core, withCombos(core, crowd));
+      for (const [name, view] of views) {
+        await page.locator(".camera").getByText(view).click();
+        await measure(page, `crowd-${name}`, 40);
+      }
+      // From hand to hand, and past the wide name on Space: to be read, and
+      // each to be pressed on its own
+      for (const [list, combos] of [["across", across], ...Object.entries(withSpace)]) {
+        await importSettings(page, core, withCombos(core, combos));
+        for (const [name, view] of views) {
+          await page.locator(".camera").getByText(view).click();
+          const { id } = await measure(page, `${list}-${name}`, 40);
+          const wrong = await namesAnswer(page);
+          gate(id + " each name answers for its own combo", !wrong.length, { wrong });
+          await readable(page, id);
+        }
+      }
+      await page.locator(".camera").getByText("立体").click();
       for (const part of ["dial", "ball"]) {
         await page.locator(`.accessories button`)[part === "dial" ? "first" : "last"]().click();
-        await page.locator(".camera").getByText("部位拡大").click();
+        await page.locator(`.board-area[data-detail="${part}"]`).waitFor();
         await measure(page, `close-${part}`);
       }
     });
@@ -235,6 +265,67 @@ try {
     await open(page, "3d");
     await edit(page, core, desktop);
   });
+  // The six points raised on the published studio
+  await check("combos on the drawing, in the list and new in two steps", {}, async (page) => {
+    await open(page, "3d");
+    await combos(page, core);
+  });
+  await check("the keys of a combo given up, and the same ones on another layer", {}, async (page) => {
+    await open(page, "3d");
+    await comboKeys(page, core);
+  });
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }])
+    await check(`${viewport.width} fingers on the drawing, and a window that goes away`, { viewport, hasTouch: true }, async (page) => {
+      await open(page, "3d");
+      await fingers(page, core);
+    });
+  await check("the layer on screen follows the keys that are held", {}, async (page) => {
+    await open(page, "3d");
+    await heldLayers(page, core);
+  });
+  await check("one key for English and one for Japanese", {}, async (page) => {
+    await page.addInitScript({ content: await fakeKeyboard() });
+    await open(page, "3d");
+    await languages(page, core);
+  });
+  await check("two fixed views, whatever is pulled over them", {}, async (page) => {
+    await open(page, "3d");
+    await fixedView(page);
+  });
+  for (const way of ["hid", "bluetooth"])
+    await check(`a real keyboard without a cable: ${way === "hid" ? "WebHID" : "Web Bluetooth"}`, {}, async (page) => {
+      await page.addInitScript({ content: await fakeKeyboard() });
+      await open(page, "3d");
+      await wireless(page, core, way);
+    });
+  for (const [name, run] of Object.entries({
+    "another one on a cable, over WebHID": (page) => anotherKeyboard(page, core, "hid"),
+    "another one on a cable, over Web Bluetooth": (page) => anotherKeyboard(page, core, "bluetooth"),
+    "its cable in the middle of several changes": (page) => cableInTheMiddle(page, core),
+    "a write cut off, let go of, and found on either way": (page) => recovers(page, core, (state) => inspect(page, state, 40)),
+    "a write cut off, and the demo after all": (page) => givesUp(page, core),
+    "let go of on the air, for good": (page) => letsGo(page),
+    "back in reach after the page was loaded again": (page) => backInReach(page, core, (state) => inspect(page, state, 40)),
+    "the cable is asked for, over WebHID": (page) => cableAsked(page, core, "hid"),
+    "the cable is asked for, over Web Bluetooth": (page) => cableAsked(page, core, "bluetooth"),
+    "keys held while it is connected and a layer is chosen": (page) => heldOnTheKeyboard(page),
+    "a write that fails after it was given up on": (page) => failsLate(page, core),
+    "another one on a cable that holds what it held before, over WebHID": (page) => changedMeanwhile(page, core, "hid"),
+    "another one on a cable that holds what it held before, over Web Bluetooth": (page) => changedMeanwhile(page, core, "bluetooth"),
+    "another one is there while a write is cut off, over WebHID": (page) => anotherMeanwhile(page, core, "hid"),
+    "another one is there while a write is cut off, over Web Bluetooth": (page) => anotherMeanwhile(page, core, "bluetooth"),
+    "another one is chosen while a write is cut off": (page) => anotherChosen(page, core, (state) => inspect(page, state, 40)),
+    "chosen on the air while another one is on a cable, and a write is cut off": (page) => chosenAmongTwo(page, core, "air"),
+    "chosen on a cable while another one is listed first, and a write is cut off": (page) => chosenAmongTwo(page, core, "cable"),
+    "chosen on the air and gone again, while another one is on a cable": (page) => chosenAndNotUsed(page, core, "air", (state) => inspect(page, state, 40)),
+    "chosen on a cable and gone again, while another one is listed first": (page) => chosenAndNotUsed(page, core, "cable", (state) => inspect(page, state, 40)),
+    "let go of while the list of keyboards comes late": (page) => listComesLate(page, core),
+  }))
+    await check(`a real keyboard: ${name}`, {}, async (page) => {
+      await page.addInitScript({ content: await fakeKeyboard() });
+      await open(page, "3d");
+      await run(page);
+    });
   if (!quick) {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} keyboard navigation`, { viewport }, async (page) => {
@@ -253,7 +344,7 @@ try {
       });
       await check(`${viewport.width} arrows reach all 42 targets and return`, { viewport }, async (page) => {
         await open(page, "3d");
-        for (const mode of ["俯瞰", "立体", "2D"]) {
+        for (const mode of ["立体", "2D"]) {
           await page.locator(".camera").getByText(mode).click();
           await traverseBoard(page);
         }
@@ -398,8 +489,7 @@ try {
     });
     await check("unsupported browser", {}, async (page) => {
       await page.addInitScript(() => {
-        delete Navigator.prototype.hid;
-        delete Navigator.prototype.usb;
+        for (const api of ["hid", "usb", "bluetooth"]) delete Navigator.prototype[api];
       });
       await open(page, "3d");
       await page.locator("footer [role=status]").filter({ hasText: "このブラウザでは Omnis をつなげません" }).waitFor();
@@ -408,7 +498,7 @@ try {
       await inspect(page, "unsupported", 40);
       await page.locator(".device").click();
       await page.locator(".joining").getByText("パソコンの Chrome か Edge で開いてください").waitFor();
-      assert.equal(await page.getByRole("button", { name: "お手元の Omnis をつなぐ" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: /つなぐ$/ }).filter({ hasNotText: "デモ" }).count(), 0);
     });
     await check("unwritten changes across tabs", {}, async (page) => {
       await open(page, "3d");
@@ -548,6 +638,36 @@ async function measure(page, state, legends = null) {
   );
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   return { id, screen };
+}
+
+// What is printed on the keys, with the lines that run between them: all of a
+// drawing that may be wider than the window, and below its edge
+async function readable(page, id) {
+  const board = page.locator(".board-scroll");
+  const rows = [];
+  // A piece at a time, each with a part of the one before. The bar at the
+  // bottom of the window covers some of it. False when there is no more.
+  const down = (n) =>
+    board.evaluate((el, n) => {
+      const { top, height } = el.getBoundingClientRect();
+      const before = scrollY;
+      scrollTo(0, top + scrollY - innerHeight * 0.2 + Math.min(n * innerHeight * 0.4, Math.max(0, height - innerHeight * 0.4)));
+      return !n || scrollY > before + 1;
+    }, n);
+  const across = (n) =>
+    board.evaluate((el, n) => {
+      const before = el.scrollLeft;
+      el.scrollLeft = n * el.clientWidth * 0.6;
+      return (!n || el.scrollLeft > before + 1) && new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+    }, n);
+  for (let y = 0; await down(y); y++)
+    for (let x = 0; await across(x); x++) rows.push(...(await contrast(page)).filter((r) => r.key !== undefined));
+  await board.evaluate((el) => (scrollTo(0, 0), (el.scrollLeft = 0)));
+  const issues = rows.filter((r) => r.ratio < r.threshold);
+  // No key is left out that has something printed on it
+  const all = await page.locator(".cap").evaluateAll((els) => els.filter((el) => el.querySelector(".legend")?.textContent.trim()).map((el) => el.dataset.key));
+  const missing = all.filter((key) => !rows.some((r) => r.key === key));
+  gate(id + " WCAG AA on the keys", !issues.length && all.length > 30 && !missing.length, { keys: all.length, missing, lines: rows.length, minimum: +Math.min(...rows.map((r) => r.ratio)).toFixed(2), issues });
 }
 
 async function inspect(page, state, legends = null) {
