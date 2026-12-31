@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers, sleepsAfterHalfAnHour } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -320,6 +320,13 @@ try {
     "chosen on the air and gone again, while another one is on a cable": (page) => chosenAndNotUsed(page, core, "air", (state) => inspect(page, state, 40)),
     "chosen on a cable and gone again, while another one is listed first": (page) => chosenAndNotUsed(page, core, "cable", (state) => inspect(page, state, 40)),
     "let go of while the list of keyboards comes late": (page) => listComesLate(page, core),
+    "one that is alike on a cable, over WebHID": (page) => alikeOnACable(page, core, "hid"),
+    "one that is alike on a cable, over Web Bluetooth": (page) => alikeOnACable(page, core, "bluetooth"),
+    "one that is alike while a write is cut off, over WebHID": (page) => alikeWhileCutOff(page, core, "hid", (state) => inspect(page, state, 40)),
+    "one that is alike while a write is cut off, over Web Bluetooth": (page) => alikeWhileCutOff(page, core, "bluetooth", (state) => inspect(page, state, 40)),
+    "one that is alike takes over, and a write to it is cut off": (page) => alikeTakesOver(page, core),
+    "chosen over Web Bluetooth, and no other one is opened": (page) => chosenAlone(page, core),
+    "sleeps after 30 minutes, as it was made": (page) => sleepsAfterHalfAnHour(page, core),
   }))
     await check(`a real keyboard: ${name}`, {}, async (page) => {
       await page.addInitScript({ content: await fakeKeyboard() });

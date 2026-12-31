@@ -31,6 +31,7 @@ class Page {
     // Turned down if it is not taken for the one that was written to
     page.t.owed = () => owed(page.s);
     await page.t.connect();
+    // (Without its number: what it holds has to tell, wherever the write ended)
     page.do({ type: "attach", device: await page.t.read() });
     return page;
   }
@@ -268,13 +269,13 @@ describe("the keyboard a write was cut off on (PR #26 review, round 2, Major 1)"
   }, everything());
   // What it may hold other than before, for a write from `from` to `to`
   const loose = (from: Settings, to: Settings | null) =>
-    allUnits.filter((u) => differs(from, far, u) && isOwed({ device: from, tried: to }, applyUnit(from, far, u))).map(unitKey);
+    allUnits.filter((u) => differs(from, far, u) && isOwed({ device: from, tried: to, id: null }, applyUnit(from, far, u), null)).map(unitKey);
   it("is told apart from any other by a single thing the write was not at", () => {
     const base = defaults();
     expect(allUnits.filter((u) => !differs(base, far, u)).map(unitKey)).toEqual([]);
     // Nothing was on its way: it holds what it held
     expect(loose(base, null)).toEqual([]);
-    expect(isOwed({ device: base, tried: null }, defaults())).toBe(true);
+    expect(isOwed({ device: base, tried: null, id: null }, defaults(), null)).toBe(true);
     expect(loose(base, X)).toEqual([`key:0:${F}`, "combo:0"]);
     expect(loose(base, change((s) => (s.layers[0][0].tap = "X")))).toEqual(["key:0:0"]);
     expect(loose(base, change((s) => (s.drum.glideMs = 700)))).toEqual(["drum:glideMs"]);
@@ -290,15 +291,42 @@ describe("the keyboard a write was cut off on (PR #26 review, round 2, Major 1)"
     const from = change((s) => (s.layers[0][0].tap = "Ctrl"));
     const tried = change((s) => (s.mode = "Windows"), from);
     const read = change((s) => (s.layers[0][0].tap = "Primary"), tried);
-    expect(isOwed({ device: from, tried }, read)).toBe(true);
+    expect(isOwed({ device: from, tried, id: null }, read, null)).toBe(true);
   });
   it("is another one when a combo that was read as missing is there", () => {
     const page = sync(initialSync(defaults()), { type: "restore", origin: change((s) => (s.combos[0] = null)), draft: X, base: defaults() });
-    expect(owed(page)).toEqual({ device: page.device, tried: null });
-    expect(isOwed(owed(page)!, defaults())).toBe(false);
-    expect(isOwed(owed(page)!, page.device)).toBe(true);
+    expect(owed(page)).toEqual({ device: page.device, tried: null, id: null });
+    expect(isOwed(owed(page)!, defaults(), null)).toBe(false);
+    expect(isOwed(owed(page)!, page.device, null)).toBe(true);
     // Nothing left to bring back, nobody to wait for
     expect(owed(initialSync(defaults()))).toBeNull();
     expect(owed(sync(initialSync(defaults()), { type: "restore", origin: defaults(), draft: X }))).toBeNull();
+  });
+  it("is known by its number whatever it holds, and no other one is, not even with the same settings", () => {
+    const [a, b] = ["00000000000000a1", "00000000000000b2"];
+    const left = { device: defaults(), tried: X, id: a };
+    expect([isOwed(left, far, a), isOwed(left, X, b), isOwed(left, defaults(), b)]).toEqual([true, false, false]);
+    // One that has none, or nothing is known of the first one's: the settings
+    for (const [id, now] of [[a, null], [null, b], [null, null]] as const)
+      expect([isOwed({ ...left, id }, far, now), isOwed({ ...left, id }, X, now)]).toEqual([false, true]);
+  });
+  it("keeps the number with what is left, across a reload, and only then", () => {
+    const id = "00000000000000a1";
+    let s = sync(initialSync(defaults(), "batch"), { type: "attach", device: defaults(), id });
+    s = sync(s, { type: "edit", draft: X });
+    expect([s.id, cut(s), owed(s)]).toEqual([id, {}, null]);
+    s = sync(s, { type: "commit" });
+    expect(owed(s)).toEqual({ device: defaults(), tried: X, id });
+    s = sync(s, { type: "detach" });
+    const text = saveDraft(s.device, s.draft, new Date(), cut(s))!;
+    expect(sameDraft(text, s.device, s.draft, cut(s))).toBe(true);
+    expect(sameDraft(text, s.device, s.draft, { ...cut(s), id: "00000000000000b2" })).toBe(false);
+    const r = restoreDraft(text);
+    const again = sync(initialSync(defaults()), { type: "restore", ...(r as { saved: { origin: Settings; draft: Settings } }).saved });
+    expect(owed(again)).toEqual(owed(s));
+    // Saved by a Studio that knew no numbers
+    const { id: _, ...old } = JSON.parse(text);
+    expect(restoreDraft(JSON.stringify(old))).toMatchObject({ ok: true, count: 1 });
+    expect(restoreDraft(JSON.stringify({ ...old, id: "A1" })).ok).toBe(false);
   });
 });

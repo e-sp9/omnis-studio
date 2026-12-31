@@ -123,7 +123,7 @@ export const decodeLive = (r: Uint8Array): Live => ({
   down: keys.flatMap(({ id }) => (r[4 + (id >> 3)] & (1 << (id & 7)) ? [id] : [])),
 });
 
-export const INFO = 18;
+export const INFO = 26;
 export const PROTOCOL = 1;
 export type Info = {
   protocol: number;
@@ -142,7 +142,17 @@ export type Info = {
   profile: number;
   // For each destination: 0 empty, 1 paired, 2 connected, 3 pairing
   profiles: number[];
+  // Which keyboard this is, as 16 hex digits: the start of a SHA-256 over the
+  // number of its chip, so it stays the same and says nothing about the chip.
+  // Null for firmware that leaves these bytes at zero.
+  id: string | null;
 };
+// Whether two of those numbers are of one keyboard. Null when one of them is
+// missing: then only what the keyboards hold can tell.
+export const sameBoard = (a: string | null, b: string | null) => (a && b ? a === b : null);
+const ID = 18;
+const hex = (d: Uint8Array) => (d.some(Boolean) ? [...d].map((b) => b.toString(16).padStart(2, "0")).join("") : null);
+const unhex = (id: string | null) => Array.from({ length: INFO - ID }, (_, i) => (id ? parseInt(id.slice(2 * i, 2 * i + 2), 16) : 0));
 export function decodeInfo(d: Uint8Array): Info {
   const v = new DataView(d.buffer, d.byteOffset);
   return {
@@ -157,7 +167,8 @@ export function decodeInfo(d: Uint8Array): Info {
     millivolts: [v.getUint16(9, true), v.getUint16(11, true)],
     optical: d[13],
     profile: d[14],
-    profiles: [...d.subarray(15, 18)],
+    profiles: [...d.subarray(15, ID)],
+    id: hex(d.subarray(ID, INFO)),
   };
 }
 // How many bytes of an update each hand has stored, and their CRC32
@@ -171,7 +182,7 @@ export function decodeStores(d: Uint8Array) {
 export const infoBytes = (i: Info) =>
   Uint8Array.from([
     i.protocol, i.layers, i.rows, i.cols, ...i.version.split(".").map(Number), Number(i.slot === "B"), flags(i.right, i.wireless),
-    ...i.millivolts.flatMap(u16), i.optical, i.profile, ...i.profiles,
+    ...i.millivolts.flatMap(u16), i.optical, i.profile, ...i.profiles, ...unhex(i.id),
   ]);
 export const u32 = (n: number) => [...u16(n & 0xffff), ...u16(n >>> 16)];
 

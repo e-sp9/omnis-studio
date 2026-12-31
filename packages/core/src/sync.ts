@@ -10,6 +10,7 @@ import {
   unsent,
   type Unit,
 } from "./changes";
+import { sameBoard } from "./custom";
 import type { Settings } from "./settings";
 import { compile } from "./vial";
 
@@ -64,6 +65,8 @@ export type SyncState = {
   origin: Settings;
   // Last contents of the keyboard that a read or a write confirmed
   device: Settings;
+  // Which keyboard that was, if it has a number (see `Info`)
+  id: string | null;
   // What a discard goes back to: `device`, with what a write that was cut off
   // took along put back
   base: Settings;
@@ -110,7 +113,7 @@ export type SyncEvent =
   | { type: "discard" }
   | { type: "mode"; mode: SyncMode }
   | { type: "commit" }
-  | { type: "attach"; device: Settings }
+  | { type: "attach"; device: Settings; id?: string | null }
   | { type: "detach"; reason?: string }
   | { type: "written"; id: number; at: number }
   | { type: "failed"; id: number; reason: string }
@@ -118,8 +121,9 @@ export type SyncEvent =
   | { type: "reset"; settings: Settings }
   // Bring back unwritten edits made against `origin`, without a keyboard
   | ({ type: "restore"; origin: Settings; draft: Settings } & Cut);
-// What a write that may have been cut off adds to unwritten edits
-export type Cut = Partial<{ tried: Settings; base: Settings }>;
+// What a write that may have been cut off adds to unwritten edits, and which
+// keyboard it was for
+export type Cut = Partial<{ tried: Settings; base: Settings; id: string }>;
 
 const UNDO_LIMIT = 50;
 
@@ -132,6 +136,7 @@ export function initialSync(
     attached: false,
     origin: settings,
     device: settings,
+    id: null,
     base: settings,
     draft: settings,
     queue: [],
@@ -170,18 +175,22 @@ function attempt(s: SyncState): Settings | null {
 // report of a write goes out.
 export const cut = (s: SyncState): Cut => {
   const tried = attempt(s);
-  return { ...(tried && { tried }), ...(diff(s.base, s.device).length && { base: s.base }) };
+  const base = diff(s.base, s.device).length ? s.base : null;
+  if (!tried && !base) return {};
+  return { ...(tried && { tried }), ...(base && { base }), ...(s.id && { id: s.id }) };
 };
 
 // What is known of the keyboard that a write was cut off on, and may be without
 // a combo or a macro since: what it held (`device`), and what was on its way
 // there (`tried`), unless that has been read since. Null when nothing is left
 // to bring back.
-export type Owed = { device: Settings; tried: Settings | null };
-export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s) } : null);
-// Whether a keyboard that holds `now` can be that one. Any other one must not
-// use up what is left for it.
-export const isOwed = ({ device, tried }: Owed, now: Settings) => leftBy(device, tried, now);
+export type Owed = { device: Settings; tried: Settings | null; id: string | null };
+export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s), id: s.id } : null);
+// Whether a keyboard that holds `now`, with the number `id`, can be that one.
+// Any other one must not use up what is left for it. The numbers decide when
+// both are known: settings can be changed elsewhere, and two keyboards can hold
+// the same.
+export const isOwed = (left: Owed, now: Settings, id: string | null) => sameBoard(left.id, id) ?? leftBy(left.device, left.tried, now);
 
 // What edits, those on screen or `to`, were made against, for the next time a
 // keyboard is attached
@@ -380,6 +389,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       const next: SyncState = {
         ...initialSync(e.device, s.mode),
         attached: true,
+        id: e.id ?? null,
         base,
         draft,
         tried: guard !== was && now === was ? { ...e.device, feel: { ...e.device.feel, guard } } : null,
@@ -440,7 +450,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     case "reset":
       return { ...initialSync(e.settings, s.mode), seq: s.seq };
     case "restore":
-      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, seq: s.seq };
+      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, id: e.id ?? null, seq: s.seq };
   }
 }
 

@@ -1,7 +1,7 @@
 import { everything } from "./everything";
 import { describe, expect, it } from "vitest";
 import {
-  actions, chord, decode, defaults, diff, encode, extras, isAction, macroSlot, modifiersOf, onceTarget, parseChord,
+  actions, chord, decode, defaults, diff, encode, encodeBlocks, extras, isAction, macroSlot, modifiersOf, onceTarget, parseChord,
   comboAt, restoreDraft, saveDraft, settingsFile, settingsSchema, sync, initialSync, pending, unitKey, allUnits, applyUnit, type Settings,
   face, facing, rotation, upright, TILT, type Pointer,
 } from "./index";
@@ -60,6 +60,15 @@ describe("files of every version", () => {
     const s = settingsSchema.parse(old(count));
     expect(s).toEqual({ ...defaults(), ...extras() });
     expect(s.combos[0]).toEqual({ layer: 0, keys: [13, 16], out: "Lang" });
+  });
+  it("sleeps after 30 minutes at first, as the firmware does, and says so in a file when it does not", () => {
+    expect(defaults().power).toEqual({ battery: "NiMH", sleepMin: 30 });
+    // Block 0x06 of `Config::default()` in firmware/omnis-core/src/config.rs
+    expect([...encodeBlocks(defaults()).power]).toEqual([0, 30]);
+    expect(settingsSchema.parse(old(40)).power.sleepMin).toBe(30);
+    const never = { ...defaults(), power: { ...defaults().power, sleepMin: 0 as const } };
+    expect(JSON.parse(settingsFile(never)).version).toBe(2);
+    expect(decode(settingsFile(never))).toEqual(never);
   });
   it("does not take a damaged file for an old one", () => {
     const short = old(40);

@@ -4,8 +4,8 @@ import { packed, settingsSchema, type Settings } from "./settings";
 import type { Cut } from "./sync";
 
 // Unwritten edits kept across a reload. Only the edits, what they were made
-// against and what a write in between was sending are stored; nothing is sent
-// anywhere.
+// against, what a write in between was sending and which keyboard that was for
+// are stored; nothing is sent anywhere.
 const savedSchema = z.strictObject({
   format: z.literal(1),
   savedAt: z.iso.datetime(),
@@ -13,10 +13,11 @@ const savedSchema = z.strictObject({
   draft: settingsSchema,
   tried: settingsSchema.optional(),
   base: settingsSchema.optional(),
+  id: z.string().regex(/^[0-9a-f]{16}$/).optional(),
 });
 export type Saved = z.infer<typeof savedSchema>;
 
-export function saveDraft(origin: Settings, draft: Settings, now = new Date(), { tried, base }: Cut = {}) {
+export function saveDraft(origin: Settings, draft: Settings, now = new Date(), { tried, base, id }: Cut = {}) {
   if (unsent(origin, draft, tried).length === 0) return null;
   return JSON.stringify({
     format: 1,
@@ -25,6 +26,7 @@ export function saveDraft(origin: Settings, draft: Settings, now = new Date(), {
     draft: packed(draft),
     ...(tried && { tried: packed(tried) }),
     ...(base && { base: packed(base) }),
+    ...(id && { id }),
   });
 }
 
@@ -55,9 +57,9 @@ export function restoreDraft(text: string): Restored {
 // Whether `text` holds these same edits made against the same origin.
 // Restoring and saving again only changes `savedAt`; another tab compares
 // with this to tell a real change from a tab that just opened.
-export function sameDraft(text: string | null, origin: Settings, draft: Settings, { tried, base }: Cut = {}) {
+export function sameDraft(text: string | null, origin: Settings, draft: Settings, { tried, base, id }: Cut = {}) {
   if (text === null) return unsent(origin, draft, tried).length === 0;
   const r = restoreDraft(text);
   const same = (a: Settings | undefined, b: Settings | undefined) => (a && b ? diff(a, b).length === 0 : a === b);
-  return r.ok && same(r.saved.origin, origin) && same(r.saved.draft, draft) && same(r.saved.tried, tried) && same(r.saved.base, base);
+  return r.ok && same(r.saved.origin, origin) && same(r.saved.draft, draft) && same(r.saved.tried, tried) && same(r.saved.base, base) && r.saved.id === id;
 }

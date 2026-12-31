@@ -346,7 +346,7 @@ export function useStudio() {
     if (!sameDraft(store.get("draft"), s.device, s.draft, more)) store.set("draft", saveDraft(s.device, s.draft, new Date(), more));
     // This tab's changes are the saved ones again
     if (uiRef.current.otherTab) setUI({ otherTab: false });
-  }, [s.device, s.draft, s.base, s.tried, s.writing]);
+  }, [s.device, s.id, s.draft, s.base, s.tried, s.writing]);
 
   // Run the write the reducer asked for, then report the result
   useEffect(() => {
@@ -380,7 +380,7 @@ export function useStudio() {
   // its way, that is read first, and what is not written yet waits on top of it.
   useEffect(() => {
     if (!linked || !s.attached || joined.current === snap.session) return;
-    if (!givenUp.current && !s.writing && !s.tried && !diff(s.device, snap.settings).length) joined.current = snap.session;
+    if (!givenUp.current && !s.writing && !s.tried && s.id === snap.device.id && !diff(s.device, snap.settings).length) joined.current = snap.session;
     else {
       moved.current = true;
       dispatch({ type: "detach" });
@@ -392,18 +392,18 @@ export function useStudio() {
   useEffect(() => {
     if (!linked || s.attached || !settled) return;
     let live = true;
-    const { session } = t.snapshot();
+    const { session, device: { id } } = t.snapshot();
     void t.read().then((device) => {
       if (!live) return;
       joined.current = session;
       const mine = sRef.current.draft;
       const rest = givenUp.current && owes() ? owedBy(sRef.current) : null;
-      const anew = rest !== null && !isOwed(rest, device);
+      const anew = rest !== null && !isOwed(rest, device, id);
       givenUp.current = false;
-      const left = moved.current && !anew ? pending(sync(sRef.current, { type: "attach", device })).length : 0;
+      const left = moved.current && !anew ? pending(sync(sRef.current, { type: "attach", device, id })).length : 0;
       moved.current = false;
       if (anew) dispatch({ type: "reset", settings: device });
-      dispatch({ type: "attach", device });
+      dispatch({ type: "attach", device, id });
       if (left) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
       if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
       setUI({ lampAt: Date.now(), other: null });

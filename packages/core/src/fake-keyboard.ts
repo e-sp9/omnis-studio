@@ -17,6 +17,10 @@ const u16le = (d: Uint8Array, at: number) => d[at] | (d[at + 1] << 8);
 const put16 = (d: Uint8Array, at: number, n: number) => d.set([n & 255, n >> 8], at);
 const table = (rows: number) => Array.from({ length: rows }, () => [0, 0, 0, 0, 0]);
 
+// The number it says it has, unless a test gives it another one, or none (null),
+// as older firmware
+export const BOARD = "a1b2c3d4e5f60718";
+
 export class FakeKeyboard {
   keymap = Array.from({ length: LAYERS }, () => Array.from({ length: ROWS }, () => Array<number>(COLS).fill(0)));
   morse = table(limits.multi);
@@ -26,7 +30,7 @@ export class FakeKeyboard {
   records = new Map<number, Uint8Array>();
   info: Info = {
     protocol: 1, layers: LAYERS, rows: ROWS, cols: COLS, version: "0.9.0", slot: "A", right: true, wireless: false,
-    millivolts: [1290, 1240], optical: 1, profile: 0, profiles: [2, 1, 0],
+    millivolts: [1290, 1240], optical: 1, profile: 0, profiles: [2, 1, 0], id: BOARD,
   };
   // Every report that arrived, those of the Omnis interface alone, and what
   // to do to the next answers
@@ -46,8 +50,9 @@ export class FakeKeyboard {
   // An attempt to reach it over GATT while it is away fails at once, or waits
   // for it as browsers do ("deaf": also after it was called off)
   patience: "none" | "waits" | "deaf" = "none";
-  // How many attempts there were
+  // How many attempts there were, and how often an interface of it was opened
   tries = 0;
+  opens = 0;
   // The next write over GATT hangs for this long, and then fails
   stallMs = 0;
   // What one Bluetooth packet holds, with three bytes in front
@@ -102,6 +107,7 @@ export class FakeKeyboard {
       productName: "Omnis 40", vendorId: 0x1209, productId: 0x4f4d, opened: false,
       collections: channels.map((c, i) => ({ ...c, outputReports: [{ reportId: numbered ? i + 1 : 0 }] })),
       async open() {
+        board.opens++;
         if (!board.there(way)) throw Error("gone");
         Object.assign(this, { opened: true });
       },

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { macroAction } from "./actions";
-import { blocks, decodeBlocks, encodeBlocks } from "./custom";
+import { blocks, decodeBlocks, decodeInfo, encodeBlocks, infoBytes, sameBoard } from "./custom";
 import { diff } from "./changes";
 import { defaults, face, type Settings, type Step } from "./settings";
 import { initialSync, pending, runWrite, sync, type SyncState } from "./sync";
@@ -38,6 +38,25 @@ describe("connecting", () => {
     expect(t.snapshot().device).toMatchObject({ link: "USB + BLE", left: 1290, right: 1240, optical: 1, profile: 0 });
     expect(t.snapshot().device.profiles.map((p) => p.state)).toEqual(["接続中", "登録済み", "空き"]);
     expect(t.snapshot().update).toMatchObject({ version: "0.9.0", target: "0.9.0", slot: "A" });
+  });
+  it("reads which keyboard it is, from the eight bytes after its state", async () => {
+    const board = new FakeKeyboard();
+    const { t } = await open(board);
+    expect(t.snapshot().device.id).toBe("a1b2c3d4e5f60718");
+    const bytes = infoBytes(board.info);
+    expect(bytes).toHaveLength(26);
+    expect([...bytes.subarray(18)]).toEqual([0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18]);
+    expect(decodeInfo(bytes)).toEqual(board.info);
+    // Still known once it is gone
+    board.unplug();
+    expect(t.snapshot().device).toMatchObject({ link: "未接続", id: "a1b2c3d4e5f60718" });
+    // All zero: firmware that does not say so. One byte is enough to be a number.
+    const older = new FakeKeyboard();
+    older.info.id = null;
+    expect([...infoBytes(older.info).subarray(18)]).toEqual(Array(8).fill(0));
+    expect((await open(older)).t.snapshot().device.id).toBeNull();
+    expect(decodeInfo(infoBytes({ ...board.info, id: "0000000000000001" })).id).toBe("0000000000000001");
+    expect([sameBoard("a", "a"), sameBoard("a", "b"), sameBoard("a", null), sameBoard(null, "b"), sameBoard(null, null)]).toEqual([true, false, null, null, null]);
   });
   it("asks nothing when the page opens by itself", async () => {
     const board = new FakeKeyboard();

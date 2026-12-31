@@ -142,7 +142,7 @@ export const extras = () => ({
   feel: { holdMs: 300, comboMs: 45, guard: guards[0] as (typeof guards)[number] },
   drum: { reverse: false, inertia: true, flickMs: 40, glideMs: 384 },
   scroll: { step: 64, invert_x: false, invert_y: false },
-  power: { battery: chemistries[0] as (typeof chemistries)[number], sleepMin: 0 as (typeof sleepChoices)[number] },
+  power: { battery: chemistries[0] as (typeof chemistries)[number], sleepMin: 30 as (typeof sleepChoices)[number] },
 });
 const pad = <T>(count: number, ...first: T[]): (T | null)[] => [...first, ...Array(count - first.length).fill(null)];
 

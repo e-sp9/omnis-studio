@@ -16,7 +16,9 @@ export const optical = [
   "記録更新の遅延",
   "動作中",
   "起動確認中",
-  "異常遮断",
+  // The chip is too far from the temperature it was calibrated at, or that is
+  // not known. Not a fault: it can start again once that is over.
+  "温度差による起動抑止",
 ];
 export const faults = [
   "なし",
@@ -43,6 +45,9 @@ export type Device = {
   fault: (typeof faults)[number];
   profiles: Profile[];
   profile: number;
+  // Which keyboard it is (see `Info`), also after it went away. The virtual one
+  // and older firmware have no number.
+  id: string | null;
 };
 export const initial: Device = {
   link: links[0],
@@ -57,6 +62,7 @@ export const initial: Device = {
     { name: "", state: "空き" },
   ],
   profile: 0,
+  id: null,
 };
 // Why an update cannot start or continue, as a code the screen can word
 export type Block =

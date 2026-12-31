@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MockOmnisTransport, faults, updateBlock, blocked, type Stage } from "./index";
+import { MockOmnisTransport, faults, optical, updateBlock, blocked, type Stage } from "./index";
 
 async function until(t: MockOmnisTransport, stage: Stage) {
   for (let i = 0; i < 60 && t.snapshot().update.stage !== stage; i++) await t.advance();
@@ -43,6 +43,10 @@ describe("rollback causes", () => {
     expect(blocked(device, update)).toContain("USB");
     expect(updateBlock({ ...device, link: "USB + BLE", fault: faults[1] }, update)).toBe("charge-only");
     expect(updateBlock({ ...device, link: "USB + BLE", optical: 6 }, update)).toBe("optical");
+  });
+  it("has a word for every state of the optics, and 8 is no fault", () => {
+    expect(optical).toHaveLength(9);
+    expect(optical[8]).toBe("温度差による起動抑止");
   });
   it("starts disconnected when asked and can slow or fail writes", async () => {
     const t = new MockOmnisTransport({ device: { link: "未接続" } });

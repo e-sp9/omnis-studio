@@ -1,4 +1,4 @@
-import { desk, FakeKeyboard } from "../../../packages/core/src/fake-keyboard";
+import { BOARD, desk, FakeKeyboard } from "../../../packages/core/src/fake-keyboard";
 
 // The keyboard the end-to-end checks plug in: the same one the unit tests of
 // the transport use, offered to the page as navigator.hid, navigator.usb and
@@ -15,6 +15,9 @@ const other = Object.assign(new FakeKeyboard(), { plugged: false, chooser: "canc
 const { holds, ...second } = JSON.parse(sessionStorage.getItem("other") ?? "{}");
 if (holds) other.load(holds);
 Object.assign(other, second);
+// Which keyboard each of them says it is. Null: firmware that does not say so
+const ids = JSON.parse(sessionStorage.getItem("ids") ?? "null") ?? [BOARD, "0f1e2d3c4b5a6978"];
+[board, other].forEach((b, i) => (b.info.id = ids[i]));
 const kept = sessionStorage.getItem("board");
 if (kept) {
   const { macros, behavior, records, ...tables } = JSON.parse(kept);

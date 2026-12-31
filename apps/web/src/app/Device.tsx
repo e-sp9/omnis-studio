@@ -42,24 +42,31 @@ function Joining({ st }: { st: Studio }) {
       )}
     </>
   );
-  if (ui.other)
+  if (ui.other) {
+    // Its number says that it is another one: then there is nothing to ask
+    const { certain } = ui.other.chosen;
     return (
       <section className="joining" aria-label="別の Omnis">
-        <h3>別の Omnis のようです</h3>
-        <p role="alert">書き込みが途中で切れた Omnis と設定が違うため、つなぎませんでした。この Omnis には何も書き込んでいません。書き込みの残り {pending(st.s).length} 件は、この画面に残しています。</p>
+        <h3>{certain ? "別の Omnis です" : "別の Omnis のようです"}</h3>
+        <p role="alert">{certain ? "書き込みが途中で切れた Omnis とは別のキーボードのため" : "書き込みが途中で切れた Omnis と設定が違うため"}、つなぎませんでした。この Omnis には何も書き込んでいません。書き込みの残り {pending(st.s).length} 件は、この画面に残しています。</p>
         <button className="capture" disabled={joining} onClick={() => act.set({ other: null })}>
           つながずに戻る
         </button>
-        <p>同じ Omnis の設定をほかの画面や本体のキーで変えたときは、残りをこの Omnis に書き込めます。</p>
-        <button className="capture" disabled={joining} onClick={() => void act.takeOther(true)}>
-          同じ Omnis として続ける
-        </button>
+        {!certain && (
+          <>
+            <p>同じ Omnis の設定をほかの画面や本体のキーで変えたときは、残りをこの Omnis に書き込めます。</p>
+            <button className="capture" disabled={joining} onClick={() => void act.takeOther(true)}>
+              同じ Omnis として続ける
+            </button>
+          </>
+        )}
         <p>別の Omnis に替えるときは、残りをこの画面から消します。元の Omnis では、同時押しなどが抜けたままになることがあります。</p>
         <button className="capture" disabled={joining} onClick={() => void act.takeOther(false)}>
           残りを消してつなぐ
         </button>
       </section>
     );
+  }
   if (real)
     return (
       <section className="joining" aria-label="接続の状態">

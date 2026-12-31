@@ -141,6 +141,18 @@ describe("the way to the keyboard on the desk", () => {
     expect(html).not.toMatch(/お手元の Omnis をつなぐ<\/button>|いまはデモです/);
     expect(words(html)).not.toMatch(inside);
   });
+  it("does not offer to go on with one that is certainly another one", () => {
+    const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false, chosen: new OtherKeyboard("", [], true) } }), joining: false, owed: true, ...gone } as Studio;
+    const html = renderToStaticMarkup(<DevicePanel st={st} />);
+    expect(html).toContain("<h3>別の Omnis です</h3>");
+    expect(html).toContain("書き込みが途中で切れた Omnis とは別のキーボードのため、つなぎませんでした。この Omnis には何も書き込んでいません");
+    expect(html).toMatch(/>つながずに戻る<\/button>.*残りをこの画面から消します.*>残りを消してつなぐ<\/button>/);
+    expect(html).not.toMatch(/同じ Omnis|設定が違う/);
+    expect(words(html)).not.toMatch(inside);
+  });
+  it("starts with the time to sleep that the firmware has", () => {
+    expect(panel({})).toMatch(/<option value="30" selected="">30 分<\/option>/);
+  });
   it("shows nothing of the demo with a real keyboard, and makes up no level for a hand out of reach", () => {
     const html = panel({ real: "hid", snap: { ...latest, device: { ...latest.device, right: 0 } } });
     expect(html).not.toMatch(/デモ|仮想/);

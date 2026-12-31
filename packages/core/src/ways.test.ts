@@ -5,7 +5,8 @@
 // settings that changed since they were read (Blocker 1), another keyboard while
 // a write is cut off (Major 1) and answers of the browser that come after it was
 // let go of (Major 2). Round 4: with several there, the one that was chosen is
-// the one that is used.
+// the one that is used. Firmware that says which keyboard it is makes all of
+// that certain (at the end); what comes before holds for firmware that does not.
 import { describe, expect, it, vi } from "vitest";
 import { WebBluetoothTransport, type BluetoothApi, type GattCharacteristic } from "./bluetooth";
 import { REPORT, services } from "./custom";
@@ -36,9 +37,10 @@ const theirs = change((s) => {
   s.layers[0][W].tap = "Kana";
   s.layers[0][E].tap = "Eisu";
 });
-function two(settings = theirs) {
+function two(settings = theirs, ids: [string | null, string | null] = [null, null]) {
   const mine = Object.assign(new FakeKeyboard(), { plugged: false, paired: true, permitted: true });
   const other = Object.assign(new FakeKeyboard(settings), { plugged: false, permitted: true });
+  [mine, other].forEach((b, i) => (b.info.id = ids[i]));
   return { mine, other, hid: desk(mine, other) };
 }
 // One page with both ways it has
@@ -65,7 +67,7 @@ const refused = async (joined: Promise<boolean>) => {
   expect(e).toBeInstanceOf(OtherKeyboard);
   return e as OtherKeyboard;
 };
-const attach = async (t: OmnisTransport, s = initialSync(defaults())) => sync(s, { type: "attach", device: await t.read() });
+const attach = async (t: OmnisTransport, s = initialSync(defaults())) => sync(s, { type: "attach", device: await t.read(), id: t.snapshot().device.id });
 
 describe.each(["WebHID", "Web Bluetooth"])("another keyboard that is plugged in while one is on the air (%s, Blocker 1)", (way) => {
   const open = async (settings?: Settings) => {
@@ -182,7 +184,7 @@ describe.each(["WebHID", "Web Bluetooth"])("what the keyboard on the air holds w
     };
     const links: string[] = [];
     cable.subscribe(() => links.push(link(cable)));
-    if (what === "goes away") cable.owed = () => ({ device: theirs, tried: null });
+    if (what === "goes away") cable.owed = () => ({ device: theirs, tried: null, id: null });
     other.plug();
     await looked(other, mine);
     expect(links).not.toContain("USB + BLE");
@@ -254,7 +256,7 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
     other.plug();
     await looked(other, mine);
     none(all);
-    expect([look.s, owed(look.s)]).toEqual([before, { device: defaults(), tried: wanted }]);
+    expect([look.s, owed(look.s)]).toEqual([before, { device: defaults(), tried: wanted, id: null }]);
     other.unplug();
     mine.comeBack();
     await recover(await back(all, "BLE"));
@@ -348,7 +350,7 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
       other.log = [];
       await expect(next.connect(true, false, chosen)).rejects.toThrow("選んだ Omnis につなげませんでした");
       await closed(hid);
-      expect([link(next), other.log, look.s, owed(look.s)]).toEqual(["未接続", [], before, { device: defaults(), tried: wanted }]);
+      expect([link(next), other.log, look.s, owed(look.s)]).toEqual(["未接続", [], before, { device: defaults(), tried: wanted, id: null }]);
     });
     it("uses none when the chosen one goes away while it is read", async () => {
       const { mine, other, hid, next, look } = await both(where);
@@ -417,9 +419,10 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
 it("one more keyboard over Web Bluetooth is let go of while a write is cut off, and not asked again (round 2, Major 1)", async () => {
   const mine = Object.assign(new FakeKeyboard(), { plugged: false, permitted: true });
   const other = Object.assign(new FakeKeyboard(theirs), { plugged: false, paired: true, permitted: true });
+  mine.info.id = other.info.id = null;
   const bluetooth: BluetoothApi = { ...mine.bluetooth, getDevices: async () => [...(await other.bluetooth.getDevices!()), ...(await mine.bluetooth.getDevices!())] };
   const t = new WebBluetoothTransport(bluetooth, options);
-  t.owed = () => ({ device: defaults(), tried: null });
+  t.owed = () => ({ device: defaults(), tried: null, id: null });
   const connected = async () => (await Promise.all([mine, other].map((b) => b.bluetooth.getDevices!()))).map(([d]) => d.gatt!.connected);
   await expect(t.connect(false)).rejects.toBeInstanceOf(OtherKeyboard);
   t.expect();
@@ -437,12 +440,13 @@ describe("two keyboards over Web Bluetooth while a write is cut off (round 4)", 
   const open = async () => {
     const mine = Object.assign(new FakeKeyboard(change((s) => (s.layers[0][3].tap = "Y"))), { plugged: false, paired: true, permitted: true });
     const other = Object.assign(new FakeKeyboard(theirs), { plugged: false, paired: true, permitted: true });
+    mine.info.id = other.info.id = null;
     const bluetooth: BluetoothApi = {
       getDevices: async () => (await Promise.all([other, mine].map((b) => b.bluetooth.getDevices!()))).flat(),
       requestDevice: (o) => mine.bluetooth.requestDevice(o),
     };
     const t = new WebBluetoothTransport(bluetooth, options);
-    const left = { device: defaults(), tried: null };
+    const left = { device: defaults(), tried: null, id: null };
     t.owed = () => left;
     const connected = async () => (await bluetooth.getDevices!()).map((d) => d.gatt!.connected);
     return { mine, other, bluetooth, t, connected };
@@ -857,4 +861,210 @@ describe("a report that fails after it was given up on (Minor 6)", () => {
     sent[0].fail();
     await expect(only).rejects.toThrow("接続が切れました");
   });
+});
+
+// Two keyboards that hold the same, to the last byte, with the same firmware and
+// the same Bluetooth destinations. Only their numbers differ.
+const [A, B] = ["00000000000000a1", "00000000000000b2"];
+describe.each(["WebHID", "Web Bluetooth"])("two keyboards that are alike in all but their number (%s)", (way) => {
+  const F = 13;
+  const wanted = change((s) => (s.layers[0][F].tap = "X"));
+  const closed = async (...boards: FakeKeyboard[]) => {
+    for (const b of boards) expect((await b.hid.getDevices()).some((p) => p.opened)).toBe(false);
+  };
+  // Opened, asked who it is, and let go of
+  const met = async (board: FakeKeyboard) => {
+    await vi.waitFor(async () => {
+      expect(board.opens).toBeGreaterThan(0);
+      await closed(board);
+    });
+    await pause(80);
+  };
+  const open = async (ids: [string | null, string | null] = [A, B]) => {
+    const all = two(defaults(), ids);
+    const look = { s: initialSync(defaults()) };
+    const both = page(all.mine, all.hid);
+    both.cable.owed = both.air.owed = () => owed(look.s);
+    const t = way === "WebHID" ? both.cable : both.air;
+    expect(await t.connect()).toBe(true);
+    look.s = await attach(t);
+    await pause(80);
+    return { ...all, ...both, t, look };
+  };
+  const cutOff = async (ids?: [string | null, string | null]) => {
+    const all = await open(ids);
+    const { mine, look, t } = all;
+    mine.fault = (r) => {
+      if (r[0] !== 0x05) return undefined;
+      setTimeout(() => mine.walkOff());
+      return "lost";
+    };
+    look.s = sync(look.s, { type: "edit", draft: wanted });
+    look.s = sync(look.s, await runWrite(look.s.writing!, (s, reread) => t.write(s, reread)));
+    look.s = sync(look.s, { type: "detach" });
+    mine.fault = null;
+    expect(owed(look.s)).toEqual({ device: defaults(), tried: wanted, id: (ids ?? [A])[0] });
+    return all;
+  };
+  const connected = ({ cable, air }: { cable: WebOmnisTransport; air: WebOmnisTransport }) => vi.waitFor(() => {
+    const t = [cable, air].find((x) => link(x) !== "未接続");
+    expect(t).toBeDefined();
+    return t!;
+  }, { timeout: 3000 });
+  const written = (board: FakeKeyboard) => board.log.some((r) => [0x05, 0x0f].includes(r[0]) || (r[0] === 0xfe && [0x0b, 0x0d].includes(r[1]) && ![1, 3].includes(r[2])));
+
+  it("stays with the one on screen when the other one is plugged in, and writes to that one", async () => {
+    const { mine, other, cable, t } = await open();
+    const { session } = t.snapshot();
+    expect(t.snapshot().device.id).toBe(A);
+    other.plug();
+    await met(other);
+    expect([link(t), t.snapshot().session, way === "WebHID" ? "" : link(cable)]).toEqual(["BLE", session, way === "WebHID" ? "" : "未接続"]);
+    await t.write(wanted);
+    expect([code(mine, F), code(other, F), written(other)]).toEqual([0x1b, 0x09, false]);
+    // It does not take the place of the first one when that goes away, either
+    mine.walkOff();
+    await pause(150);
+    expect([link(t), link(cable)]).toEqual(["未接続", "未接続"]);
+    // Nor when it is plugged in only then
+    other.unplug();
+    other.opens = 0;
+    other.plug();
+    await met(other);
+    expect([link(t), link(cable)]).toEqual(["未接続", "未接続"]);
+    // Asked for, it does
+    expect(await cable.connect()).toBe(true);
+    expect([link(cable), cable.snapshot().device.id]).toEqual(["USB + BLE", B]);
+  });
+  it("moves to its own cable, also when what it holds was changed elsewhere meanwhile", async () => {
+    const { mine, other, cable, t } = await open();
+    mine.load(theirs);
+    // The other one holds what is on screen, and is there first
+    other.plug();
+    await met(other);
+    expect(link(t)).toBe("BLE");
+    mine.plug();
+    await until(cable, "USB + BLE");
+    expect([cable.snapshot().device.id, (await cable.read()).layers[0][W].tap]).toEqual([A, "Kana"]);
+    expect(written(other)).toBe(false);
+  });
+  it("is found among two on a cable when that is asked for, whichever comes first", async () => {
+    const { mine, other, t } = await open();
+    mine.plugged = other.plugged = true;
+    const cable = new WebOmnisTransport({ hid: desk(other, mine) }, options);
+    const next = way === "WebHID" ? cable : t;
+    if (way === "WebHID") {
+      // On the air first, with no cable in yet
+      mine.plugged = other.plugged = false;
+      await next.connect();
+      mine.plugged = other.plugged = true;
+    } else cable.pairWith(next as WebBluetoothTransport);
+    expect(await cable.connect(true, true)).toBe(true);
+    expect([link(cable), cable.snapshot().device.id]).toEqual(["USB + BLE", A]);
+  });
+  it("is known on its cable while what it says of itself changes", async () => {
+    const { mine, cable } = await open();
+    // Another destination every time it is asked
+    mine.fault = (r) => {
+      if (r[0] === (services.info | 0x80)) mine.info = { ...mine.info, profile: (mine.info.profile + 1) % 3 };
+      return undefined;
+    };
+    mine.plug();
+    await until(cable, "USB + BLE");
+    expect(cable.snapshot().device.id).toBe(A);
+  });
+  it("gives nothing of a write that was cut off to the other one, plugged in or chosen", async () => {
+    const all = await cutOff();
+    const { mine, other, cable, look, air } = all;
+    const before = look.s;
+    other.plug();
+    await met(other);
+    expect([link(cable), link(air)]).toEqual(["未接続", "未接続"]);
+    mine.chooser = "cancel";
+    const chosen = await refused(cable.connect());
+    expect([chosen.certain, chosen.message]).toEqual([true, expect.stringContaining("別の Omnis")]);
+    await closed(other);
+    expect([link(cable), link(air), look.s, written(other)]).toEqual(["未接続", "未接続", before, false]);
+    // Back again, changed elsewhere meanwhile: it is the one all the same
+    const combo = mine.combos[0];
+    mine.load(change((s) => (s.layers[0][3].tap = "Y")));
+    mine.combos[0] = combo;
+    mine.comeBack();
+    const t = await connected(all);
+    expect(t.snapshot().device.id).toBe(A);
+    look.s = await attach(t, look.s);
+    // Nothing is written before the person says so
+    expect([look.s.held, look.s.writing, pending(look.s).map(unitKey)]).toEqual([true, null, [`key:0:${F}`, "combo:0"]]);
+    look.s = sync(look.s, { type: "commit" });
+    while (look.s.writing) look.s = sync(look.s, await runWrite(look.s.writing, (s, reread) => t.write(s, reread)));
+    expect([pending(look.s), owed(look.s), code(mine, F), code(mine, 3), mine.combos[0].slice(0, 2)]).toEqual([[], null, 0x1b, 0x1c, [0x1b, 0x0d]]);
+    expect([written(other), code(other, F)]).toEqual([false, 0x09]);
+  });
+  it.each([["neither has a number", [null, null]], ["only the first one has", [A, null]], ["only the other one has", [null, B]]] as const)("goes by what they hold when %s, as before", async (_, ids) => {
+    // Held apart by nothing: this is what the number is for
+    const all = await cutOff([...ids]);
+    all.other.plug();
+    expect((await connected(all)).snapshot().device.id).toBe(ids[1]);
+    // And one that holds something else is another one
+    const next = await cutOff([...ids]);
+    next.other.load(theirs);
+    next.other.plug();
+    await looked(next.other, next.mine);
+    expect([link(next.cable), link(next.air)]).toEqual(["未接続", "未接続"]);
+  });
+});
+
+describe("the one that was chosen, and no other one (PR #26 review, last round, Minor)", () => {
+  // The chosen one is on the air over Web Bluetooth. The other one is on a cable,
+  // and this page may use it.
+  it.each([["older firmware", [null, null]], ["numbers", [A, B]]] as const)("opens nothing else once the person has answered (%s)", async (_, ids) => {
+    const { mine, other, hid } = two(theirs, [...ids]);
+    const { cable, air } = page(mine, hid);
+    mine.load(change((s) => (s.layers[0][3].tap = "Y")));
+    cable.owed = air.owed = () => ({ device: defaults(), tried: null, id: ids[0] && "00000000000000c3" });
+    const chosen = await refused(air.connect());
+    expect(chosen.certain).toBe(ids[0] !== null);
+    other.plug();
+    await pause(150);
+    other.opens = 0;
+    other.log = [];
+    expect(await air.connect(true, false, chosen)).toBe(true);
+    await pause(150);
+    expect([link(air), link(cable), other.opens, other.log]).toEqual(["BLE", "未接続", 0, []]);
+    expect((await air.read()).layers[0][3].tap).toBe("Y");
+  });
+  it("asks nobody whether it is the one in use, which another one is", async () => {
+    // (Without numbers both of them would be read for that)
+    const { mine, other, hid } = two(theirs);
+    mine.chooser = "cancel";
+    mine.permitted = true;
+    const t = new WebOmnisTransport({ hid }, options);
+    await t.connect(false);
+    t.owed = () => ({ device: defaults(), tried: null, id: null });
+    other.plugged = true;
+    const chosen = await refused(t.connect(true, true));
+    Object.assign(mine, { opens: 0, log: [] });
+    expect(await t.connect(true, true, chosen)).toBe(true);
+    expect([link(t), (await t.read()).layers[0][W].tap, mine.opens, mine.log]).toEqual(["USB + BLE", "Kana", 0, []]);
+  });
+});
+
+it("starts the new firmware on the keyboard it was for, and puts no settings on another one", async () => {
+  const mine = new FakeKeyboard(theirs);
+  const other = Object.assign(new FakeKeyboard(), { plugged: false, permitted: true });
+  mine.info.id = A;
+  other.info.id = B;
+  const files = { version: "0.9.1", left: new Uint8Array(3000).fill(1), right: new Uint8Array(500).fill(2) };
+  const t = new WebOmnisTransport({ hid: desk(other, mine), usb: mine.usb }, { ...options, files, restartMs: 3000 });
+  // The other one is plugged in the moment the first one restarts
+  const { unplug } = mine;
+  mine.unplug = () => {
+    unplug.call(mine);
+    other.plug();
+  };
+  await t.connect();
+  expect(await t.prepare()).toBe(true);
+  for (let i = 0; i < 100 && !["done", "rollback"].includes(t.snapshot().update.stage); i++) await t.advance();
+  expect(t.snapshot()).toMatchObject({ update: { stage: "done", restored: true }, device: { id: A } });
+  expect([code(mine, W), code(other, W), other.log.some((r) => r[0] === 0x05)]).toEqual([0x90, 0x1a, false]);
 });
