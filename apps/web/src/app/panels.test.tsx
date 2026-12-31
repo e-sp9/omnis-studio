@@ -103,6 +103,33 @@ describe("the way to the keyboard on the desk", () => {
     // No level, and no destination to switch to
     expect(html.match(/<b>—<\/b>/g)).toHaveLength(2);
   });
+  const gone = { linked: false, snap: { ...latest, device: { ...initial, link: "未接続" as const } } };
+  it("offers both ways to a keyboard that is away, and says when only a click brings it back", () => {
+    for (const real of ["hid", "bluetooth"] as const) {
+      const html = panel({ real, ...gone });
+      expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+      expect(html).toContain(">無線（Bluetooth）で探してつなぐ</button>");
+      expect(html).toContain("自動でつながります");
+    }
+    const html = panel({ real: "bluetooth", byHand: true, ...gone });
+    expect(html).toContain("左手を Bluetooth の届く場所に戻してから、下のボタンでつないでください");
+    expect(html).not.toContain("自動でつながります");
+    // Connected, there is nothing to choose here
+    expect(panel({ real: "hid", snap: latest })).not.toContain("お手元の Omnis をつなぐ</button>");
+  });
+  it("does not give way to the demo while a write to a real keyboard is cut off, unless it is asked for twice", () => {
+    const owed = { owed: true, ...gone };
+    const html = panel(owed);
+    expect(html).toContain("書き込みの続きがあります");
+    expect(html).not.toMatch(/いまはデモです|デモ機を接続|仮想キーボード|ファームウェアの更新/);
+    expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+    expect(html).toContain(">無線（Bluetooth）で探してつなぐ</button>");
+    // Behind a line of its own, with what it costs
+    expect(html).toMatch(/<details[^>]*><summary>つながずにデモを使う.*書き込みの残り 0 件を、この画面から消します.*残りを消してデモを使う<\/button><\/details>/);
+    const none = panel({ ...owed, supported: { hid: false, bluetooth: false } });
+    expect(none).toContain("パソコンの Chrome か Edge で開いてください");
+    expect(none).not.toContain("デモはこのまま使えます");
+  });
   it("shows nothing of the demo with a real keyboard, and makes up no level for a hand out of reach", () => {
     const html = panel({ real: "hid", snap: { ...latest, device: { ...latest.device, right: 0 } } });
     expect(html).not.toMatch(/デモ|仮想/);
@@ -138,6 +165,25 @@ describe("Bluetooth, for everything but the firmware itself", () => {
     expect(lost("bluetooth")).toContain("左手を Bluetooth の届く場所に戻すと、自動でつながります");
     expect(lost("bluetooth")).not.toContain("USB-C ケーブル");
     expect(lost("hid")).toContain("USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと");
+  });
+});
+
+describe("choosing other keys for a combo", () => {
+  const panel = (keys: number[], more: object = {}) => {
+    const link = { keys, at: 0, ...more };
+    return renderToStaticMarkup(<ComboPanel st={studio(defaults(), { sel: "combo", slot: "out", link, linking: true })} />);
+  };
+  it("cannot end with a single key: only giving up is left, which keeps the ones it had", () => {
+    const html = panel([13], { of: [13, 16] });
+    expect(html).toMatch(/<button aria-pressed="true" disabled="">選び終わる<\/button><button>やめる<\/button>/);
+    expect(html).toContain("一緒に押すキーをもう 1 つ選んでください");
+  });
+  it("can end with two or three", () => {
+    for (const keys of [[13, 16], [13, 16, 17]]) {
+      const html = panel(keys);
+      expect(html).toMatch(/<button aria-pressed="true">選び終わる<\/button>/);
+      expect(html).not.toContain("やめる</button>");
+    }
   });
 });
 

@@ -104,19 +104,24 @@ export function Overlay({ st, area, follow, pressed }: { st: Studio; area: RefOb
   // stays on it.
   const letGo = useRef<(() => void) | null>(null);
   useEffect(() => () => letGo.current?.(), []);
-  const hold = (target: number, since: number) => {
+  const stays = ui.capture || ui.linking;
+  const hold = (target: number, pointer: number, since: number) => {
     letGo.current?.();
-    act.set({ peek: target });
+    // While a key is recorded or chosen, the layer it is for stays
+    if (!stays) act.set({ peek: target });
+    const types = ["pointerup", "pointercancel", "blur", "visibilitychange"];
     const up = (e: Event) => {
+      // Another finger
+      if (e instanceof PointerEvent && e.pointerId !== pointer) return;
       off();
-      act.set({ peek: null });
       if (e.type === "pointerup" && e.timeStamp - since < PAUSE) act.layer(target);
     };
     const off = () => {
-      for (const type of ["pointerup", "pointercancel", "blur"]) window.removeEventListener(type, up);
+      for (const type of types) window.removeEventListener(type, up);
       letGo.current = null;
+      act.set({ peek: null });
     };
-    for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, up);
+    for (const type of types) window.addEventListener(type, up);
     letGo.current = off;
   };
   return (
@@ -184,7 +189,7 @@ export function Overlay({ st, area, follow, pressed }: { st: Studio; area: RefOb
             aria-label={`${t.text} ${layerNames[t.target]} を表示（「${keyName(d, t.id)}」を押している間に開く）`}
             title={`${layerNames[t.target]}。押している間だけ表示し、短く押すとそのまま開きます`}
             onPointerDown={(e) => {
-              if (e.button === 0) hold(t.target, e.timeStamp);
+              if (e.button === 0) hold(t.target, e.pointerId, e.timeStamp);
             }}
             onClick={(e) => {
               // The pointer is dealt with above: by now this may be gone

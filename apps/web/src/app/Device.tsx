@@ -1,10 +1,10 @@
-import { battery, modes, sleepChoices } from "@omnis/core";
+import { battery, modes, pending, sleepChoices } from "@omnis/core";
 import { batteryNames, keyName } from "@omnis/ui";
 import { Segments, Toggle } from "./Controls";
 import { Firmware } from "./Firmware";
 import { Icon } from "./Marks";
 import type { Studio } from "./useStudio";
-import { sleepText, unsupported } from "./text";
+import { noWay, sleepText, unsupported } from "./text";
 import { demo, type Way } from "../sources";
 
 // Keys that switch the Bluetooth destination: the way into Nav, then the key
@@ -26,17 +26,54 @@ function Joining({ st }: { st: Studio }) {
       {joining ? "設定を読み出しています" : text}
     </button>
   );
+  const choices = (
+    <>
+      {hid && (
+        <>
+          {ask("hid", "お手元の Omnis をつなぐ")}
+          <p>ブラウザが出す一覧から「Omnis」を選んでください。USB ケーブルでつないだものと、Bluetooth でペアリング済みのものが出ます。</p>
+        </>
+      )}
+      {bluetooth && (
+        <>
+          {ask("bluetooth", "無線（Bluetooth）で探してつなぐ")}
+          <p>{hid ? "ペアリング済みなのに上の一覧に出ないときは、こちらを使ってください。" : "ブラウザが出す一覧から「Omnis」を選んでください。"}</p>
+        </>
+      )}
+    </>
+  );
   if (real)
     return (
       <section className="joining" aria-label="接続の状態">
         <h3>{!linked ? "接続が切れています" : air ? "無線でつながっています" : "USB でつながっています"}</h3>
         <p>
           {!linked
-            ? `${real === "hid" ? "左手を USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと" : "左手を Bluetooth の届く場所に戻すと"}、自動でつながります。変えた内容は画面に残っています。`
+            ? st.byHand
+              ? "左手を Bluetooth の届く場所に戻してから、下のボタンでつないでください。変えた内容は画面に残っています。"
+              : `${real === "hid" ? "左手を USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと" : "左手を Bluetooth の届く場所に戻すと"}、自動でつながります。変えた内容は画面に残っています。`
             : air
-              ? "キー配置、同時押し、ドラムやボールの設定は、ケーブルをつながずにこのまま変えられます。"
+              ? `キー配置、同時押し、ドラムやボールの設定は、ケーブルをつながずにこのまま変えられます。${hid ? "別の Omnis に替えるときは、その左手を USB ケーブルでつないで、下の「USB でつなぐ」を押してください。" : ""}`
               : "キー配置、同時押し、ドラムやボールの設定は、Bluetooth の無線でつないだときも同じように変えられます。"}
         </p>
+        {!linked && choices}
+      </section>
+    );
+  if (st.owed)
+    return (
+      <section className="joining" aria-label="Omnis をつなぐ">
+        <h3>書き込みの続きがあります</h3>
+        <p>Omnis への書き込みが途中で切れています。もう一度つなぐと、いまの設定を読み出してから、残りを書き込めます。</p>
+        {hid || bluetooth ? choices : <p>{noWay}</p>}
+        <details className="more">
+          <summary>
+            つながずにデモを使う
+            <Icon name="down" size={14} />
+          </summary>
+          <p>書き込みの残り {pending(st.s).length} 件を、この画面から消します。Omnis では、同時押しなどが抜けたままになることがあります。</p>
+          <button className="capture" disabled={joining} onClick={act.giveUp}>
+            残りを消してデモを使う
+          </button>
+        </details>
       </section>
     );
   return (
@@ -62,18 +99,7 @@ function Joining({ st }: { st: Studio }) {
       ) : (
         <>
           <p>お手元の Omnis は、USB ケーブルでも Bluetooth の無線でもつなげます。どちらでも、キー配置、同時押し、ドラムやボールの設定を変えられます。</p>
-          {hid && (
-            <>
-              {ask("hid", "お手元の Omnis をつなぐ")}
-              <p>ブラウザが出す一覧から「Omnis」を選んでください。USB ケーブルでつないだものと、Bluetooth でペアリング済みのものが出ます。</p>
-            </>
-          )}
-          {bluetooth && (
-            <>
-              {ask("bluetooth", "無線（Bluetooth）で探してつなぐ")}
-              <p>{hid ? "ペアリング済みなのに上の一覧に出ないときは、こちらを使ってください。" : "ブラウザが出す一覧から「Omnis」を選んでください。"}</p>
-            </>
-          )}
+          {choices}
           <p>一覧に Omnis が出ないときは、キーボードのファームウェアが Studio にまだ対応していません。</p>
         </>
       )}
@@ -91,7 +117,7 @@ export function DevicePanel({ st }: { st: Studio }) {
     <>
       <div className="identity">
         <div>
-          <div className="eyebrow">Omnis REV.0{!real && "・仮想キーボード"}</div>
+          <div className="eyebrow">Omnis REV.0{!real && !st.owed && "・仮想キーボード"}</div>
           <h2>本体と接続</h2>
         </div>
         <button className="bare" aria-label="選択を解除" disabled={ui.fwGo} onClick={act.clear}>
@@ -99,7 +125,7 @@ export function DevicePanel({ st }: { st: Studio }) {
         </button>
       </div>
       <Joining st={st} />
-      {(linked || !real || ui.fwGo || snap.update.stage === "rollback") && <Firmware st={st} />}
+      {(linked || (!real && !st.owed) || ui.fwGo || snap.update.stage === "rollback") && <Firmware st={st} />}
       {/* Settings are read out and put back by the update, so they stay as they are */}
       <fieldset disabled={ui.fwGo}>
         <section className="part-of">
@@ -180,9 +206,11 @@ export function DevicePanel({ st }: { st: Studio }) {
           </summary>
           <Toggle text="変更をすぐに反映する" on={s.mode === "live"} set={(on) => act.syncMode(on ? "live" : "batch")} />
           <Toggle text="打ったキーを図で選ぶ" on={ui.physical} set={act.physical} />
-          <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked || real ? () => void act.disconnect() : act.connect}>
-            {real ? "Omnis との接続を解除" : linked ? "デモ機の接続を解除" : "デモ機を接続"}
-          </button>
+          {!st.owed && (
+            <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked || real ? () => void act.disconnect() : act.connect}>
+              {real ? "Omnis との接続を解除" : linked ? "デモ機の接続を解除" : "デモ機を接続"}
+            </button>
+          )}
           <a href="/licenses/omnis-rev0.txt" target="_blank" rel="noreferrer">
             3D model © e-sp9 · CC BY-NC-SA 4.0
           </a>

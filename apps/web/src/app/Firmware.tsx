@@ -142,7 +142,7 @@ export function Firmware({ st }: { st: Studio }) {
             </button>
           ) : (
             st.supported.hid && (
-              <button className="capture" disabled={st.joining} onClick={() => act.connectReal("hid")}>
+              <button className="capture" disabled={st.joining} onClick={() => act.connectReal("hid", true)}>
                 USB でつなぐ
               </button>
             )

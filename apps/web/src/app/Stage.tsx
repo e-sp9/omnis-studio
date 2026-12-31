@@ -171,23 +171,53 @@ export function Stage({ st }: { st: Studio }) {
     setBack(null);
     select(id, options);
   };
-  // A key that opens a layer, held down here as it would be on the keyboard
-  const holding = useRef<{ timer: ReturnType<typeof setTimeout>; open: boolean } | null>(null);
-  const holdKey = (id: number) => {
-    const { tap, hold: long } = d.layers[0][id];
-    const target = layerOf(long) || layerOf(tap);
-    if (!target || layer !== 0 || ui.linking || ui.move || updating) return;
-    const press = { timer: setTimeout(() => ((press.open = true), act.set({ peek: target })), d.feel.holdMs), open: false };
-    holding.current = press;
+  // Keys that open a layer, held down here as they would be on the keyboard,
+  // each by the pointer that holds it
+  const presses = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; target: number; open: boolean }>());
+  // The last one was held: then the click that follows chooses nothing
+  const long = useRef(false);
+  // The layer on screen is the one something is being chosen for
+  const stays = updating || testing || ui.capture || ui.linking || ui.move !== null || ui.guard !== null;
+  const staying = useRef(stays);
+  staying.current = stays;
+  const holdKey = (id: number, pointer: number) => {
+    const b = d.layers[0][id];
+    const target = layerOf(b.hold) || layerOf(b.tap);
+    letGo(pointer);
+    if (!target || layer !== 0 || stays) return;
+    const open = () => {
+      if (staying.current) return;
+      press.open = true;
+      act.set({ peek: target });
+    };
+    const press = { timer: setTimeout(open, d.feel.holdMs), target, open: false };
+    presses.current.set(pointer, press);
   };
-  // Whether it was held: then the click that follows chooses nothing
-  const letGo = () => {
-    const press = holding.current;
+  const letGo = (pointer: number) => {
+    const press = presses.current.get(pointer);
     if (!press) return;
     clearTimeout(press.timer);
-    if (press.open) act.set({ peek: null });
-    else holding.current = null;
+    presses.current.delete(pointer);
+    if (!press.open) return;
+    long.current = true;
+    act.set({ peek: [...presses.current.values()].find((p) => p.open)?.target ?? null });
   };
+  // Its end is not always told: not when the window loses the focus or is
+  // hidden, and not to a drawing that is gone
+  const letGoAll = () => [...presses.current.keys()].forEach(letGo);
+  useEffect(() => {
+    const hidden = () => document.hidden && letGoAll();
+    window.addEventListener("blur", letGoAll);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("blur", letGoAll);
+      document.removeEventListener("visibilitychange", hidden);
+      letGoAll();
+    };
+  }, []);
+  useEffect(() => {
+    if (stays) letGoAll();
+  }, [stays]);
   // The name of a combo that lies on the keys without a button of its own:
   // where it is seen, it answers all the same
   const nameAt = (e: { clientX: number; clientY: number }) =>
@@ -232,8 +262,9 @@ export function Stage({ st }: { st: Studio }) {
           data-loading={!ready && !failed && !reduce}
           onPointerMove={(e) => point(nameAt(e))}
           onPointerLeave={() => point(null)}
+          onPointerDownCapture={() => (long.current = false)}
           onClickCapture={(e) => {
-            const name = e.detail > 0 && !holding.current?.open ? nameAt(e) : null;
+            const name = e.detail > 0 && !long.current ? nameAt(e) : null;
             if (!name) return;
             e.stopPropagation();
             name.focus({ preventScroll: true });
@@ -303,22 +334,22 @@ export function Stage({ st }: { st: Studio }) {
                   disabled={updating}
                   onPointerEnter={() => setHover(id)}
                   onPointerDown={(e) => {
-                    holding.current = null;
                     if (!key || e.button !== 0) return;
-                    if (!testing) return holdKey(key.id);
+                    if (!testing) return holdKey(key.id, e.pointerId);
                     // Keep the press with this key even if the pointer slides off
                     e.currentTarget.setPointerCapture(e.pointerId);
                     tester.press(key.id, e.timeStamp);
                   }}
-                  onPointerUp={(e) => (key && testing ? tester.release(key.id, e.timeStamp) : letGo())}
-                  onPointerCancel={(e) => (key && testing ? tester.release(key.id, e.timeStamp) : letGo())}
-                  onPointerLeave={() => {
+                  onPointerUp={(e) => (key && testing ? tester.release(key.id, e.timeStamp) : letGo(e.pointerId))}
+                  onPointerCancel={(e) => (key && testing ? tester.release(key.id, e.timeStamp) : letGo(e.pointerId))}
+                  onLostPointerCapture={(e) => letGo(e.pointerId)}
+                  onPointerLeave={(e) => {
                     setHover(null);
-                    if (!testing) letGo();
+                    letGo(e.pointerId);
                   }}
                   onClick={(e) => {
-                    const held = holding.current?.open && e.detail > 0;
-                    holding.current = null;
+                    const held = long.current && e.detail > 0;
+                    long.current = false;
                     if (!testing && !held) enter(id, { ready: true, together: e.shiftKey });
                   }}
                   onKeyDown={(e) => {
@@ -388,7 +419,7 @@ export function Stage({ st }: { st: Studio }) {
                   : "同時に押すキーを図から 2〜3 個選んでください"}
             {chooses && chooses.keys.length < 2 && <small>{st.real ? "Omnis" : "手元のキーボード"}で同時に押しても選べます</small>}
           </span>
-          <button onClick={() => (adding ? act.unlink() : act.arm({ linking: false }))}>{adding ? "やめる" : "選び終わる"}</button>
+          {adding || (chooses && chooses.keys.length < 2) ? <button onClick={adding ? act.unlink : act.linkDone}>やめる</button> : <button onClick={act.linkDone}>選び終わる</button>}
         </div>
       )}
       </div>

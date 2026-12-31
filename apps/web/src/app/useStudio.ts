@@ -54,6 +54,8 @@ import {
   type Settings,
   type SyncEvent,
   type SyncMode,
+  type SyncState,
+  type Snapshot,
   type Unit,
 } from "@omnis/core";
 import { keyName, layerNames, legend, type CaseColor, type Selection } from "@omnis/ui";
@@ -219,15 +221,23 @@ function putCombo(d: Settings, c: Pick<Combo, "layer" | "keys">, next: Combo | n
 export const strokes = (a: string) =>
   Object.hasOwn(hidUsage, a) || Object.hasOwn(unshifted, a) || !!parseChord(a)?.key || ["Lang", "Toggle", "Left", "Middle", "Right"].includes(a);
 
+const registered = "この組み合わせは登録済みです。";
 // The way the keyboard was connected on an earlier visit
 const lastWay = (): Way | null => {
   const way = store.get("real");
   return way === "bluetooth" ? way : way ? "hid" : null;
 };
 
+const isLinked = (s: Snapshot) => s.device.link !== "未接続";
+const isCutOff = (s: SyncState) => Object.keys(cut(s)).length > 0;
+
 export function useStudio() {
-  // How the keyboard of the person is connected, instead of the virtual one
-  const [real, setReal] = useState<Way | null>(null);
+  // How the keyboard of the person is connected, instead of the virtual one.
+  // Its two ways change places by themselves, so the one in use counts.
+  const [way, setReal] = useState<Way | null>(null);
+  const cable = useSyncExternalStore(keyboards.hid.subscribe, keyboards.hid.snapshot);
+  const air = useSyncExternalStore(keyboards.bluetooth.subscribe, keyboards.bluetooth.snapshot);
+  const real = way && isLinked(cable) !== isLinked(air) ? (isLinked(cable) ? "hid" : "bluetooth") : way;
   const [joining, setJoining] = useState(false);
   const t = real ? keyboards[real] : demo;
   const snap = useSyncExternalStore(t.subscribe, t.snapshot);
@@ -249,7 +259,17 @@ export function useStudio() {
   sRef.current = s;
   // The modifiers of the assignment being recorded, ahead of the next render
   const rec = useRef(notRecording);
-  const linked = ui.conn === "device" && snap.device.link !== "未接続";
+  const linked = ui.conn === "device" && isLinked(snap);
+  // The connection the screen has read. Nothing goes out on another one.
+  const joined = useRef(-1);
+  // It has changed under changes that were on their way
+  const moved = useRef(false);
+  // Whether a write that was cut off was one to the virtual keyboard. One to a
+  // real keyboard may have left it without a combo: what is missing there is
+  // known only here, so the demo must not take its place.
+  const virtual = useRef(store.get("virtual") !== null);
+  const owes = () => !virtual.current && isCutOff(sRef.current);
+  const owed = !real && !s.attached && !virtual.current && isCutOff(s);
   const supported = ui.browser === "auto" ? ways : { hid: ui.browser === "ok", bluetooth: ui.browser === "ok" };
 
   // The layer on screen follows the keys that are held: those of the keyboard
@@ -265,7 +285,20 @@ export function useStudio() {
     if (!real) demo.simulatePress(testing ? { layer: 0, down: [] } : { layer: play.layer, down: play.down });
   }, [real, testing, play]);
   const held = !busy && !testing && focusKind() !== "text" ? live : null;
-  const layer = testing ? play.layer : (ui.peek ?? (held?.layer || ui.layer));
+  // A layer that is chosen while keys are held stays, until the next press.
+  // (The keys that were down then, and still are)
+  const [passed, setPassed] = useState<readonly number[] | null>(null);
+  useEffect(() => {
+    const stop = t.subscribeLive(() => {
+      const { layer, down } = t.live();
+      setPassed((was) => (!was || !layer || down.some((id) => !was.includes(id)) ? null : down));
+    });
+    return () => {
+      stop();
+      setPassed(null);
+    };
+  }, [t]);
+  const layer = testing ? play.layer : (ui.peek ?? ((!passed && held?.layer) || ui.layer));
   const shown = useRef(layer);
   shown.current = layer;
 
@@ -294,6 +327,8 @@ export function useStudio() {
   // along has to be known by then.
   useEffect(() => {
     const more = cut(s);
+    if (s.attached) virtual.current = !real;
+    store.set("virtual", virtual.current ? "1" : null);
     if (!sameDraft(store.get("draft"), s.device, s.draft, more)) store.set("draft", saveDraft(s.device, s.draft, new Date(), more));
     // This tab's changes are the saved ones again
     if (uiRef.current.otherTab) setUI({ otherTab: false });
@@ -304,11 +339,18 @@ export function useStudio() {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x, reread) => t.write(x, reread), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
+    void runWrite(w, (x, reread) => t.write(x, reread, joined.current), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
     return () => {
       live = false;
     };
   }, [s.writing, t]);
+
+  // It has changed over to its other way: that is the one to use next time
+  useEffect(() => {
+    if (real === way) return;
+    store.set("real", real);
+    setReal(real);
+  }, [real, way]);
 
   // The keyboard went away. A real one comes back by itself, in new firmware
   // or once the cable is in again.
@@ -319,15 +361,32 @@ export function useStudio() {
     if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
   }, [s.attached, linked]);
 
+  // Another connection, on the other way or to another keyboard: the screen
+  // goes on when what it knows is what is there. If not, or while a write is on
+  // its way, that is read first, and what is not written yet waits on top of it.
+  useEffect(() => {
+    if (!linked || !s.attached || joined.current === snap.session) return;
+    if (!s.writing && !s.tried && !diff(s.device, snap.settings).length) joined.current = snap.session;
+    else {
+      moved.current = true;
+      dispatch({ type: "detach" });
+    }
+  }, [linked, s.attached, snap.session]);
+
   // It is there, and nothing is replacing its settings: read them. An update
   // can lose them; then they are offered again as changes not written yet.
   useEffect(() => {
     if (!linked || s.attached || !settled) return;
     let live = true;
+    const { session } = t.snapshot();
     void t.read().then((device) => {
       if (!live) return;
+      joined.current = session;
       const mine = sRef.current.draft;
+      const left = moved.current ? pending(sync(sRef.current, { type: "attach", device })).length : 0;
+      moved.current = false;
       dispatch({ type: "attach", device });
+      if (left) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
       if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
       setUI({ lampAt: Date.now() });
     });
@@ -336,12 +395,15 @@ export function useStudio() {
     };
   }, [linked, s.attached, settled, t]);
 
+  // On both ways, so that neither brings it back
+  const leave = () => Promise.all((real ? [keyboards.hid, keyboards.bluetooth] : [demo]).map((k) => k.disconnect()));
+
   // It has no room for what was added here. Nothing was written: let go of
   // it, and everything on screen stays as it was.
   useEffect(() => {
     if (!s.refused) return;
     store.set("real", null);
-    void t.disconnect();
+    void leave();
     setReal(null);
     setUI({ conn: "trial", note: "", ioError: s.refused.reason });
   }, [s.refused]);
@@ -394,21 +456,26 @@ export function useStudio() {
   }, []);
 
   // Has to come from a click for a real keyboard, unless it may be used
-  // already (`ask`: false). False when it is not there.
-  const connect = useCallback(async (to: "demo" | Way, ask = true) => {
+  // already (`ask`: false). `cable`: over the cable and no other way. False
+  // when it is not there.
+  const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false) => {
+    if (to === "demo" && owes()) {
+      setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、書き込みの続きから使えます。` });
+      return false;
+    }
     const next = to === "demo" ? demo : keyboards[to];
     setJoining(true);
     // Opening the page connects by itself, and may have something to say
     if (ask) setUI({ ioError: "" });
     try {
-      if (!(await next.connect(ask))) return false;
+      if (!(await next.connect(ask, cable))) return false;
     } catch (e) {
       setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
       return false;
     } finally {
       setJoining(false);
     }
-    if (to !== "demo" && demo.snapshot().device.link !== "未接続") {
+    if (to !== "demo" && isLinked(demo.snapshot())) {
       // What was tried in the demo comes along, and waits to be sent
       const { draft } = sRef.current;
       dispatch({ type: "restore", origin: defaults(), draft });
@@ -417,12 +484,6 @@ export function useStudio() {
       await demo.disconnect();
     }
     store.set("real", to === "demo" ? null : to);
-    // The other way to a keyboard is let go of, and what it holds is read again
-    const other = to === "hid" ? "bluetooth" : "hid";
-    if (to !== "demo" && keyboards[other].snapshot().device.link !== "未接続") {
-      dispatch({ type: "detach" });
-      await keyboards[other].disconnect();
-    }
     setReal(to === "demo" ? null : to);
     setUI({ conn: "device" });
     return true;
@@ -437,15 +498,15 @@ export function useStudio() {
     // The keyboard of the last visit, if it is there. When a write to it was
     // cut off, only that keyboard can say what is missing on it: wait for it,
     // as after a cable that came out, and do not go on with the demo.
-    const way = lastWay();
-    const again = way && !qs.get("demo") && ways[way] ? way : null;
-    const waits = Object.keys(cut(boot.s)).length > 0;
+    const last = lastWay();
+    const again = last && !qs.get("demo") && ways[last] ? last : null;
     void (async () => {
       if (again && (await connect(again, false))) return;
-      if (!again || !waits) return connect("demo", false);
+      if (!again || !owes()) return connect("demo", false);
       keyboards[again].expect();
       setReal(again);
-      setUI({ conn: "device", note: `${boot.restored}左手をつなぎ直すと、続きから使えます。` });
+      const how = again === "hid" ? "左手をつなぎ直すと" : keyboards.bluetooth.returns ? "左手をそばに戻すと" : "左手をそばに戻して「Omnis をつなぐ」を押すと";
+      setUI({ conn: "device", note: `${boot.restored}${how}、続きから使えます。` });
     })();
   }, [boot, startTrial, connect]);
 
@@ -479,7 +540,7 @@ export function useStudio() {
     const at = u.link?.at ?? null;
     if (same >= 0) {
       act.combo(same);
-      if (at !== same) setUI({ hint: "この組み合わせは登録済みです。" });
+      if (at !== same) setUI({ hint: registered });
       return;
     }
     const was = at === null ? null : d.combos[at];
@@ -553,13 +614,24 @@ export function useStudio() {
       store.set("case", c);
       setUI({ caseColor: c });
     },
-    connect: () => void connect(real ?? "demo"),
-    connectReal: (way: Way) => void connect(way),
+    connect() {
+      // On which way it is there, the person says
+      if (owed) arm({ ...calm, sel: "device" });
+      else void connect(real ?? "demo");
+    },
+    connectReal: (way: Way, cable = false) => void connect(way, true, cable),
+    // The demo in place of a keyboard that a write was cut off for. Nobody can
+    // say afterwards what is missing on it, so this is asked for twice.
+    giveUp() {
+      virtual.current = true;
+      dispatch({ type: "reset", settings: defaults() });
+      void connect("demo");
+    },
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
       const left = pending(sRef.current).length;
       store.set("real", null);
-      await t.disconnect();
+      await leave();
       dispatch({ type: "detach", reason: "接続を切りました。" });
       setUI({
         conn: "trial",
@@ -620,6 +692,13 @@ export function useStudio() {
       if (sRef.current.draft.combos.every(Boolean)) return setUI({ hint: `同時押しは ${limits.combos} 個までです。使わないものを消してください。` });
       arm({ ...calm, sel: "combo", slot: "out", link: { keys: id === undefined ? [] : [id], at: null, from: id }, linking: true });
     },
+    // Enough keys. With fewer than two there is no combo of them: it keeps the
+    // ones it has.
+    linkDone() {
+      const { link: was, sel } = uiRef.current;
+      const link = was?.of ? { keys: was.of, at: was.at } : was;
+      arm({ linking: false, link, mark: [], capture: sel === "combo" && link?.at === null && link.keys.length > 1 });
+    },
     // Back to where the new combo was started
     unlink() {
       const from = uiRef.current.link?.from;
@@ -667,8 +746,16 @@ export function useStudio() {
       const u = uiRef.current;
       // It stays, whatever was held before
       tester.reset();
-      // The keys chosen for a new combo may be meant for another layer
-      if (u.sel === "combo" && u.link?.at === null) return arm({ layer: i, peek: null });
+      const { layer, down } = t.live();
+      setPassed(layer ? down : null);
+      // The keys chosen for a new combo may be meant for another layer, unless
+      // that one has a combo of them
+      if (u.sel === "combo" && u.link?.at === null) {
+        const same = u.link.keys.length > 1 ? comboAt(sRef.current.draft, { layer: i, keys: u.link.keys }) : -1;
+        if (same < 0) return arm({ layer: i, peek: null });
+        act.combo(same);
+        return setUI({ hint: registered });
+      }
       arm({ ...calm, layer: i, sel: u.sel === "combo" || u.sel === "tester" ? null : u.sel });
     },
     mode(m: Settings["mode"]) {
@@ -937,7 +1024,7 @@ export function useStudio() {
         // One step back: a question, choosing on the canvas, the selection
         if (u.guard) setUI({ guard: null });
         else if (u.move) setUI({ move: null, hint: "" });
-        else if (u.linking && u.link?.at != null) setUI({ linking: false });
+        else if (u.linking && u.link?.at != null) act.linkDone();
         else if (u.sel === "combo" && u.link?.at === null) act.unlink();
         else if (u.sel === "combos" && u.link) arm({ ...calm });
         else if (!u.fwGo) arm({ ...calm, sel: null, note: "", ioMsg: "" });
@@ -980,7 +1067,13 @@ export function useStudio() {
   });
 
   // `layer`: the one on screen. `held`: keys that are down for it now
-  return { ui, s, snap, real, joining, linked, supported, reduce, act, tester, layer, held: held?.down ?? [] };
+  return {
+    ui, s, snap, real, joining, linked, supported, reduce, act, tester, layer, held: held?.down ?? [],
+    // A write to a real keyboard was cut off, and none is chosen now
+    owed,
+    // It went away, and this browser cannot find it by itself
+    byHand: real !== null && !linked && !keyboards[real].returns,
+  };
 }
 
 export type Studio = ReturnType<typeof useStudio>;

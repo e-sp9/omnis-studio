@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { battery, onKeyboard, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
 import { Dots, layerKind, layerNames } from "@omnis/ui";
 import { useStudio, type Studio } from "./useStudio";
-import { changeText, unsupported, wayText, writeNotice } from "./text";
+import { changeText, noWay, unsupported, wayText, writeNotice } from "./text";
 import { Stage } from "./Stage";
 import { Icon } from "./Marks";
 import { ComboPanel, CombosPanel } from "./Combos";
@@ -166,7 +166,7 @@ function Footer({ st }: { st: Studio }) {
   const status = writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError);
   // An error stays until it is dealt with, so it does not hide the rest
   const more = s.failure || ui.ioError ? ui.hint : status;
-  const notes = [status, more || (!st.supported.hid && !st.supported.bluetooth && unsupported)].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
+  const notes = [status, more || (!st.supported.hid && !st.supported.bluetooth && (st.owed ? noWay : unsupported))].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
   return (
     <footer>
       <div className="history">
@@ -273,7 +273,7 @@ function Footer({ st }: { st: Studio }) {
         )}
         {(!linked || (changes.length > 0 && !flowing)) && (
           <button className="primary" disabled={st.joining || (linked && !!s.writing)} onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}>
-            {linked ? "変更を反映" : real ? "Omnis をつなぐ" : "デモ機を接続"}
+            {linked ? "変更を反映" : real || st.owed ? "Omnis をつなぐ" : "デモ機を接続"}
             <Icon name="arrow" size={19} />
           </button>
         )}

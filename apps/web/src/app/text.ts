@@ -17,7 +17,8 @@ export const modsFor = (mode: Mode): Mod[] => ["Primary", "Alt", mode === "Mac" 
 // How the settings travel right now
 export const wayText = (link: Device["link"]) => (link === "BLE" ? "無線" : "USB");
 
-export const unsupported = "このブラウザでは Omnis をつなげません。パソコンの Chrome か Edge で開いてください。デモはこのまま使えます。";
+export const noWay = "このブラウザでは Omnis をつなげません。パソコンの Chrome か Edge で開いてください。";
+export const unsupported = `${noWay}デモはこのまま使えます。`;
 
 export function writeNotice(s: SyncState, message: string, otherTab = false, ioError = "") {
   if (s.failure) return s.failure.reason;

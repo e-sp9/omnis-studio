@@ -148,6 +148,8 @@ export function ComboPanel({ st }: { st: Studio }) {
   const { keys: ids, at } = ui.link ?? { keys: [], at: null };
   const adding = at === null;
   const ready = ids.length > 1;
+  // One that is there, down to a single key for the moment
+  const short = !adding && ui.linking && !ready;
   return (
     <>
       <div className="identity">
@@ -186,11 +188,12 @@ export function ComboPanel({ st }: { st: Studio }) {
               </p>
             )}
             <div className="adds">
-              {ready && (
-                <button aria-pressed={ui.linking} onClick={() => act.arm({ linking: !ui.linking, capture: ui.linking && adding })}>
+              {(ready || short) && (
+                <button aria-pressed={ui.linking} disabled={short} onClick={() => (ui.linking ? act.linkDone() : act.arm({ linking: true, capture: false }))}>
                   {ui.linking ? "選び終わる" : ids.length < 3 ? "＋ 3 つ目のキー、選び直し" : "キーを選び直す"}
                 </button>
               )}
+              {short && <button onClick={act.linkDone}>やめる</button>}
               <LayerSelect value={ui.layer} label="働くレイヤー" set={(layer) => (at === null ? act.layer(layer) : act.comboLayer(at, layer))} />
             </div>
           </section>
