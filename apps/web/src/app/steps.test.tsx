@@ -1,17 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { defaults, initial, initialSync, macroAction, macroSteps, notRecording, putStep, sync, type Settings, type Step } from "@omnis/core";
-import { ComboPanel, KeyPanel } from "./KeyPanel";
+import { ComboPanel } from "./Combos";
+import { KeyPanel } from "./KeyPanel";
 import type { Studio, UI } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
-vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
+vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
 const { placed } = await import("./useStudio");
 
 const ui = (p: Partial<UI>) =>
-  ({ sel: 0, slot: "step", layer: 0, step: 0, swapMod: "Shift", link: null, linking: false, move: null, guard: null, rec: notRecording, list: false, capture: false, advance: false, ...p }) as UI;
+  ({ sel: 0, slot: "step", layer: 0, step: 0, swapMod: "Shift", link: null, linking: false, move: null, guard: null, rec: notRecording, list: false, capture: false, advance: false, peek: null, mark: [], ...p }) as UI;
 const studio = (draft: Settings, p: Partial<UI>, act = {}) =>
-  ({ ui: ui(p), s: { ...initialSync(defaults()), draft }, act, linked: true, supported: true, snap: { device: initial } }) as unknown as Studio;
+  ({ ui: ui(p), s: { ...initialSync(defaults()), draft }, act, linked: true, supported: { hid: true, bluetooth: true }, layer: p.layer ?? 0, held: [], snap: { device: initial } }) as unknown as Studio;
 const macro = (steps: Step[], change?: (s: Settings) => void) => {
   const s = defaults();
   s.layers[0][0].tap = macroAction(0);
@@ -76,6 +77,7 @@ describe("the combo being edited, after its number changed (PR #24 review, round
     // It is not there at all: not the other one, but one to make
     expect(shown(device, { link })).toEqual({ keys: [W, E], at: null });
     const html = renderToStaticMarkup(<ComboPanel st={studio(device, placed(ui({ sel: "combo", slot: "out", link }), device))} />);
+    expect(html).toContain("同時押しを追加");
     expect(html).not.toContain("この同時押しを消す");
     // The same keys on another layer are another combo
     device.combos[1] = combo([W, E], "Tab", 1);

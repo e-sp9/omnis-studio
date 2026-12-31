@@ -189,6 +189,13 @@ h1 {
   gap: 6px;
   margin-left: 4px;
 }
+.device .wire {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.3;
+}
 .device .version {
   font: 12px var(--mono);
 }
@@ -297,7 +304,26 @@ main {
 }
 .tabs {
   gap: clamp(16px, 2.2vw, 36px);
-  width: 100%;
+}
+/* All combos, beside the layers they are on */
+.layers .combos-open {
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 11px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.layers .combos-open[aria-pressed="true"] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.combos-open span {
+  min-width: 18px;
+  text-align: center;
 }
 .layers .hands {
   display: none;
@@ -335,6 +361,7 @@ main {
   top: 5px;
 }
 .when {
+  width: 100%;
   font-size: 12px;
   line-height: 20px;
 }
@@ -403,9 +430,16 @@ main {
 .accessories button[aria-pressed="true"] {
   color: var(--signal);
 }
+.canvas {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
 .board-scroll {
   display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .board-area {
@@ -415,7 +449,6 @@ main {
   touch-action: pan-y;
   container-type: inline-size;
   isolation: isolate;
-  cursor: grab;
 }
 .board-area:before {
   content: "";
@@ -435,9 +468,6 @@ main {
 }
 .board-area:not(.flat) canvas {
   animation: reveal 180ms ease-out;
-}
-.board-area:active {
-  cursor: grabbing;
 }
 .board-area canvas,
 .legends {
@@ -469,7 +499,7 @@ main {
 .board-area.offwhite .part {
   color: #050505;
 }
-.board-area .cap[aria-pressed="true"] {
+.board-area .cap:is([aria-pressed="true"], .marked) {
   color: #fff;
 }
 .board-area .part:not(:disabled):hover {
@@ -519,16 +549,10 @@ main {
   background: #c8141b;
 }
 .board-area .cap:focus-visible .legend::before,
-.board-area.inspect:not([data-detail]) .cap:focus-visible::before,
 .board-area .part:not(.cap):focus-visible {
   outline: 2px solid #c8141b;
   outline-offset: 2px;
   box-shadow: 0 0 0 2px #fff;
-}
-.board-area.inspect:not([data-detail]) .cap:focus-visible::before {
-  content: "";
-  width: 10px;
-  height: 10px;
 }
 .board-area .cap[aria-pressed="true"] .legend::after {
   content: "";
@@ -561,13 +585,74 @@ main {
 .updating .part {
   pointer-events: none;
 }
-.inspect:not([data-detail]) .part:not([tabindex="0"]),
 .inspect .part[data-plane="main"],
-.inspect:not([data-detail]) .legend,
 .updating .legend,
 .inspect .dirty:after,
 .updating .dirty:after {
   display: none;
+}
+.whole,
+.guide {
+  position: absolute;
+  z-index: 2;
+}
+/* What to do on the drawing now */
+.guide {
+  top: 2px;
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--pad));
+  padding: 7px 8px 7px 14px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.guide b {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 12px var(--mono);
+}
+.guide small {
+  display: block;
+  font-size: 12px;
+  color: inherit;
+}
+.guide button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--paper) 45%, transparent);
+  border-radius: 7px;
+  font-size: 13px;
+}
+.guide button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--paper) 14%, transparent);
+}
+.guide button:focus-visible {
+  outline-color: var(--paper);
+}
+.whole {
+  left: var(--pad);
+  top: 4px;
+  min-height: 34px;
+  padding: 0 14px 0 11px;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  font-size: 13px;
 }
 /* A corner brought close: its own controls stay in use */
 .inspect[data-detail="dial"] :is(.dial, [data-plane="corner"]) {
@@ -600,14 +685,78 @@ main {
   height: 100%;
   scale: 1 1.8;
 }
-.board-area[data-mode] {
-  cursor: default;
-}
 .board-area :is(.taken, .quiet) .legend {
   opacity: 0.72;
 }
 .board-area .kept .legend {
   font: 500 clamp(12px, 1.1cqw, 16px) var(--mono);
+}
+/* Keys that work together: a line between them, and what they do on it. Next
+   to each other the two lie on the keys, further apart on the case and the
+   page as well */
+.board-area {
+  --bridge: #fff;
+  --bridge-ink: #111;
+  /* Seen on the case and on the page, light or dark */
+  --bridge-far: #8f8f8c;
+}
+.board-area.offwhite {
+  --bridge: #1b1b1a;
+  --bridge-ink: #fff;
+  --bridge-far: #6e6e6a;
+}
+.bridge path {
+  stroke: var(--bridge);
+  stroke-width: 2;
+}
+.bridge circle {
+  fill: var(--bridge);
+  stroke: none;
+}
+.bridge.far path {
+  stroke: var(--bridge-far);
+  stroke-width: 1.75;
+}
+.overlay .bridge.on path {
+  stroke-width: 2.5;
+  stroke: var(--bridge);
+}
+.overlay .bridge.far.on path {
+  stroke: #e5262e;
+}
+.overlay .bridge.on circle {
+  fill: #fff;
+  stroke: #c8141b;
+  stroke-width: 1.5;
+}
+.board-area .links > * {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  /* Pressed in all of its 24 px, drawn in 18 */
+  border: 3px solid transparent;
+  border-inline-width: 0;
+  border-radius: 7px;
+  background: var(--bridge) padding-box;
+  color: var(--bridge-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+.board-area.tight .links > * {
+  padding: 0 2px;
+}
+/* No room between the keys for something else to press: the keys keep all of
+   theirs. A press on the name itself still opens it, see Stage. */
+.board-area .links > :is(span, [data-label="true"]) {
+  pointer-events: none;
+}
+.board-area .links > button:not(:disabled):hover {
+  background: var(--bridge) padding-box;
+}
+.board-area .links > :is([aria-pressed="true"], [data-on="true"]),
+.board-area .links > [aria-pressed="true"]:not(:disabled):hover {
+  background: #c8141b padding-box;
+  color: #fff;
 }
 .tag {
   pointer-events: auto;
@@ -692,8 +841,10 @@ main {
 .flat .legends {
   width: 94%;
   height: auto;
-  aspect-ratio: 316/101;
   margin: auto;
+}
+.flat.tight .legends {
+  width: calc(100% - 12px);
 }
 .corner-frame {
   width: 100%;
@@ -735,14 +886,14 @@ main {
 .flat .part[data-plane="corner"]:not(:disabled):hover {
   --face: #646462;
 }
-.flat .part[data-plane="corner"][aria-pressed="true"] {
+.flat .part[data-plane="corner"]:is([aria-pressed="true"], .marked) {
   --face: #c8141b;
 }
 .flat .part:not(:disabled):hover {
   background: #646462;
   color: white;
 }
-.flat .part[aria-pressed="true"] {
+.flat .part:is([aria-pressed="true"], .marked) {
   background: #c8141b;
   color: white;
 }
@@ -1523,29 +1674,138 @@ details[open] > summary svg {
   margin-right: 8px;
 }
 .pair {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  margin: 24px 0;
-}
-.pair > span {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 4px;
 }
 .pair i {
   font-style: normal;
   color: var(--muted);
-  margin: 0 12px;
 }
-.pair kbd {
+.pair kbd,
+.combos .out kbd {
   display: grid;
   place-items: center;
-  min-width: 58px;
-  height: 58px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  font: 500 13px/1 var(--sans);
+  white-space: nowrap;
+}
+.step {
+  margin-top: 20px;
+}
+.step h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.step h3 b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 600 12px var(--mono);
+}
+.step[data-now="true"] h3 b {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.step .pair {
+  gap: 8px;
+}
+.step .pair kbd {
+  min-width: 48px;
+  height: 48px;
   padding: 0 12px;
-  border: 1px solid var(--signal);
+  border-color: var(--signal);
   border-bottom-width: 3px;
   border-radius: 9px;
-  font: 500 24px/1 var(--sans);
+  font-size: 19px;
+}
+.step .pair .blank {
+  border-style: dashed;
+  color: var(--muted);
+}
+.step p {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.step .adds {
+  border: 0;
+  padding: 12px 0 0;
+}
+.step + .step {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.link.back {
+  padding: 0;
+  min-height: 24px;
+  text-decoration: none;
+}
+.capture.new {
+  justify-content: center;
+  margin-top: 14px;
+}
+.combos {
+  list-style: none;
+  margin: 10px 0 18px;
+  border-top: 1px solid var(--line);
+}
+.combos li {
+  border-bottom: 1px solid var(--line);
+  padding: 9px 8px;
+  margin: 0 -8px;
+}
+.combos li:is(:hover, :focus-within, [data-open="true"]) {
+  background: var(--paper);
+}
+.combos li:is(:hover, :focus-within, [data-open="true"]) .keys kbd {
+  border-color: var(--signal);
+}
+.combos li > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.combos svg {
+  flex: none;
+  color: var(--muted);
+}
+.combos :is(.keys, .out) {
+  min-height: 36px;
+  padding: 0 3px;
+  border-radius: 7px;
+}
+.combos .out[aria-expanded="true"] kbd {
+  border-color: var(--signal);
+}
+.combos .end {
+  margin-left: auto;
+  gap: 2px;
+}
+.combos select {
+  padding: 4px 5px;
+  font-size: 12px;
+}
+.combos .bare {
+  align-self: center;
+  width: 28px;
+  margin: 0 -4px 0 0;
+}
+.combos .recorder {
+  margin-top: 8px;
 }
 .start h2 {
   font-size: clamp(22px, 1.9vw, 28px);
@@ -1970,6 +2230,9 @@ progress::-moz-progress-bar {
   font-size: 12px;
   margin-top: 12px;
 }
+.firmware .capture {
+  margin-top: 12px;
+}
 .firmware .primary {
   width: 100%;
   margin-top: 4px;
@@ -2335,6 +2598,7 @@ progress::-moz-progress-bar {
     row-gap: 2px;
   }
   .tabs {
+    width: 100%;
     justify-content: space-between;
   }
   .layers .hands {
@@ -2346,11 +2610,33 @@ progress::-moz-progress-bar {
     min-height: 26px;
     gap: 3px;
   }
-  .when {
-    width: 100%;
-  }
   .workspace:has(.inspect) .hands {
     visibility: hidden;
+  }
+  .layers .combos-open {
+    order: 4;
+    min-height: 28px;
+  }
+  /* Above the drawing: the keys take all of its height here */
+  .canvas:has(.guide) {
+    flex-direction: column;
+  }
+  .guide {
+    position: static;
+    order: -1;
+    translate: none;
+    width: auto;
+    max-width: none;
+    margin: 2px var(--pad) 6px;
+    font-size: 13px;
+    gap: 10px;
+  }
+  .guide > span {
+    flex: 1;
+  }
+  /* No keyboard to press them on */
+  .guide small {
+    display: none;
   }
   .viewbar {
     height: 52px;
@@ -2360,9 +2646,6 @@ progress::-moz-progress-bar {
     padding: 0 9px;
     gap: 0;
     white-space: nowrap;
-  }
-  .camera:has(:nth-child(4)) button {
-    padding: 0 7px;
   }
   .camera svg {
     display: none;
@@ -2417,8 +2700,10 @@ progress::-moz-progress-bar {
   .notice:empty {
     display: none;
   }
-  .board-scroll {
+  .canvas {
     flex: none;
+  }
+  .board-scroll {
     overflow-x: auto;
   }
   .board-area:not(.inspect) {
@@ -2463,18 +2748,7 @@ progress::-moz-progress-bar {
     display: none;
   }
 }
-/* The smallest phones: the views get a row of their own */
 @media (max-width: 379px) {
-  .viewbar {
-    height: auto;
-    grid-template-columns: 1fr 1fr;
-    padding-bottom: 8px;
-  }
-  .camera {
-    grid-column: span 2;
-    grid-row: 1;
-    justify-content: center;
-  }
   .layers button {
     font-size: 12px;
     gap: 3px;
@@ -2485,6 +2759,16 @@ progress::-moz-progress-bar {
   /* "New" says enough without the number */
   .device .version:has(em) {
     font-size: 0;
+  }
+  .device {
+    padding: 0 8px;
+  }
+  .device .wire {
+    padding: 1px 4px;
+  }
+  .device > span + span {
+    margin-left: 5px;
+    padding-left: 5px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

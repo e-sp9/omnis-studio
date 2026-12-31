@@ -3,7 +3,7 @@ import {
   anchors, both, defaults, dropMacro, guards, hidUsage, keys, layerActions, layerOf, macroProblem, macroSlot, macroSteps, occupied, onceTarget, unshifted,
   type Mod, type Mode, type Step,
 } from "@omnis/core";
-import { comboText, describe, keyName, keyText, layerKind, layerNames, modLabel, short, where } from "@omnis/ui";
+import { comboText, describe, keyName, layerKind, layerNames, modLabel, short, where } from "@omnis/ui";
 import type { Slot, Studio } from "./useStudio";
 import { Badges, Segments, Slider, Toggle } from "./Controls";
 import { Recorder, word } from "./Recorder";
@@ -19,13 +19,48 @@ export const place = (id: number) =>
     .replace(/（.*?）| ?1(\.\d+)?u| [\d.]+ mm/g, "");
 
 // Whole keys for a purpose: the short press, and the long one if it has any
-const presets: readonly (readonly [string, string, (m: Mode) => { tap: string; hold?: string }])[] = [
+type Preset = readonly [string, string, (m: Mode) => { tap: string; hold?: string }];
+const languages: readonly Preset[] = [
+  ["英数入力にする", "いつ押しても英数入力になります", () => ({ tap: "Eisu" })],
+  ["かな入力にする", "いつ押してもかな入力になります", () => ({ tap: "Kana" })],
+  ["日本語と英字の切り替え", "押すたびに英字と日本語が入れ替わります", () => ({ tap: "Lang" })],
+];
+const presets: readonly Preset[] = [
   ["音声入力", "短く押すと切り替え、押し続けている間だけ話せます", () => ({ tap: "Toggle", hold: "PTT" })],
   ["画面の一部を撮影", "範囲を選んで撮影します", (m) => ({ tap: m === "Mac" ? "Primary+Shift+4" : "Shift+GUI+S" })],
   ["コピーと貼り付け", "短く押すとコピー、長押しで貼り付け", () => ({ tap: "Primary+C", hold: "Primary+V" })],
   ["取り消しとやり直し", "短く押すと取り消し、長押しでやり直し", () => ({ tap: "Primary+Z", hold: "Primary+Shift+Z" })],
-  ["日本語と英字の切り替え", "入力の言語を切り替えます", () => ({ tap: "Lang" })],
+  ...languages,
 ];
+// What keys pressed together are often used for
+export const comboPresets: readonly Preset[] = [
+  ...languages,
+  presets[1],
+  ["コピー", "選んだものをコピーします", () => ({ tap: "Primary+C" })],
+  ["貼り付け", "コピーしたものを貼り付けます", () => ({ tap: "Primary+V" })],
+];
+export function Presets({ list, mode, open, chosen, pick }: { list: readonly Preset[]; mode: Mode; open?: boolean; chosen: (p: ReturnType<Preset[2]>) => boolean; pick: (p: ReturnType<Preset[2]>) => void }) {
+  return (
+    <details className="presets" open={open || undefined}>
+      <summary>
+        用途から選ぶ
+        <Icon name="down" size={14} />
+      </summary>
+      {list.map(([name, text, of]) => {
+        const p = of(mode);
+        return (
+          <button key={name} aria-pressed={chosen(p)} onClick={() => pick(p)}>
+            <span>
+              {name}
+              <small>{text}</small>
+            </span>
+            <Badges action={p.tap} mode={mode} />
+          </button>
+        );
+      })}
+    </details>
+  );
+}
 
 function Use({ label, open, onOpen, value, onRemove, children }: { label: string; open: boolean; onOpen: () => void; value: ReactNode; onRemove?: () => void; children?: ReactNode }) {
   return (
@@ -118,7 +153,7 @@ function Steps({ st, tap }: { st: Studio; tap: string }) {
 }
 
 // The question asked before the last way into a layer goes
-function Guard({ st }: { st: Studio }) {
+export function Guard({ st }: { st: Studio }) {
   const { ui, s, act } = st;
   const g = ui.guard!;
   const target = g.lost[0];
@@ -331,28 +366,12 @@ export function KeyPanel({ st, id }: { st: Studio; id: number }) {
           ) : (
             <Use label="押したとき" open={slot === "tap"} onOpen={() => open("tap")} value={<Badges action={b.tap} mode={mode} />}>
               <Recorder st={st} label="押したとき" />
-              <details className="presets">
-                <summary>
-                  用途から選ぶ
-                  <Icon name="down" size={14} />
-                </summary>
-                {presets.map(([name, text, of]) => {
-                  const p = of(mode);
-                  return (
-                    <button
-                      key={name}
-                      aria-pressed={b.tap === p.tap && (!p.hold || b.hold === p.hold)}
-                      onClick={() => act.apply((n) => Object.assign(n.layers[ui.layer][id], p), { capture: false })}
-                    >
-                      <span>
-                        {name}
-                        <small>{text}</small>
-                      </span>
-                      <Badges action={p.tap} mode={mode} />
-                    </button>
-                  );
-                })}
-              </details>
+              <Presets
+                list={presets}
+                mode={mode}
+                chosen={(p) => b.tap === p.tap && (!p.hold || b.hold === p.hold)}
+                pick={(p) => act.apply((n) => Object.assign(n.layers[ui.layer][id], p), { capture: false })}
+              />
             </Use>
           )}
           {(b.hold !== "None" || slot === "hold") && (
@@ -375,7 +394,13 @@ export function KeyPanel({ st, id }: { st: Studio; id: number }) {
             <button onClick={() => act.linkFrom(id)}>＋ 同時押し</button>
           </div>
           {combos.map(({ c, at }) => (
-            <button className="combo-row" key={at} onClick={() => act.combo(at)}>
+            <button
+              className="combo-row"
+              key={at}
+              onPointerEnter={() => act.set({ mark: c.keys })}
+              onPointerLeave={() => act.set({ mark: [] })}
+              onClick={() => act.combo(at)}
+            >
               <Icon name="link" size={17} />
               <span>{comboText(d, c.keys, ui.layer)} の同時押し</span>
               <Badges action={c.out} mode={mode} />
@@ -436,77 +461,5 @@ export function Moving({ st }: { st: Studio }) {
         やめる
       </button>
     </div>
-  );
-}
-
-export function ComboPanel({ st }: { st: Studio }) {
-  const { s, ui, act } = st;
-  const d = s.draft;
-  const { keys: ids, at } = ui.link ?? { keys: [], at: null };
-  const ready = ids.length > 1;
-  return (
-    <>
-      <div className="identity">
-        <div>
-          <div className="eyebrow">{layerNames[ui.layer]}</div>
-          <h2>同時押し</h2>
-        </div>
-        <button className="bare" aria-label="選択を解除" onClick={act.clear}>
-          <Icon name="close" />
-        </button>
-      </div>
-      <div className="pair" aria-label={ready ? `${comboText(d, ids, ui.layer)} を同時に押す` : undefined}>
-        {ids.map((id, i) => (
-          <span key={id}>
-            {i > 0 && <i>＋</i>}
-            <kbd>{keyText(d, ui.layer, id)}</kbd>
-          </span>
-        ))}
-        {ui.linking && ids.length < 3 && (
-          <span>
-            <i>＋</i>
-            <kbd className="blank">？</kbd>
-          </span>
-        )}
-      </div>
-      {ui.guard ? (
-        <Guard st={st} />
-      ) : ui.move ? (
-        <Moving st={st} />
-      ) : !ready ? (
-        <p>図で、一緒に押すキーをもう 1 つ選んでください。</p>
-      ) : (
-        <>
-          <section className="use" data-open="true">
-            <div className="use-head">
-              <span>同時に押したとき</span>
-            </div>
-            <Recorder st={st} label="同時に押したとき" />
-          </section>
-          <div className="adds">
-            <button aria-pressed={ui.linking} onClick={() => act.arm({ linking: !ui.linking })}>
-              {ui.linking ? "選び終わる" : ids.length < 3 ? "＋ 3 つ目のキー、選び直し" : "キーを選び直す"}
-            </button>
-          </div>
-          {ui.linking && <p>図のキーを押すと、加えたり外したりできます。</p>}
-          <Slider
-            label="同時とみなす時間の差"
-            min={20}
-            max={120}
-            step={5}
-            value={d.feel.comboMs}
-            show={`${d.feel.comboMs} ミリ秒`}
-            ends={["厳しい", "ゆるい"]}
-            edit={(v, g) => act.edit((n) => (n.feel.comboMs = v), g)}
-          />
-          <p>すべての同時押しに共通です。速く打って誤って反応するときは、短くしてください。</p>
-          {at !== null && (
-            <button className="revert" onClick={() => act.removeCombo(at)}>
-              この同時押しを消す
-            </button>
-          )}
-        </>
-      )}
-    </>
   );
 }

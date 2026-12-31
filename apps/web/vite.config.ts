@@ -32,5 +32,10 @@ export default defineConfig({
     assetsInlineLimit: 0,
     // Studio targets browsers with native modulepreload support.
     modulePreload: { polyfill: false },
+    // React changes far less often than the studio, so a browser that has
+    // been here before keeps it when the studio is updated
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: "react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ }] } },
+    },
   },
 });

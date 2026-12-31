@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { battery, onKeyboard, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
 import { Dots, layerKind, layerNames } from "@omnis/ui";
 import { useStudio, type Studio } from "./useStudio";
-import { changeText, unsupported, writeNotice } from "./text";
+import { changeText, unsupported, wayText, writeNotice } from "./text";
 import { Stage } from "./Stage";
 import { Icon } from "./Marks";
-import { ComboPanel, KeyPanel, Moving, Tri } from "./KeyPanel";
+import { ComboPanel, CombosPanel } from "./Combos";
+import { KeyPanel, Moving, Tri } from "./KeyPanel";
 import { PointerPanel } from "./Pointer";
 import { DevicePanel } from "./Device";
 import { TesterPanel } from "./Tester";
@@ -17,13 +18,14 @@ function DevicePill({ st }: { st: Studio }) {
     d = snap.device,
     u = snap.update;
   const type = s.draft.power.battery;
-  const levels = [battery(d.left, type, true), battery(d.right, type, d.link === "USB")];
+  const levels = [battery(d.left, type, true), battery(d.right, type, d.right === 0)];
   const pct = u.stage === "left" ? u.progress / 2 : u.stage === "done" ? 100 : u.stage === "check" || u.stage === "usb" ? 0 : 50 + (u.stage === "right" ? u.progress / 2 : 0);
   return (
     <button className="device" aria-pressed={ui.sel === "device"} disabled={ui.fwGo} onClick={() => act.open("device")}>
       <span>
         <i className={linked ? "connected" : "disconnected"} />
         {st.joining && !linked ? "接続しています" : !linked ? "未接続" : real ? "接続中" : "デモ接続中"}
+        {linked && <b className="wire">{wayText(d.link)}</b>}
       </span>
       {linked && (
         <span className="levels">
@@ -77,10 +79,9 @@ function Header({ st }: { st: Studio }) {
   );
 }
 function Layers({ st }: { st: Studio }) {
-  const { ui, s, act, tester } = st;
+  const { ui, s, act, layer } = st;
   const d = s.draft;
   const testing = ui.sel === "tester";
-  const layer = testing ? tester.play.layer : ui.layer;
   const changes = pending(s);
   return (
     <section className="layers" aria-label="レイヤー">
@@ -93,6 +94,11 @@ function Layers({ st }: { st: Studio }) {
           </button>
         ))}
       </div>
+      <button className="combos-open" aria-pressed={ui.sel === "combos" || ui.sel === "combo"} disabled={testing || ui.fwGo} onClick={() => act.open("combos")}>
+        <Icon name="link" size={17} />
+        同時押し
+        <span>{d.combos.filter(Boolean).length}</span>
+      </button>
       <div className="hands" role="group" aria-label="表示する側">
         {["左手", "右手"].map((side, i) => (
           <button
@@ -145,9 +151,12 @@ function Footer({ st }: { st: Studio }) {
       );
       return reject(field ? `「${field.slice(0, 48)}」が不正です。` : "設定の形式が合いません。");
     }
-    act.arm({ guard: null, move: null, link: null, linking: false, sel: ui.sel === "combo" ? null : ui.sel, slot: "tap", capture: false });
+    act.arm({ guard: null, move: null, link: null, linking: false, sel: ui.sel === "combo" ? "combos" : ui.sel, slot: "tap", capture: false });
     act.dispatch({ type: "edit", draft: result.data, bulk: true });
-    act.set({ ioMsg: "設定を読み込みました。", ioError: "" });
+    // The same keys on the same layer, twice: only the first can work
+    const count = (list: unknown) => (Array.isArray(list) ? list.filter(Boolean).length : 0);
+    const twice = count((data as { combos?: unknown }).combos) - count(result.data.combos);
+    act.set({ ioMsg: `設定を読み込みました。${twice > 0 ? `同じキーの同時押しが重なっていたため、あとの ${twice} 件は除きました。` : ""}`, ioError: "" });
   }
   useEffect(() => {
     if (!ui.ioMsg && !ui.note && !ui.hint) return;
@@ -157,7 +166,7 @@ function Footer({ st }: { st: Studio }) {
   const status = writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError);
   // An error stays until it is dealt with, so it does not hide the rest
   const more = s.failure || ui.ioError ? ui.hint : status;
-  const notes = [status, more || (!st.supported && unsupported)].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
+  const notes = [status, more || (!st.supported.hid && !st.supported.bluetooth && unsupported)].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
   return (
     <footer>
       <div className="history">
@@ -302,7 +311,7 @@ function Start({ st }: { st: Studio }) {
   return (
     <div className="start">
       <h2>変えたいところを、図で選んでください。</h2>
-      <p>キーを選ぶと、次に打ったキーがそのまま割り当てになります。Shift を押しながら 2 つ目を選ぶと、同時押しを作れます。</p>
+      <p>キーを選ぶと、次に打ったキーがそのまま割り当てになります。図の上の「同時押し」からは、一緒に押すキーを決められます。</p>
       {linked && u.version !== u.target && (
         <button className="news" onClick={() => act.open("device")}>
           <span>
@@ -330,7 +339,7 @@ function Start({ st }: { st: Studio }) {
           </li>
         ))}
       </ul>
-      {!st.real && st.supported && (
+      {!st.real && (st.supported.hid || st.supported.bluetooth) && (
         <button className="link own" onClick={() => act.open("device")}>
           お手元の Omnis をつなぐ
           <Icon name="next" size={14} />
@@ -350,6 +359,8 @@ function Panel({ st }: { st: Studio }) {
     <aside className="inspector" aria-label="設定" ref={box} data-of={typeof sel === "number" ? "key" : (sel ?? "start")}>
       {typeof sel === "number" ? (
         <KeyPanel key={sel} st={st} id={sel} />
+      ) : sel === "combos" ? (
+        <CombosPanel st={st} />
       ) : sel === "combo" ? (
         <ComboPanel st={st} />
       ) : sel === "device" ? (

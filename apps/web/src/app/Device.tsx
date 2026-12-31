@@ -5,6 +5,7 @@ import { Firmware } from "./Firmware";
 import { Icon } from "./Marks";
 import type { Studio } from "./useStudio";
 import { sleepText, unsupported } from "./text";
+import { demo, type Way } from "../sources";
 
 // Keys that switch the Bluetooth destination: the way into Nav, then the key
 export function profileKeys(st: Pick<Studio, "s">): number[] {
@@ -14,25 +15,65 @@ export function profileKeys(st: Pick<Studio, "s">): number[] {
   return id < 0 || nav < 0 ? [] : [nav, id];
 }
 
-// From the demo to the keyboard on the desk
+// How the keyboard is connected, and the ways to connect the one on the desk.
+// Settings go over a cable and over the air alike.
 function Joining({ st }: { st: Studio }) {
-  const { act, linked, real, joining, supported, ui } = st;
-  if (real && linked) return null;
+  const { act, linked, real, joining, supported, ui, snap } = st;
+  const { hid, bluetooth } = supported;
+  const air = snap.device.link === "BLE";
+  const ask = (way: Way, text: string) => (
+    <button className="capture" disabled={joining || ui.fwGo} onClick={() => act.connectReal(way)}>
+      {joining ? "設定を読み出しています" : text}
+    </button>
+  );
+  if (real)
+    return (
+      <section className="joining" aria-label="接続の状態">
+        <h3>{!linked ? "接続が切れています" : air ? "無線でつながっています" : "USB でつながっています"}</h3>
+        <p>
+          {!linked
+            ? `${real === "hid" ? "左手を USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと" : "左手を Bluetooth の届く場所に戻すと"}、自動でつながります。変えた内容は画面に残っています。`
+            : air
+              ? "キー配置、同時押し、ドラムやボールの設定は、ケーブルをつながずにこのまま変えられます。"
+              : "キー配置、同時押し、ドラムやボールの設定は、Bluetooth の無線でつないだときも同じように変えられます。"}
+        </p>
+      </section>
+    );
   return (
     <section className="joining" aria-label="Omnis をつなぐ">
-      <h3>{real ? "接続が切れています" : "いまはデモです"}</h3>
-      <p>
-        {!supported
-          ? unsupported
-          : real
-            ? "左手を USB-C ケーブルでつなぎ直すと、自動でつながります。変えた内容は画面に残っています。"
-            : "画面の中のキーボードで動いていて、お手元の Omnis には何も書き込みません。つなぐときは、左手を USB-C ケーブルでパソコンにつなぎ、ブラウザが出す一覧から「Omnis」を選んでください。"}
-      </p>
-      {supported && !real && (
+      <h3>いまはデモです</h3>
+      <p>画面の中のキーボードで動いていて、お手元の Omnis には何も書き込みません。</p>
+      {linked && (
+        <div className="row">
+          デモのつなぎ方
+          <Segments
+            label="デモのつなぎ方"
+            value={air ? "BLE" : "USB + BLE"}
+            options={[
+              ["USB + BLE", "USB"],
+              ["BLE", "無線"],
+            ]}
+            set={(link) => demo.simulateWay(link)}
+          />
+        </div>
+      )}
+      {!hid && !bluetooth ? (
+        <p>{unsupported}</p>
+      ) : (
         <>
-          <button className="capture" disabled={joining || ui.fwGo} onClick={act.connectReal}>
-            {joining ? "設定を読み出しています" : "お手元の Omnis をつなぐ"}
-          </button>
+          <p>お手元の Omnis は、USB ケーブルでも Bluetooth の無線でもつなげます。どちらでも、キー配置、同時押し、ドラムやボールの設定を変えられます。</p>
+          {hid && (
+            <>
+              {ask("hid", "お手元の Omnis をつなぐ")}
+              <p>ブラウザが出す一覧から「Omnis」を選んでください。USB ケーブルでつないだものと、Bluetooth でペアリング済みのものが出ます。</p>
+            </>
+          )}
+          {bluetooth && (
+            <>
+              {ask("bluetooth", "無線（Bluetooth）で探してつなぐ")}
+              <p>{hid ? "ペアリング済みなのに上の一覧に出ないときは、こちらを使ってください。" : "ブラウザが出す一覧から「Omnis」を選んでください。"}</p>
+            </>
+          )}
           <p>一覧に Omnis が出ないときは、キーボードのファームウェアが Studio にまだ対応していません。</p>
         </>
       )}
@@ -44,7 +85,7 @@ export function DevicePanel({ st }: { st: Studio }) {
   const { s, ui, act, snap, linked, real } = st;
   const d = s.draft;
   const { left, right, profiles, profile } = snap.device;
-  const levels = [battery(left, d.power.battery, true), battery(right, d.power.battery, snap.device.link === "USB")];
+  const levels = [battery(left, d.power.battery, true), battery(right, d.power.battery, right === 0)];
   const via = profileKeys(st);
   return (
     <>

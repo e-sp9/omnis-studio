@@ -8,8 +8,6 @@ const paths = {
   next: "m9 5 7 7-7 7",
   close: "M5 5l14 14M5 19 19 5",
   cube: "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10",
-  near: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
-  top: "M3 4h7v16H3zM14 4h7v16h-7z",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   out: "M12 2v13m-5-5 5 5 5-5M4 15v6h16v-6",
   in: "M12 15V2m-5 5 5-5 5 5M4 15v6h16v-6",
