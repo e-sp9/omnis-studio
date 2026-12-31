@@ -23,7 +23,8 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { closeUp, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos } from "./scenarios.mjs";
+import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
+import { anotherKeyboard, backInReach, cableAsked, cableInTheMiddle, failsLate, givesUp, heldOnTheKeyboard, letsGo, recovers } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -175,12 +176,15 @@ try {
       if (!quick) {
         await layers(page, "3d");
         // What is pressed together, on the drawing with nothing chosen: the
-        // four of the owner, then as many as there can be
-        for (const [name, list] of [["four", four], ["crowd", crowd]]) {
+        // four of the owner, as many as there can be, all of them from one
+        // hand to the other, and those with Space
+        for (const [name, list] of [["four", four], ["crowd", crowd], ["across", across], ...Object.entries(withSpace)]) {
           await importSettings(page, core, withCombos(core, list));
           for (const [mode, text] of [["2d", "2D"], ["3d", "立体"]]) {
             await page.locator(".camera").getByText(text).click();
             await inspect(page, `${name}-${mode}`, 40);
+            const wrong = await namesAnswer(page);
+            gate(`${width}x${height}-${name}-${mode} each name answers for its own combo`, !wrong.length, { wrong });
             const labels = await openByName(page, list);
             // With room to spare each is a button of its own
             gate(`${width}x${height}-${name}-${mode} names of combos open them`, width < 1440 || !labels.length, { labels });
@@ -237,6 +241,18 @@ try {
         await page.locator(".camera").getByText(view).click();
         await measure(page, `crowd-${name}`, 40);
       }
+      // From hand to hand, and past the wide name on Space: to be read, and
+      // each to be pressed on its own
+      for (const [list, combos] of [["across", across], ...Object.entries(withSpace)]) {
+        await importSettings(page, core, withCombos(core, combos));
+        for (const [name, view] of views) {
+          await page.locator(".camera").getByText(view).click();
+          const { id } = await measure(page, `${list}-${name}`, 40);
+          const wrong = await namesAnswer(page);
+          gate(id + " each name answers for its own combo", !wrong.length, { wrong });
+          await readable(page, id);
+        }
+      }
       await page.locator(".camera").getByText("立体").click();
       for (const part of ["dial", "ball"]) {
         await page.locator(`.accessories button`)[part === "dial" ? "first" : "last"]().click();
@@ -254,6 +270,15 @@ try {
     await open(page, "3d");
     await combos(page, core);
   });
+  await check("the keys of a combo given up, and the same ones on another layer", {}, async (page) => {
+    await open(page, "3d");
+    await comboKeys(page, core);
+  });
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }])
+    await check(`${viewport.width} fingers on the drawing, and a window that goes away`, { viewport, hasTouch: true }, async (page) => {
+      await open(page, "3d");
+      await fingers(page, core);
+    });
   await check("the layer on screen follows the keys that are held", {}, async (page) => {
     await open(page, "3d");
     await heldLayers(page, core);
@@ -272,6 +297,24 @@ try {
       await page.addInitScript({ content: await fakeKeyboard() });
       await open(page, "3d");
       await wireless(page, core, way);
+    });
+  for (const [name, run] of Object.entries({
+    "another one on a cable, over WebHID": (page) => anotherKeyboard(page, core, "hid"),
+    "another one on a cable, over Web Bluetooth": (page) => anotherKeyboard(page, core, "bluetooth"),
+    "its cable in the middle of several changes": (page) => cableInTheMiddle(page, core),
+    "a write cut off, let go of, and found on either way": (page) => recovers(page, core, (state) => inspect(page, state, 40)),
+    "a write cut off, and the demo after all": (page) => givesUp(page, core),
+    "let go of on the air, for good": (page) => letsGo(page),
+    "back in reach after the page was loaded again": (page) => backInReach(page, core, (state) => inspect(page, state, 40)),
+    "the cable is asked for, over WebHID": (page) => cableAsked(page, core, "hid"),
+    "the cable is asked for, over Web Bluetooth": (page) => cableAsked(page, core, "bluetooth"),
+    "keys held while it is connected and a layer is chosen": (page) => heldOnTheKeyboard(page),
+    "a write that fails after it was given up on": (page) => failsLate(page, core),
+  }))
+    await check(`a real keyboard: ${name}`, {}, async (page) => {
+      await page.addInitScript({ content: await fakeKeyboard() });
+      await open(page, "3d");
+      await run(page);
     });
   if (!quick) {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
@@ -585,6 +628,36 @@ async function measure(page, state, legends = null) {
   );
   await page.screenshot({ path: path.join(OUT, id + ".png") });
   return { id, screen };
+}
+
+// What is printed on the keys, with the lines that run between them: all of a
+// drawing that may be wider than the window, and below its edge
+async function readable(page, id) {
+  const board = page.locator(".board-scroll");
+  const rows = [];
+  // A piece at a time, each with a part of the one before. The bar at the
+  // bottom of the window covers some of it. False when there is no more.
+  const down = (n) =>
+    board.evaluate((el, n) => {
+      const { top, height } = el.getBoundingClientRect();
+      const before = scrollY;
+      scrollTo(0, top + scrollY - innerHeight * 0.2 + Math.min(n * innerHeight * 0.4, Math.max(0, height - innerHeight * 0.4)));
+      return !n || scrollY > before + 1;
+    }, n);
+  const across = (n) =>
+    board.evaluate((el, n) => {
+      const before = el.scrollLeft;
+      el.scrollLeft = n * el.clientWidth * 0.6;
+      return (!n || el.scrollLeft > before + 1) && new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))));
+    }, n);
+  for (let y = 0; await down(y); y++)
+    for (let x = 0; await across(x); x++) rows.push(...(await contrast(page)).filter((r) => r.key !== undefined));
+  await board.evaluate((el) => (scrollTo(0, 0), (el.scrollLeft = 0)));
+  const issues = rows.filter((r) => r.ratio < r.threshold);
+  // No key is left out that has something printed on it
+  const all = await page.locator(".cap").evaluateAll((els) => els.filter((el) => el.querySelector(".legend")?.textContent.trim()).map((el) => el.dataset.key));
+  const missing = all.filter((key) => !rows.some((r) => r.key === key));
+  gate(id + " WCAG AA on the keys", !issues.length && all.length > 30 && !missing.length, { keys: all.length, missing, lines: rows.length, minimum: +Math.min(...rows.map((r) => r.ratio)).toFixed(2), issues });
 }
 
 async function inspect(page, state, legends = null) {

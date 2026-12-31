@@ -5,10 +5,10 @@ import { styled } from "./visual.mjs";
 export const key = (page, n) => page.locator(`.board-area [data-key="${n}"]`);
 export const layer = (page, n) => page.locator(".tabs button").nth(n);
 export const palette = (page, text) => page.locator(".palette").getByText(text, { exact: true });
-const selected = (page, n) => page.locator(`[data-key="${n}"][aria-pressed=true]`).waitFor();
-const status = (page, text) => page.locator(".notice").filter({ hasText: text }).waitFor();
-const legendIs = (page, n, text) => key(page, n).filter({ hasText: text }).waitFor();
-const press = (page, keys) => page.keyboard.press(keys);
+export const selected = (page, n) => page.locator(`[data-key="${n}"][aria-pressed=true]`).waitFor();
+export const status = (page, text) => page.locator(".notice").filter({ hasText: text }).waitFor();
+export const legendIs = (page, n, text) => key(page, n).filter({ hasText: text }).waitFor();
+export const press = (page, keys) => page.keyboard.press(keys);
 export const button = (page, name) => page.locator(".inspector").getByRole("button", { name, exact: true });
 const slider = (page, name) => page.getByRole("slider", { name });
 // The list stays open from one key to the next
@@ -18,12 +18,12 @@ export async function list(page) {
 }
 export const more = (page) => page.locator(".more > summary").click();
 export const saved = (page) => page.locator(".commit > span").filter({ hasText: "反映済み" }).waitFor();
-const pending = (page, n) =>
+export const pending = (page, n) =>
   page
     .locator(".commit summary")
     .filter({ hasText: `未反映 ${n} 件` })
     .waitFor();
-const upload = (page, text) =>
+export const upload = (page, text) =>
   page
     .locator("input[type=file]")
     .setInputFiles({ name: "omnis.json", mimeType: "application/json", buffer: Buffer.from(text) });
@@ -174,7 +174,7 @@ export const states = {
 
 // Both on their way before the page has drawn the first
 const together = (page, ...codes) => Promise.all(codes.map((code) => page.keyboard.down(code)));
-const view = (page, name) => page.locator(".camera").getByText(name, { exact: true }).click();
+export const view = (page, name) => page.locator(".camera").getByText(name, { exact: true }).click();
 const near = (page, part) => page.locator(`.board-area[data-detail="${part}"][data-settled="true"]`).waitFor();
 // From a corner to all the keys, where there is a model
 const stepBack = async (page) => {
@@ -463,6 +463,29 @@ export function withCombos(core, list) {
 export const four = [["Tab", 10, 11], ["Esc", 0, 1], ["Kana", 12, 13], ["Lang", 13, 16]];
 export const crowd = [["Lang", 13, 16], ["Eisu", 2, 3], ["Kana", 6, 7], ["Bksp", 12, 22], ["Primary+Shift+4", 16, 17, 18], ["Middle", 30, 31], ["PTT", 14, 32], ["Enter", 10, 13]];
 
+// Eight that lead from one hand to the other, all of them next to each other
+export const across = [["Bksp", 0, 9], ["Enter", 1, 8], ["Tab", 2, 7], ["Esc", 3, 6], ["Kana", 4, 5], ["Eisu", 10, 19], ["Lang", 11, 18], ["Del", 12, 17]];
+// Keys of one hand that are far apart, one of them with a name as wide as itself
+export const withSpace = { "q-space": [["Tab", 0, 34]], "a-space": [["Esc", 10, 34]], spaces: [["Tab", 0, 34], ["Esc", 10, 34], ["Bksp", 6, 38], ["Kana", 19, 38]] };
+
+// Whatever is in the middle of a name, as the pointer finds it, belongs to that
+// combo and no other. Where the drawing is larger than the window, each name is
+// brought into view first.
+export async function namesAnswer(page) {
+  const wrong = await page.evaluate(() => {
+    const issues = [];
+    for (const el of document.querySelectorAll('.links > button:not([data-label="true"])')) {
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (hit !== el) issues.push(`${el.dataset.keys} is under ${hit?.dataset?.keys ?? hit?.className ?? "nothing"}`);
+    }
+    return issues;
+  });
+  await page.locator(".board-scroll").evaluate((el) => (scrollTo(0, 0), (el.scrollLeft = 0)));
+  return wrong;
+}
+
 // Press the name of every combo on the drawing: each opens that one. Gives
 // back those that have no button of their own, where the keys leave no room.
 export async function openByName(page, list) {
@@ -488,12 +511,16 @@ export async function openByName(page, list) {
   return labels;
 }
 
-// What `window.board` holds, against the settings it should have
-async function holds(page, core, want) {
+// What `window.board`, or the other one, holds, against the settings it should
+// have
+export async function holds(page, core, want, which = "board") {
   const c = core.compile(want);
   const board = await page.evaluate(
-    (drum) => ({ keymap: window.board.keymap, combos: window.board.combos, macros: [...window.board.macros], drum: [...window.board.records.get(drum)] }),
-    core.blocks.drum,
+    ({ drum, which }) => {
+      const { keymap, combos, macros, records } = window[which];
+      return { keymap, combos, macros: [...macros], drum: [...records.get(drum)] };
+    },
+    { drum: core.blocks.drum, which },
   );
   c.keymap.forEach((row, l) => row.forEach((code, id) => assert.equal(board.keymap[l][core.matrix[id][0]][core.matrix[id][1]], code, `layer ${l}, key ${id}`)));
   assert.deepEqual(board.combos, c.combos);
@@ -693,7 +720,7 @@ export async function sharedPlaces(page, core) {
 }
 
 // The demo gives way to `window.board`, which holds `s`
-const real = (page) => page.locator(".device").filter({ hasText: "接続中" }).filter({ hasNotText: "デモ" }).waitFor();
+export const real = (page) => page.locator(".device").filter({ hasText: "接続中" }).filter({ hasNotText: "デモ" }).waitFor();
 async function joinWith(page, s) {
   await page.evaluate((x) => window.board.load(x), s);
   await page.locator(".device").click();
@@ -701,14 +728,14 @@ async function joinWith(page, s) {
   await real(page);
   await saved(page);
 }
-const write = (page) => page.locator(".commit .primary").click();
-const like = (s, f) => {
+export const write = (page) => page.locator(".commit .primary").click();
+export const like = (s, f) => {
   const next = structuredClone(s);
   f(next);
   return next;
 };
 // F becomes X, which takes F + J off the keyboard for a moment
-const forX = (core) => like(core.defaults(), (s) => (s.layers[0][13].tap = "X"));
+export const forX = (core) => like(core.defaults(), (s) => (s.layers[0][13].tap = "X"));
 
 // PR #24 review, round 3, Major 1: W + E, made while the cable was out, stays
 // open; the keyboard comes back with S + D in the same place, so W + E gets
@@ -1410,7 +1437,7 @@ export async function firmware(page) {
 }
 
 const marked = (page) => page.locator(".cap.marked").evaluateAll((all) => all.map((el) => +el.dataset.key).sort((a, b) => a - b));
-const middle = (locator) =>
+export const middle = (locator) =>
   locator.evaluate((el) => {
     const r = el.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height };
@@ -1424,7 +1451,7 @@ export const preset = async (scope, text) => {
   if (!(await presets.evaluate((el) => el.open))) await presets.locator("summary").click();
   await presets.locator("button", { hasText: text }).click();
 };
-const kept = async (page) => JSON.parse(await download(page));
+export const kept = async (page) => JSON.parse(await download(page));
 const combosOf = async (page) => (await kept(page)).combos ?? [];
 
 // Combos: seen on the drawing without choosing anything, listed in one place
@@ -1934,4 +1961,199 @@ export async function wireless(page, core, way) {
   want.layers[0][15].tap = "Y";
   await saved(page);
   await holds(page, core, want);
+}
+
+// Fingers on the drawing, more than one at a time and let go of in any order,
+// and a mouse whose button comes up where the page cannot hear it (Major 4 of
+// the review of PR #26): the layer that was held open never stays.
+export async function fingers(page, core) {
+  const base = () => shows(page, "01 Base");
+  const touch = await page.context().newCDPSession(page);
+  const down = new Map();
+  const send = (type, points = down) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: [...points].map(([id, { x, y }]) => ({ id, x, y })) });
+  const finger = async (n, id) => {
+    down.set(id, typeof n === "number" ? await middle(key(page, n)) : n);
+    await send("touchStart");
+  };
+  // (The end of a touch names the fingers that went up; none for the last)
+  const lift = async (id) => {
+    const at = down.get(id);
+    down.delete(id);
+    await send("touchEnd", down.size ? [[id, at]] : []);
+  };
+  const wait = (ms) => page.waitForTimeout(ms);
+  const chosen = () => page.locator('.cap[aria-pressed="true"]').count();
+  // Long enough for a layer to open, and longer
+  const long = core.defaults().feel.holdMs + 250;
+  for (const mode of ["立体", "2D"]) {
+    await view(page, mode);
+    await page.locator('.board-area.flat, .board-area[data-settled="true"]').waitFor();
+    // Space, A 60 ms later, both up again: in either order
+    for (const order of [[1, 2], [2, 1]]) {
+      await finger(34, 1);
+      await wait(60);
+      await finger(10, 2);
+      await shows(page, "02 Numbers");
+      await wait(long);
+      for (const id of order) await lift(id);
+      await base();
+      await wait(long);
+      await base();
+      await press(page, "Escape");
+      await press(page, "Escape");
+    }
+    // Two keys that each open one, and the window goes away
+    await finger(34, 1);
+    await finger(38, 2);
+    await page.waitForFunction(() => !/Base/.test(document.querySelector('.tabs [aria-pressed="true"]').textContent));
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await base();
+    await lift(1);
+    await lift(2);
+    await wait(long);
+    await base();
+    // The system takes the fingers away
+    await finger(34, 1);
+    await shows(page, "02 Numbers");
+    down.clear();
+    await send("touchCancel");
+    await base();
+    await press(page, "Escape");
+
+    // The mouse, with the window left, hidden, or the page busy elsewhere
+    const at = await middle(key(page, 34));
+    for (const away of [
+      () => window.dispatchEvent(new Event("blur")),
+      () => {
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        delete document.hidden;
+      },
+    ]) {
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await shows(page, "02 Numbers");
+      await page.evaluate(away);
+      await base();
+      await page.mouse.up();
+      await wait(long);
+      await base();
+      assert.equal(await chosen(), 0);
+      await page.mouse.move(0, 0);
+    }
+    // The number under the key: only its own finger lets go of it
+    await finger(await middle(page.locator(".tag", { hasText: "02" })), 1);
+    await shows(page, "02 Numbers");
+    await finger(10, 2);
+    await lift(2);
+    await wait(400);
+    assert.match(await page.locator('.tabs [aria-pressed="true"]').innerText(), /Numbers/);
+    await lift(1);
+    await base();
+    await press(page, "Escape");
+    await press(page, "Escape");
+
+    // While a stroke is recorded for another key, the layer it is for stays
+    await key(page, 12).click();
+    await page.locator('.record[aria-pressed="true"]').waitFor();
+    const stays = async () => {
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      for (let i = 0; i < 6; i++) {
+        await wait(long / 6);
+        assert.match(await page.locator('.tabs [aria-pressed="true"]').innerText(), /Base/);
+      }
+    };
+    await stays();
+    assert.equal(await page.locator('.record[aria-pressed="true"]').count(), 1);
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+    await press(page, "Escape");
+    await press(page, "Escape");
+    // And while the keys of a combo are chosen: Space is one of them
+    await page.locator(".combos-open").click();
+    await button(page, "＋ 同時押しを追加").click();
+    await stays();
+    await page.mouse.up();
+    await page.locator(".step .pair kbd", { hasText: "Space" }).waitFor();
+    await page.locator(".guide button").click();
+    await press(page, "Escape");
+    await base();
+  }
+  assert.equal(await download(page), core.settingsFile(core.defaults()));
+}
+
+// The keys of a combo that is there, down to one of them and given up; and the
+// keys of a new one on a layer that has a combo of them (Minor 1 and 2)
+export async function comboKeys(page, core) {
+  const names = () => caps(page.locator(".step").first());
+  const [step, own] = [page.locator(".step").first(), core.defaults().combos[0]];
+  // (A file leaves out what is as it was)
+  const all = async () => ((await kept(page)).combos ?? core.defaults().combos).filter(Boolean);
+  const ways = {
+    Esc: () => press(page, "Escape"),
+    "the drawing": () => page.locator(".guide button", { hasText: "やめる" }).click(),
+    "the panel": () => step.getByRole("button", { name: "やめる" }).click(),
+  };
+  for (const [name, giveUp] of Object.entries(ways)) {
+    await joined(page, 13, 16).click();
+    await button(page, "＋ 3 つ目のキー、選び直し").click();
+    await key(page, 16).click();
+    await guide(page, "一緒に押すもう 1 つのキーを図から選んでください");
+    assert.deepEqual(await names(), ["F", "？"], name);
+    assert.ok(await button(page, "選び終わる").isDisabled());
+    assert.equal(await page.locator(".guide button", { hasText: "選び終わる" }).count(), 0);
+    await giveUp();
+    await page.locator(".guide").waitFor({ state: "detached" });
+    assert.deepEqual(await names(), ["F", "J"], name);
+    // As it was, and it can be worked with
+    await page.getByLabel("F ＋ J を同時に押す").waitFor();
+    await button(page, "＋ 3 つ目のキー、選び直し").waitFor();
+    await page.locator(".step").nth(1).locator(".record").waitFor();
+    assert.deepEqual(await all(), [own]);
+    await press(page, "Escape");
+    await page.locator(".start").waitFor();
+  }
+  // Another key in place of J is the same combo still
+  await joined(page, 13, 16).click();
+  await button(page, "＋ 3 つ目のキー、選び直し").click();
+  await key(page, 16).click();
+  await key(page, 17).click();
+  await joined(page, 13, 17).waitFor();
+  await page.getByRole("button", { name: "取り消す" }).click();
+  await joined(page, 13, 16).waitFor();
+  await press(page, "Escape");
+  await press(page, "Escape");
+
+  // F and J on Numbers, waiting for what they do: Base has a combo of them
+  for (const choose of [() => layer(page, 0).click(), () => step.getByLabel("働くレイヤー").selectOption({ label: "Base" })]) {
+    await layer(page, 1).click();
+    await page.locator(".combos-open").click();
+    await button(page, "＋ 同時押しを追加").click();
+    await key(page, 13).click();
+    await key(page, 16).click();
+    await guide(page, "出すキーを押してください");
+    await choose();
+    await status(page, "この組み合わせは登録済みです");
+    await page.locator(".guide").waitFor({ state: "detached" });
+    await page.locator(".identity h2", { hasText: /^同時押し$/ }).waitFor();
+    // The next key is not taken for what it does
+    await page.locator("footer").click({ position: { x: 2, y: 2 } });
+    await press(page, "x");
+    assert.deepEqual(await all(), [own]);
+    await press(page, "Escape");
+    await press(page, "Escape");
+    await layer(page, 0).click();
+  }
+  // Where there is none, it goes on
+  await layer(page, 1).click();
+  await page.locator(".combos-open").click();
+  await button(page, "＋ 同時押しを追加").click();
+  await key(page, 13).click();
+  await key(page, 16).click();
+  await layer(page, 2).click();
+  await guide(page, "出すキーを押してください");
+  await press(page, "x");
+  await saved(page);
+  assert.deepEqual(await all(), [own, { layer: 2, keys: [13, 16], out: "X" }]);
 }

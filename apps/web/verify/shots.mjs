@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
-import { button, crowd, four, guide, importSettings, joined, key, layer, list, more, palette, preset, row, saved, shows, withCombos } from "./scenarios.mjs";
+import { across, button, crowd, four, guide, importSettings, joined, key, layer, list, more, palette, preset, row, saved, shows, withCombos, withSpace } from "./scenarios.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { still } from "./visual.mjs";
 
@@ -138,6 +138,23 @@ const shots = {
     await flat(page);
   },
   "10_combos_phone": (page) => combos(page, four),
+  // Eight across the hands, and keys of one hand that are far apart
+  "10_combos_across_3d": (page) => combos(page, across),
+  "10_combos_across_2d": async (page) => {
+    await combos(page, across);
+    await flat(page);
+  },
+  "10_combos_across_phone": (page) => combos(page, across),
+  "10_combos_q_space_3d": (page) => combos(page, withSpace["q-space"]),
+  "10_combos_q_space_2d": async (page) => {
+    await combos(page, withSpace["q-space"]);
+    await flat(page);
+  },
+  "10_combos_spaces_3d": (page) => combos(page, withSpace.spaces),
+  "10_combos_spaces_2d": async (page) => {
+    await combos(page, withSpace.spaces);
+    await flat(page);
+  },
   // The list, one of them pointed at
   "10_combos_list": async (page) => {
     await combos(page, four);
