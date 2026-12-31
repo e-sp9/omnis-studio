@@ -117,14 +117,17 @@ export type Update = {
   // update and written back after it. False if that did not work.
   restored?: boolean;
 };
-export type Snapshot = { device: Device; settings: Settings; update: Update };
+// `session`: the number of this connection. A new one begins with every keyboard
+// that is connected, and with every other way to the same one.
+export type Snapshot = { device: Device; settings: Settings; update: Update; session: number };
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;
   // Has to come from a click: the browser asks which keyboard to use. False
   // when nothing was chosen. Without `ask`, only a keyboard this page was
-  // allowed to use before.
-  connect(ask?: boolean): Promise<boolean>;
+  // allowed to use before. With `cable`, only one that answers over a cable.
+  connect(ask?: boolean, cable?: boolean): Promise<boolean>;
+  // Nothing brings it back but another `connect`
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;
   snapshot(): Snapshot;
@@ -134,8 +137,9 @@ export interface OmnisTransport {
   live(): Live;
   read(): Promise<Settings>;
   // `reread`: a write before this one did not end well, so what the keyboard
-  // holds has to be read first
-  write(s: Settings, reread?: boolean): Promise<void>;
+  // holds has to be read first. `session`: the connection these settings were
+  // made for. On any other one they are refused.
+  write(s: Settings, reread?: boolean, session?: number): Promise<void>;
   // Bluetooth destinations, 0 to 2
   selectProfile(i: number): Promise<void>;
   pairProfile(i: number): Promise<void>;
@@ -224,7 +228,7 @@ export class MockOmnisTransport implements OmnisTransport {
     settings?: Settings;
     writeDelayMs?: number;
   } = {}) {
-    this.state = { device: { ...initial, ...device }, settings, update: idle };
+    this.state = { device: { ...initial, ...device }, settings, update: idle, session: 0 };
     this.delay = writeDelayMs;
   }
   snapshot = () => this.state;

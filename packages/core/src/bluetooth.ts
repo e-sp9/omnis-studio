@@ -43,20 +43,65 @@ export interface BluetoothApi {
 type Listener = Parameters<HidPort["addEventListener"]>[1];
 type Changed = Parameters<HidApi["addEventListener"]>[1];
 
+// What a browser may do on its own with the keyboard over Bluetooth
+export type Air = HidApi & {
+  // Looks for it until `rest`, when it is in use, or `stop`. WebHID says by
+  // itself when a device is there; here somebody has to go and see.
+  seek(): Promise<void>;
+  rest(): void;
+  // Whether it can be found without the list of the browser
+  finds(): boolean;
+  // Let go of: nothing that was under way by then connects it again
+  stop(): void;
+};
+
 // Web Bluetooth in the form of WebHID: a device with the two interfaces a
 // cable has, so that one transport serves both.
-export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000 } = {}): HidApi & { stop(): void } {
+export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000 } = {}): Air {
   const events: Record<"connect" | "disconnect", Set<Changed>> = { connect: new Set(), disconnect: new Set() };
   const known = new Map<GattDevice, HidPort[]>();
-  // Devices in use: when one goes out of reach it is looked for again
+  // Devices a connection to is welcome, and the attempts that are on their way
   const wanted = new Set<GattDevice>();
+  const attempts = new Map<GattDevice, Promise<void>>();
+  // The one in use, or in use until it went out of reach: no other is looked for
+  let used: GattDevice | null = null;
+  let search: object | null = null;
 
-  // The browser may wait for a device that is not there for as long as it likes
-  const reach = (device: GattDevice) =>
-    Promise.race([
-      device.gatt!.connect(),
-      new Promise((_, reject) => setTimeout(() => reject(Error("The keyboard is out of reach.")), reachMs)),
-    ]);
+  const open = (device: GattDevice) => !!known.get(device)?.some((p) => p.opened);
+  // The computer keeps its own connection, for typing
+  function release(device: GattDevice) {
+    wanted.delete(device);
+    device.gatt!.disconnect();
+  }
+  // The browser may wait for a device that is not there for as long as it
+  // likes, and is there after all when nobody waits any more
+  function reach(device: GattDevice): Promise<void> {
+    wanted.add(device);
+    if (device.gatt!.connected) return Promise.resolve();
+    const going = attempts.get(device);
+    if (going) return going;
+    let timer: ReturnType<typeof setTimeout>;
+    const made = device.gatt!.connect().then(() => {
+      if (wanted.has(device)) return;
+      device.gatt!.disconnect();
+      throw Error("The keyboard was let go of.");
+    });
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error("The keyboard is out of reach.")), reachMs);
+    });
+    const attempt: Promise<void> = Promise.race([made, late])
+      .catch((e: unknown) => {
+        // Unless another attempt has taken its place
+        if (attempts.get(device) === attempt) release(device);
+        throw e;
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        if (attempts.get(device) === attempt) attempts.delete(device);
+      });
+    attempts.set(device, attempt);
+    return attempt;
+  }
 
   function meet(device: GattDevice): HidPort[] {
     const old = known.get(device);
@@ -70,18 +115,11 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
     }));
     known.set(device, list);
     device.addEventListener("gattserverdisconnected", () => {
-      // Both first, so that nobody closes the other one, which would end the search
+      // Both first: whoever hears of one may ask about the other
       for (const p of list) Object.assign(p, { opened: false });
       for (const p of list) events.disconnect.forEach((cb) => cb({ device: p }));
-      if (wanted.has(device)) void again(device, list);
     });
     return list;
-  }
-  async function again(device: GattDevice, list: HidPort[]) {
-    while (wanted.has(device) && !device.gatt!.connected) {
-      await reach(device).catch(() => new Promise((r) => setTimeout(r, retryMs)));
-    }
-    if (wanted.has(device)) for (const p of list) events.connect.forEach((cb) => cb({ device: p }));
   }
 
   function port(device: GattDevice, filter: HidFilter, uuid: string, turn: <T>(job: () => Promise<T>) => Promise<T>): HidPort {
@@ -91,6 +129,10 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
       const data = characteristic?.value;
       if (data) listeners.forEach((cb) => cb({ data }));
     };
+    const quiet = () => {
+      characteristic?.removeEventListener("characteristicvaluechanged", arrived);
+      characteristic = null;
+    };
     return {
       // The service says what it is; the name may be missing
       productName: device.name?.startsWith("Omnis") ? device.name : "Omnis",
@@ -99,25 +141,26 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
       opened: false,
       collections: [filter],
       async open() {
-        await turn(async () => {
-          if (!device.gatt!.connected) await reach(device);
-          characteristic?.removeEventListener("characteristicvaluechanged", arrived);
-          characteristic = await (await device.gatt!.getPrimaryService(TUNNEL.service)).getCharacteristic(uuid);
-          characteristic.addEventListener("characteristicvaluechanged", arrived);
-          await characteristic.startNotifications();
-        });
-        wanted.add(device);
-        Object.assign(this, { opened: true });
+        try {
+          await turn(async () => {
+            await reach(device);
+            quiet();
+            characteristic = await (await device.gatt!.getPrimaryService(TUNNEL.service)).getCharacteristic(uuid);
+            characteristic.addEventListener("characteristicvaluechanged", arrived);
+            await characteristic.startNotifications();
+          });
+          if (!wanted.has(device)) throw Error("The keyboard was let go of.");
+          Object.assign(this, { opened: true });
+        } catch (e) {
+          quiet();
+          if (!open(device)) release(device);
+          throw e;
+        }
       },
       async close() {
         Object.assign(this, { opened: false });
-        characteristic?.removeEventListener("characteristicvaluechanged", arrived);
-        characteristic = null;
-        // The computer keeps its own connection, for typing
-        if (known.get(device)?.every((p) => !p.opened)) {
-          wanted.delete(device);
-          device.gatt!.disconnect();
-        }
+        quiet();
+        if (!open(device)) release(device);
       },
       sendReport: (_, data) =>
         turn(async () => {
@@ -129,11 +172,16 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
     };
   }
 
+  const allowed = async () => (used ? [used] : [...new Set([...known.keys(), ...((await bluetooth.getDevices?.()) ?? [])])]);
+  const near = (device: GattDevice) => reach(device).then(() => true, () => false);
   return {
     async getDevices() {
-      const all = new Set([...known.keys(), ...((await bluetooth.getDevices?.()) ?? [])]);
-      const near = await Promise.all([...all].map((d) => d.gatt?.connected || reach(d).then(() => true, () => false)));
-      return [...all].filter((_, i) => near[i]).flatMap(meet);
+      const all = await allowed();
+      // With one at hand there is no need to wait for those that are not
+      const here = all.filter((d) => d.gatt!.connected);
+      if (here.length) return here.flatMap(meet);
+      const there = await Promise.all(all.map(near));
+      return all.filter((_, i) => there[i]).flatMap(meet);
     },
     async requestDevice() {
       let device: GattDevice;
@@ -148,21 +196,64 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
       return meet(device);
     },
     addEventListener: (type, cb) => void events[type].add(cb),
-    stop: () => wanted.clear(),
+    async seek() {
+      if (search) return;
+      const mine = (search = {});
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      for (let ms = retryMs; search === mine; ms = Math.min(ms * 2, retryMs * 8)) {
+        const all = await allowed().catch(() => []);
+        // (`open`: it was found, and is being asked what it holds)
+        await Promise.all(all.filter((device) => search === mine && !open(device)).map(async (device) => {
+          if (!(await near(device)) || search !== mine) return;
+          for (const p of meet(device)) events.connect.forEach((cb) => cb({ device: p }));
+        }));
+        if (search === mine) await pause(ms);
+      }
+    },
+    rest() {
+      search = null;
+      used = [...known.keys()].find(open) ?? null;
+      for (const device of [...wanted]) if (!open(device)) release(device);
+    },
+    finds: () => !!bluetooth.getDevices || known.size > 0,
+    stop() {
+      search = null;
+      used = null;
+      const all = new Set([...wanted, ...attempts.keys()]);
+      wanted.clear();
+      attempts.clear();
+      for (const device of all) device.gatt!.disconnect();
+    },
   };
 }
 
 // The same transport on that way. It cannot carry the update of the left hand,
 // which needs the cable.
 export class WebBluetoothTransport extends WebOmnisTransport {
-  private air: ReturnType<typeof tunnel> | null;
+  private air: Air | null;
+  protected override readonly wires = false;
   constructor(bluetooth: BluetoothApi | undefined, options: ConstructorParameters<typeof WebOmnisTransport>[1] & { retryMs?: number; reachMs?: number } = {}) {
     const air = bluetooth ? tunnel(bluetooth, options) : null;
     super({ hid: air ?? undefined }, options);
     this.air = air;
   }
+  override get returns() {
+    return !!this.air?.finds();
+  }
+  protected override look() {
+    void this.air?.seek();
+  }
+  protected override found() {
+    this.air?.rest();
+  }
+  // For a cable that came out: only a keyboard that was on this way before
+  protected override standIn() {
+    if (this.spare) super.standIn();
+  }
   override async disconnect() {
+    // The search first of all, so that nothing starts it again
+    const closed = super.disconnect();
     this.air?.stop();
-    await super.disconnect();
+    await closed;
   }
 }

@@ -83,6 +83,11 @@ export class Talk {
   }
   async open() {
     if (!this.port.opened) await this.port.open();
+    // Let go of while it was being opened
+    if (this.gone) {
+      await this.close();
+      throw Error(GONE);
+    }
     this.port.addEventListener("inputreport", this.onReport);
   }
   // The keyboard went away, or is let go. Whoever waits is told.
@@ -97,7 +102,13 @@ export class Talk {
     const report = new Uint8Array(REPORT);
     report.set(bytes);
     return new Promise<Uint8Array>((resolve, reject) => {
+      // A report can fail long after it was given up on. Whoever waits by then
+      // waits for something else, so each question only ever ends itself.
+      const take = (reply: Uint8Array | Error) => {
+        if (reply instanceof Error || mine(reply)) end(reply);
+      };
       const end = (reply: Uint8Array | Error) => {
+        if (this.take !== take) return;
         clearTimeout(timer);
         this.take = null;
         if (reply instanceof Error) reject(reply);
@@ -107,9 +118,7 @@ export class Talk {
         this.late = true;
         end(Error(SILENT));
       }, this.timeoutMs);
-      this.take = (reply) => {
-        if (reply instanceof Error || mine(reply)) end(reply);
-      };
+      this.take = take;
       this.port.sendReport(this.number, report).catch(() => end(Error(GONE)));
     });
   }

@@ -41,6 +41,15 @@ export class FakeKeyboard {
   plugged = true;
   // The computer is connected to it over Bluetooth
   paired = false;
+  // The system keeps what it has over Bluetooth from WebHID
+  hidden = false;
+  // An attempt to reach it over GATT while it is away fails at once, or waits
+  // for it as browsers do ("deaf": also after it was called off)
+  patience: "none" | "waits" | "deaf" = "none";
+  // How many attempts there were
+  tries = 0;
+  // The next write over GATT hangs for this long, and then fails
+  stallMs = 0;
   // What one Bluetooth packet holds, with three bytes in front
   mtu = 247;
   // The keys that are down, and who asked to be told
@@ -110,7 +119,7 @@ export class FakeKeyboard {
     };
   }
   hid: HidApi = {
-    getDevices: async () => (this.permitted ? [...(this.paired ? this.airPorts : []), ...(this.plugged ? this.ports : [])] : []),
+    getDevices: async () => (this.permitted ? [...(this.paired && !this.hidden ? this.airPorts : []), ...(this.plugged ? this.ports : [])] : []),
     requestDevice: async () => {
       if (this.chooser === "cancel") return [];
       if (this.chooser === "stranger") return [{ ...this.ports[0], productName: "Another 60" }];
@@ -145,13 +154,17 @@ export class FakeKeyboard {
   }
   comeBack() {
     this.paired = true;
-    this.arrive((this.airPorts = [this.port("air", [VIAL, OMNIS])]));
+    this.airPorts = [this.port("air", [VIAL, OMNIS])];
+    if (!this.hidden) this.arrive(this.airPorts);
+    this.waiting.forEach((w) => w.go());
+    this.waiting.clear();
   }
 
   // The service for Web Bluetooth, on the same connection. The browser keeps
   // pages away from the HID service, and a second write while one is still on
   // its way is refused.
   private gattOpen = false;
+  private waiting = new Set<{ go(): void; stop(e: Error): void }>();
   private gattGone = () => {};
   private gattDevice: GattDevice = this.gatt();
   private gatt(): GattDevice {
@@ -177,8 +190,11 @@ export class FakeKeyboard {
           if (!board.gattOpen) throw fail("NetworkError", "GATT Server is disconnected.");
           busy = true;
           const sent = data.slice();
-          await new Promise((r) => setTimeout(r));
+          const { stallMs } = board;
+          board.stallMs = 0;
+          await new Promise((r) => setTimeout(r, stallMs));
           busy = false;
+          if (stallMs) throw fail("NetworkError", "GATT operation failed for unknown reason.");
           if (!board.gattOpen) throw fail("NetworkError", "GATT Server is disconnected.");
           if (sent.length > board.mtu - 3) throw fail("NotSupportedError", "GATT operation failed.");
           board.take("air", channel, sent, send);
@@ -202,10 +218,17 @@ export class FakeKeyboard {
           return board.gattOpen;
         },
         async connect() {
+          board.tries++;
+          if (!board.paired && board.patience !== "none") await new Promise<void>((go, stop) => board.waiting.add({ go, stop }));
           if (!board.paired) throw fail("NetworkError", "Bluetooth Device is no longer in range.");
           board.gattOpen = true;
         },
-        disconnect: () => this.gattGone(),
+        disconnect: () => {
+          this.gattGone();
+          if (this.patience === "deaf") return;
+          this.waiting.forEach((w) => w.stop(fail("AbortError", "Connection attempt was aborted.")));
+          this.waiting.clear();
+        },
         async getPrimaryService(uuid) {
           if (!board.gattOpen) throw fail("NetworkError", "GATT Server is disconnected.");
           if (uuid !== TUNNEL.service) throw fail("NotFoundError", "No Services matching UUID.");
@@ -404,3 +427,17 @@ export class FakeKeyboard {
   };
   usb: UsbApi = { getDevices: async () => [], requestDevice: async () => this.usbPort };
 }
+
+// Several keyboards at one computer, as one page sees them
+export const desk = (...boards: FakeKeyboard[]): HidApi => ({
+  getDevices: async () => (await Promise.all(boards.map((b) => b.hid.getDevices()))).flat(),
+  // The list shows them all; the first one that is there is chosen
+  requestDevice: async (options) => {
+    for (const b of boards) {
+      const found = await b.hid.requestDevice(options);
+      if (found.length) return found;
+    }
+    return [];
+  },
+  addEventListener: (type, cb) => boards.forEach((b) => b.hid.addEventListener(type, cb)),
+});

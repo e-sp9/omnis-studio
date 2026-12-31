@@ -77,7 +77,7 @@ describe("the way to the keyboard on the desk", () => {
     const st = { ...studio(defaults(), { sel: "device" }), joining: false, ...p } as Studio;
     return renderToStaticMarkup(<DevicePanel st={st} />);
   };
-  const latest = { settings: defaults(), device: { ...initial, link: "USB + BLE" as const }, update: { stage: "check" as const, version: "0.9.0", target: "0.9.0", progress: 0, reason: "", slot: "A" as const } };
+  const latest = { session: 1, settings: defaults(), device: { ...initial, link: "USB + BLE" as const }, update: { stage: "check" as const, version: "0.9.0", target: "0.9.0", progress: 0, reason: "", slot: "A" as const } };
   it("starts in the demo, which says so, and says what to choose", () => {
     const html = panel({});
     expect(html).toContain("いまはデモです");

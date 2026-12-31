@@ -38,6 +38,7 @@ export const keyboards = {
   hid: new WebOmnisTransport({ hid, usb }, { files, memory }),
   bluetooth: new WebBluetoothTransport(bluetooth, { memory }),
 };
+keyboards.hid.pairWith(keyboards.bluetooth);
 export type Way = keyof typeof keyboards;
 
 // Which of them this browser has
