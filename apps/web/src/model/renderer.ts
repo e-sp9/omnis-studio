@@ -174,7 +174,7 @@ export async function renderer(canvas: HTMLCanvasElement) {
     const detailScale = width < PHONE ? Math.min(width / 84, height / 76) : Math.min(width / 132, height / 108);
     // Without much room the two 115 mm shells stand side by side with only
     // their shadows between them, so that every key stays large enough.
-    const boardScale = tight ? Math.min(width / 234, height / 126) : Math.min(width / 274, height / 147);
+    const boardScale = tight ? Math.min(width / 231, height / 126) : Math.min(width / 274, height / 147);
     const mm = (1 - close) * boardScale + close * detailScale;
     const cp = Math.cos(rad(pose.pitch)),
       sp = Math.sin(rad(pose.pitch));

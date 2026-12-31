@@ -22,7 +22,7 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("d460e90dc738");
+  expect(hex.slice(0, 12)).toBe("a88fc29c2d70");
   expect(files).not.toContain("keycap_tray.stl");
   expect(files).not.toContain("left_corner_washer.stl");
   expect(files).not.toContain("keycap_click.stl");
@@ -32,7 +32,8 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
     left_wheel: 6980,
     left_wheel_journal: 2650,
     left_control_frame: 702,
-    left_corner_module: 8030,
+    left_corner_module: 8100,
+    right_ball_cup: 19086,
     left_corner_bridge: 2094,
     left_corner_latch: 382,
     plate_key: 764,
@@ -41,8 +42,8 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
     right_plate: 8070,
     c1: 19540,
     home: 23154,
-    macro: 13860,
-    voice: 11788,
+    macro: 13192,
+    voice: 11842,
     thumb_main: 10390,
     thumb_sub: 10608,
     left_base: 6660,
@@ -112,7 +113,7 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at 4f52d5ee. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at bcc8c6a2. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
@@ -173,9 +174,11 @@ it("preserves the 60.82 mm frame, 1u clicks, sloping voice bar and both macro ch
   }
   const macro = vertices("macro");
   const { width, depth } = keys[39];
-  expect(extent("macro", 0)).toBeCloseTo(depth, 2);
-  expect(extent("macro", 1)).toBeCloseTo(width, 2);
-  const limit = (width + depth) / 2 - 6.2;
+  // keycaps.BAR_INSET shrinks the moving shells, leaving both switch seats fixed.
+  const macroInset = 0.47, voiceInset = 0.5;
+  expect(extent("macro", 0)).toBeCloseTo(depth - 2 * macroInset, 2);
+  expect(extent("macro", 1)).toBeCloseTo(width - 2 * macroInset, 2);
+  const limit = (width + depth) / 2 - 6.2 - Math.SQRT2 * macroInset;
   for (const sign of [-1, 1]) {
     let edge = -Infinity;
     for (let i = 0; i < macro.length; i += 3) {
@@ -191,14 +194,14 @@ it("preserves the 60.82 mm frame, 1u clicks, sloping voice bar and both macro ch
     const x = points[i] / 256, y = points[i + 1] / 256;
     xs.push(x);
     ys.push(y);
-    // keycaps.voice_outline limits |x| + y to 15.37 before Q8 rounding.
-    expect(Math.abs(x) + y).toBeLessThanOrEqual(15.37 + 1 / 256);
+    // Both 45° edges move inward by the same normal distance as the sides.
+    expect(Math.abs(x) + y).toBeLessThanOrEqual(15.37 - Math.SQRT2 * voiceInset + 1 / 256);
     if (points[i + 1] > 6 * 256) back = Math.max(back, points[i + 2]);
     if (points[i + 1] < -6 * 256) front = Math.max(front, points[i + 2]);
   }
-  expect(Math.min(...xs)).toBeCloseTo(-keys[32].width / 2, 2);
-  expect(Math.max(...xs)).toBeCloseTo(keys[32].width / 2, 2);
-  expect([Math.min(...ys), Math.max(...ys)]).toEqual([-8.25, 8.25]);
+  expect(Math.min(...xs)).toBeCloseTo(-keys[32].width / 2 + voiceInset, 2);
+  expect(Math.max(...xs)).toBeCloseTo(keys[32].width / 2 - voiceInset, 2);
+  expect([Math.min(...ys), Math.max(...ys)]).toEqual([-7.75, 7.75]);
   expect(back).toBeGreaterThan(front);
 });
 
