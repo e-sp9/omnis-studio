@@ -146,11 +146,22 @@ export async function changedMeanwhile(page, core, way) {
   await holds(page, core, mine);
   await holds(page, core, core.defaults(), "other");
   // Its own cable takes over, and the screen shows what it holds by now
-  await board(page, () => window.board.plug());
+  await bothIn(page);
+  await board(page, () => window.other.unplug());
   await badge(page, "USB");
   await legendIs(page, 1, "かな");
   await saved(page);
   await holds(page, core, mine);
+}
+
+// The first one gets its cable too. Nothing says which interfaces are of one
+// keyboard then, so none is opened, and the page says so.
+async function bothIn(page) {
+  await board(page, () => window.board.plug());
+  await opened(page);
+  await page.locator(".joining").getByText("Omnis が 2 台以上 USB でつながっていて").waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await board(page, async () => (await navigator.hid.getDevices()).some((p) => p.opened && p.collections.length === 1)), false);
 }
 
 // Round 2, Major 1: a write is cut off, and another keyboard is there before the
@@ -171,7 +182,7 @@ export async function anotherMeanwhile(page, core, way) {
   await joinOver(page, way);
   await cutOff(page, core);
   const left = await kept(page);
-  assert.deepEqual(Object.keys(JSON.parse(left)).sort(), ["draft", "format", "origin", "savedAt", "tried"]);
+  assert.deepEqual(Object.keys(JSON.parse(left)).sort(), ["bound", "draft", "format", "origin", "savedAt", "tried"]);
   await board(page, (s) => {
     window.other.load(s);
     window.other.permitted = true;
@@ -196,8 +207,10 @@ export async function anotherMeanwhile(page, core, way) {
   await visit(page, starts);
   await waits(await kept(page));
   assert.ok("tried" in JSON.parse(await kept(page)));
-  // On its cable this time, with the other one still in
-  await board(page, () => window.board.plug());
+  // On its cable this time, once the other one is out
+  await bothIn(page);
+  await away(page);
+  await board(page, () => window.other.unplug());
   await real(page);
   await badge(page, "USB");
   await complete(page, core);
@@ -706,7 +719,10 @@ export async function alikeOnACable(page, core, way) {
   await holds(page, core, core.defaults(), "other");
   // Its own cable takes over, with what it holds by now
   const mine = changed(core);
-  await board(page, (s) => (window.board.load(s), window.board.plug()), mine);
+  await board(page, (s) => window.board.load(s), mine);
+  await bothIn(page);
+  await badge(page, "無線");
+  await board(page, () => window.other.unplug());
   await badge(page, "USB");
   await legendIs(page, 1, "かな");
   await legendIs(page, 0, "Q");
@@ -804,6 +820,11 @@ export async function alikeTakesOver(page, core) {
   await page.waitForTimeout(500);
   await away(page);
   await board(page, () => window.other.plug());
+  await page.waitForTimeout(500);
+  await away(page);
+  await opened(page);
+  await page.locator(".joining").getByText("Omnis が 2 台以上 USB でつながっていて").waitFor();
+  await board(page, () => window.board.unplug());
   await real(page);
   await complete(page, core, "other");
   await holds(page, core, core.defaults());
@@ -837,6 +858,289 @@ export async function chosenAlone(page, core) {
   await holds(page, core, like(Y(core), (s) => (s.layers[0][13].tap = "X")));
   await holds(page, core, changed(core), "other");
 }
+
+// PR #32 review, round 1, Blocker. Two keyboards on a cable are four devices to
+// the page, and the number of one comes from only one of its two. In whatever
+// order they are listed, and with any part of them listed first, keys that are
+// changed never go to the other one.
+const orders = (list) => (list.length < 2 ? [list] : list.flatMap((v, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [v, ...rest])));
+// (The Vial interface of A, its Omnis interface, then those of B. It begins with
+// one where the two that come first are of different keyboards.)
+const all = orders([2, 1, 0, 3]);
+const parts = Array.from({ length: 14 }, (_, n) => [0, 1, 2, 3].filter((i) => (n + 1) & (1 << i)));
+assert.equal(new Set(all.map(String)).size, 24);
+const keysWritten = (page) => board(page, () => window.other.log.filter((r) => r[0] === 0x05).length);
+export async function everyOrder(page, core, way) {
+  await joinOver(page, way);
+  await board(page, () => (window.other.permitted = true));
+  let tap = "";
+  for (const lists of [...all.map((order) => [order]), ...parts.map((part) => [part, [0, 1, 2, 3]])]) {
+    await board(page, (lists) => {
+      window.lists.splice(0, Infinity, ...lists);
+      // Both cables come from one hub
+      window.board.plugged = window.other.plugged = true;
+      window.board.plug();
+      window.other.plug();
+    }, lists);
+    await page.waitForTimeout(400);
+    tap = tap === "X" ? "Y" : "X";
+    await key(page, 0).click();
+    await press(page, tap.toLowerCase());
+    await page.waitForTimeout(200);
+    assert.equal(await keysWritten(page), 0, `written to the other one, listed as ${JSON.stringify(lists)}`);
+    await saved(page);
+    await holds(page, core, core.defaults(), "other");
+    await holds(page, core, like(core.defaults(), (s) => (s.layers[0][0].tap = tap)));
+    await badge(page, "無線");
+    await opened(page);
+    await page.locator(".joining").getByText("USB には切り替えていません").waitFor();
+    await board(page, () => {
+      window.other.unplug();
+      window.board.unplug();
+    });
+    // (Its own cable may have been the last one for a moment)
+    await badge(page, "無線");
+  }
+}
+// The same when the page is loaded, for one that was used over the cable
+export async function everyOrderOnLoad(page, core) {
+  await join(page, "hid");
+  await real(page);
+  await saved(page);
+  for (const order of all) {
+    await board(page, (order) => {
+      localStorage.setItem("omnis-studio:real", "hid");
+      sessionStorage.setItem("lists", JSON.stringify([order]));
+      sessionStorage.setItem("other", JSON.stringify({ permitted: true, plugged: true }));
+    }, order);
+    await visit(page, { plugged: true });
+    await page.waitForTimeout(300);
+    await key(page, 0).click();
+    await press(page, "x");
+    await saved(page);
+    assert.equal(await keysWritten(page), 0, `written to the other one, listed as ${order}`);
+    await status(page, "自動では見分けられません");
+    assert.deepEqual(await board(page, () => [window.board.opens, window.other.opens]), [0, 0]);
+    await holds(page, core, core.defaults());
+  }
+  // Chosen from the list, it is the one that gets the change
+  await join(page, "hid");
+  await real(page);
+  await pending(page, 1);
+  await write(page);
+  await saved(page);
+  await holds(page, core, like(core.defaults(), (s) => (s.layers[0][0].tap = "X")));
+  assert.deepEqual(await board(page, () => [window.other.opens, window.other.log.length]), [0, 0]);
+}
+
+// PR #32 review, round 1, Major 2: a write was cut off, the same keyboard was
+// back and had not changed, and nothing was written yet. What is left is still
+// for that one, and another one that is there after a reload gets none of it.
+// (Nothing had got there. `cutOff` leaves a combo missing on it, and that alone
+// was enough to know that there is something left.)
+export async function stillForTheFirst(page, core, way, numbered) {
+  const theirs = numbered ? core.defaults() : changed(core);
+  if (!numbered) await numbers(page, null, null);
+  const starts = { paired: false, plugged: false, hidden: way === "bluetooth" };
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  const lost = async () => {
+    await upload(page, core.settingsFile(want));
+    await page.locator(".commit .primary", { hasText: "変更を反映" }).waitFor();
+    await board(page, () => (window.board.fault = (r) => (r[0] === 0x05 ? (setTimeout(() => window.board.walkOff()), "lost") : undefined)));
+    await write(page);
+    await away(page);
+    await board(page, () => (window.board.fault = null));
+    await holds(page, core, core.defaults());
+  };
+  const back = async () => {
+    await board(page, () => window.board.comeBack());
+    await real(page);
+    await badge(page, "無線");
+    await pending(page, 1);
+  };
+  const otherOnly = async (starting) => {
+    await board(page, (x) => sessionStorage.setItem("other", JSON.stringify(x)), { permitted: true, plugged: true, holds: theirs });
+    await visit(page, starting);
+  };
+  const refused = async (left) => {
+    await met(page);
+    await away(page);
+    await legendIs(page, 0, "X");
+    assert.equal(await kept(page), left);
+    assert.equal(await keysWritten(page), 0);
+    await holds(page, core, theirs, "other");
+  };
+  await joinOver(page, way);
+  await lost();
+  await back();
+  // Read again, so nothing of the write is in doubt any more
+  assert.ok(!("tried" in JSON.parse(await kept(page))));
+  await board(page, () => window.board.walkOff());
+  await away(page);
+  await otherOnly(starts);
+  await refused(await kept(page));
+  await board(page, () => {
+    window.other.unplug();
+    window.board.comeBack();
+  });
+  await real(page);
+  await pending(page, 1);
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+
+  // All of it is written: from then on it is not about that keyboard any more.
+  // The same with a discard.
+  for (const ends of ["written", "discarded"]) {
+    if (ends === "discarded") {
+      await board(page, () => localStorage.clear());
+      await board(page, (s) => (window.board.load(s), sessionStorage.removeItem("other")), core.defaults());
+      await visit(page, starts);
+      await joinOver(page, way);
+      await lost();
+      await back();
+      await page.locator(".commit summary").click();
+      await page.getByRole("button", { name: "すべて元に戻す" }).click();
+      await saved(page);
+      await holds(page, core, core.defaults());
+    }
+    assert.equal(await kept(page), null);
+    await board(page, () => window.board.walkOff());
+    await away(page);
+    // Changed while no keyboard is there: for whichever is next
+    await key(page, 3).click();
+    await press(page, "y");
+    await pending(page, 1);
+    assert.ok(!("bound" in JSON.parse(await kept(page))));
+    await board(page, () => localStorage.setItem("omnis-studio:real", "hid"));
+    await otherOnly(starts);
+    await real(page);
+    await badge(page, "USB");
+    await pending(page, 1);
+    await holds(page, core, theirs, "other");
+    await write(page);
+    await saved(page);
+    await holds(page, core, like(theirs, (s) => (s.layers[0][3].tap = "Y")), "other");
+  }
+}
+
+// PR #32 review, round 1, Minor 5: firmware that turns down the question for all
+// 26 bytes of its state, and answers the one for the first 18
+export async function beforeTheNumber(page, core, way) {
+  await joinOver(page, way, { infoSize: 18 });
+  await saved(page);
+  await key(page, 0).click();
+  await press(page, "x");
+  await saved(page);
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  await holds(page, core, want);
+  // Its cable takes over: it holds the same, and says no number
+  await board(page, () => window.board.plug());
+  await badge(page, "USB");
+  await legendIs(page, 0, "X");
+  await key(page, 3).click();
+  await press(page, "y");
+  await saved(page);
+  await holds(page, core, like(want, (s) => (s.layers[0][3].tap = "Y")));
+  const asked = await board(page, () => window.board.sideLog.filter((r) => r[0] === 0x90).map((r) => r[2]));
+  assert.ok(asked.includes(18) && asked.at(-1) === 18, String(asked));
+}
+
+// PR #32 review, round 1, Major 3: changes of the time to sleep that the Studio
+// before this one kept. It left out "never", which was what it began with.
+const short = (core, s) => {
+  const file = JSON.parse(core.settingsFile({ ...s, power: { battery: "NiMH", sleepMin: 30 } }));
+  return s.power.sleepMin ? { ...JSON.parse(core.settingsFile({ ...s, tri: !s.tri })), tri: s.tri } : file;
+};
+const sleeps = (core, sleepMin, tap) => like(core.defaults(), (s) => {
+  s.power.sleepMin = sleepMin;
+  if (tap) s.layers[0][0].tap = tap;
+});
+export async function sleepIsKept(page, core) {
+  const sleep = page.getByLabel("操作しないとスリープ");
+  const shown = async (min) => {
+    for (let left = 40; left && (await sleep.inputValue()) !== String(min); left--) await page.waitForTimeout(50);
+    assert.equal(await sleep.inputValue(), String(min));
+  };
+  const minutes = () => board(page, (power) => window.board.records.get(power)[1], core.blocks.power);
+  const start = async (draft) => {
+    await board(page, (draft) => {
+      localStorage.clear();
+      if (draft) localStorage.setItem("omnis-studio:draft", draft);
+    }, draft && JSON.stringify(draft));
+    await page.reload();
+    await page.locator('[data-ready="3d"][data-loading="false"]').waitFor();
+    await opened(page);
+  };
+  const onBoard = async (has, changes, ends) => {
+    await board(page, (s) => window.board.load(s), sleeps(core, has));
+    await join(page, "hid");
+    await real(page);
+    if (changes) {
+      await pending(page, changes);
+      await write(page);
+    }
+    await saved(page);
+    await shown(ends);
+    assert.equal(await minutes(), ends);
+  };
+  const savedAt = "2026-12-26T10:00:00.000Z";
+  for (const [from, to] of [[30, 0], [0, 30], [5, 0]])
+    for (const cut of [false, true]) {
+      const [origin, draft] = [from, to].map((min) => short(core, sleeps(core, min)));
+      await start({ format: 1, savedAt, origin, draft, ...(cut && { tried: draft }) });
+      await shown(to);
+      await pending(page, 1);
+      // The demo has 30 minutes: a change to that is not lost in it
+      if (to === 30) await away(page);
+      await onBoard(from, 1, to);
+    }
+  // Only a key was changed: whatever the keyboard has stays
+  for (const has of [0, 5, 30]) {
+    const [origin, draft] = ["Q", "X"].map((tap) => short(core, sleeps(core, 0, tap)));
+    await start({ format: 1, savedAt, origin, draft });
+    await pending(page, 1);
+    await shown(30);
+    await onBoard(has, 1, has);
+    await holds(page, core, sleeps(core, has, "X"));
+  }
+  // Changed here, and there again after a reload
+  await start(null);
+  await letGoOfDemo(page);
+  for (const min of [0, 5, 30, 0]) {
+    await sleep.selectOption(String(min));
+    if (min !== 30) {
+      await pending(page, 1);
+      assert.deepEqual([JSON.parse(await kept(page))].map((d) => [d.format, d.origin.power.sleepMin, d.draft.power.sleepMin]), [[2, 30, min]]);
+    }
+  }
+  await board(page, () => localStorage.setItem("omnis-studio:mode", "batch"));
+  await page.reload();
+  await opened(page);
+  await shown(0);
+  await pending(page, 1);
+  await onBoard(30, 1, 0);
+
+  // Files: what is left out is 30 minutes, whatever is on screen
+  const v1 = short(core, sleeps(core, 0));
+  assert.ok(v1.version === 1 && !("power" in v1));
+  const fewer = { ...v1, layers: v1.layers.map((l) => l.slice(0, 39)) };
+  const says = (file, sleepMin) => ({ ...file, power: { battery: "NiMH", sleepMin } });
+  const v2 = JSON.parse(core.settingsFile(sleeps(core, 5)));
+  for (const [file, min] of [[v1, 30], [says(v1, 0), 0], [fewer, 30], [says(fewer, 5), 5], [v2, 5], [says(v2, 0), 0], [fewer, 30]]) {
+    await upload(page, JSON.stringify(file));
+    await status(page, "設定を読み込みました");
+    await shown(min);
+    if (await page.locator(".commit .primary").count()) await write(page);
+    await saved(page);
+    assert.equal(await minutes(), min);
+  }
+}
+const letGoOfDemo = async (page) => {
+  await page.locator(".inspector .more", { hasText: "この画面の設定" }).locator("summary").click();
+  await button(page, "デモ機の接続を解除").click();
+  await away(page);
+};
 
 // Sleep after 30 minutes, as the firmware does until it is told otherwise: in the
 // demo, and with nothing to write on a keyboard as it was made

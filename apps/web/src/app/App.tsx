@@ -262,17 +262,22 @@ function Footer({ st }: { st: Studio }) {
           <span>
             {flowing ? (
               `反映しています${s.commit && s.commit.total > 3 ? ` ${s.commit.done}/${s.commit.total}` : ""}`
-            ) : linked ? (
+            ) : linked && !st.asking ? (
               <>
                 <Icon name="check" />
                 反映済み
               </>
             ) : (
-              "未接続"
+              st.asking ? "未反映" : "未接続"
             )}
           </span>
         )}
-        {(!linked || (changes.length > 0 && !flowing)) && (
+        {st.asking ? (
+          <button className="primary" disabled={ui.sel === "device"} onClick={() => act.open("device")}>
+            Omnis を確認
+            <Icon name="arrow" size={19} />
+          </button>
+        ) : (!linked || (changes.length > 0 && !flowing)) && (
           <button className="primary" disabled={st.joining || (linked && !!s.writing)} onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}>
             {linked ? "変更を反映" : real || st.owed ? "Omnis をつなぐ" : "デモ機を接続"}
             <Icon name="arrow" size={19} />

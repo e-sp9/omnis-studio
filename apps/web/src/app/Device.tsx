@@ -67,19 +67,38 @@ function Joining({ st }: { st: Studio }) {
       </section>
     );
   }
+  if (st.asking)
+    return (
+      <section className="joining" aria-label="更新した Omnis の確認">
+        <h3>更新した Omnis か確かめてください</h3>
+        <p role="alert">いまつながっている Omnis が、更新した Omnis と同じものか、自動では確かめられませんでした。この Omnis には何も書き込んでいません。更新前の設定は、この画面に残しています。</p>
+        <button className="capture" disabled={joining} onClick={() => void act.putBack(true)}>
+          同じ Omnis なので書き戻す
+        </button>
+        <p>別の Omnis のときは、この Omnis との接続を切って、更新した Omnis がつながるのを待ちます。</p>
+        <button className="capture" disabled={joining} onClick={() => void act.putBack(false)}>
+          書き戻さずに待つ
+        </button>
+      </section>
+    );
   if (real)
     return (
       <section className="joining" aria-label="接続の状態">
         <h3>{!linked ? "接続が切れています" : air ? "無線でつながっています" : "USB でつながっています"}</h3>
-        <p>
+        <p role={!linked && st.crowded ? "alert" : undefined}>
           {!linked
-            ? st.byHand
+            ? st.crowded
+              ? "Omnis が 2 台以上 USB でつながっていて、自動では見分けられません。つなぐ 1 台だけを USB に残すか、下のボタンを押して一覧から選んでください。変えた内容は画面に残っています。"
+              : st.byHand
               ? "左手を Bluetooth の届く場所に戻してから、下のボタンでつないでください。変えた内容は画面に残っています。"
               : `${real === "hid" ? "左手を USB-C ケーブルでつなぎ直すか、Bluetooth の届く場所に戻すと" : "左手を Bluetooth の届く場所に戻すと"}、自動でつながります。変えた内容は画面に残っています。`
             : air
               ? `キー配置、同時押し、ドラムやボールの設定は、ケーブルをつながずにこのまま変えられます。${hid ? "別の Omnis に替えるときは、その左手を USB ケーブルでつないで、下の「USB でつなぐ」を押してください。" : ""}`
               : "キー配置、同時押し、ドラムやボールの設定は、Bluetooth の無線でつないだときも同じように変えられます。"}
         </p>
+        {linked && st.crowded && (
+          <p role="alert">Omnis が 2 台以上 USB でつながっていて見分けられないため、USB には切り替えていません。いま使っている Omnis の左手だけを USB に残すと、自動で切り替わります。</p>
+        )}
         {!linked && choices}
       </section>
     );
@@ -150,7 +169,7 @@ export function DevicePanel({ st }: { st: Studio }) {
         </button>
       </div>
       <Joining st={st} />
-      {(linked || (!real && !st.owed) || ui.fwGo || snap.update.stage === "rollback") && <Firmware st={st} />}
+      {!st.asking && (linked || (!real && !st.owed) || ui.fwGo || snap.update.stage === "rollback") && <Firmware st={st} />}
       {/* Settings are read out and put back by the update, so they stay as they are */}
       <fieldset disabled={ui.fwGo}>
         <section className="part-of">

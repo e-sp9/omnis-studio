@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers, sleepsAfterHalfAnHour } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, everyOrder, everyOrderOnLoad, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -327,6 +327,15 @@ try {
     "one that is alike takes over, and a write to it is cut off": (page) => alikeTakesOver(page, core),
     "chosen over Web Bluetooth, and no other one is opened": (page) => chosenAlone(page, core),
     "sleeps after 30 minutes, as it was made": (page) => sleepsAfterHalfAnHour(page, core),
+    "two on a cable in every order, over WebHID": (page) => everyOrder(page, core, "hid"),
+    "two on a cable in every order, over Web Bluetooth": (page) => everyOrder(page, core, "bluetooth"),
+    "two on a cable in every order when the page is loaded": (page) => everyOrderOnLoad(page, core),
+    "what is left is for the first one, also after it was read again, over WebHID": (page) => stillForTheFirst(page, core, "hid", true),
+    "what is left is for the first one, also after it was read again, over Web Bluetooth": (page) => stillForTheFirst(page, core, "bluetooth", true),
+    "what is left is for the first one, by its settings": (page) => stillForTheFirst(page, core, "hid", false),
+    "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),
+    "firmware from before the number, over Web Bluetooth": (page) => beforeTheNumber(page, core, "bluetooth"),
+    "the time to sleep in older drafts, in new ones and in files": (page) => sleepIsKept(page, core),
   }))
     await check(`a real keyboard: ${name}`, {}, async (page) => {
       await page.addInitScript({ content: await fakeKeyboard() });

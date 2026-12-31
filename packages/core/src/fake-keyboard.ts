@@ -3,7 +3,7 @@
 // reached over the cable, and over Bluetooth in both ways a browser has. Used
 // by the tests and by the browser check; the product never loads it.
 import { TUNNEL, type BluetoothApi, type GattCharacteristic, type GattDevice } from "./bluetooth";
-import { blocks, CHUNK, encodeBlocks, infoBytes, liveReport, READ, REFUSED, services, u32, type Info } from "./custom";
+import { blocks, CHUNK, encodeBlocks, INFO, infoBytes, liveReport, READ, REFUSED, services, u32, type Info } from "./custom";
 import type { UsbApi, UsbPort } from "./dfu";
 import { COLS, LAYERS, OMNIS, ROWS, VIAL, type HidApi, type HidFilter, type HidPort } from "./hid";
 import { defaults, limits, type Settings } from "./settings";
@@ -53,6 +53,9 @@ export class FakeKeyboard {
   // How many attempts there were, and how often an interface of it was opened
   tries = 0;
   opens = 0;
+  // How much of its state it has: 18 bytes in firmware from before the number,
+  // which refuses to read past them
+  infoSize = INFO;
   // The next write over GATT hangs for this long, and then fails
   stallMs = 0;
   // What one Bluetooth packet holds, with three bytes in front
@@ -352,7 +355,7 @@ export class FakeKeyboard {
     const refuse = () => r.fill(REFUSED, 0, 1);
     if (len > CHUNK) return refuse();
     if (id & READ) {
-      const all = id === (services.info | READ) ? infoBytes({ ...this.info, wireless: way === "air" }) : id === (services.stores | READ) ? this.stored() : this.records.get(id & ~READ);
+      const all = id === (services.info | READ) ? infoBytes({ ...this.info, wireless: way === "air" }).subarray(0, this.infoSize) : id === (services.stores | READ) ? this.stored() : this.records.get(id & ~READ);
       if (!all || at + len > all.length) return refuse();
       r.set(all.subarray(at, at + len), 3);
       return r;
@@ -447,3 +450,9 @@ export const desk = (...boards: FakeKeyboard[]): HidApi => ({
   },
   addEventListener: (type, cb) => boards.forEach((b) => b.hid.addEventListener(type, cb)),
 });
+
+// The same, with what the browser knows in another order, or only a part of it:
+// `pick` says which places of the plain list, one after the other
+export const listed = (hid: HidApi, pick: (all: HidPort[]) => HidPort[]): HidApi => ({ ...hid, getDevices: async () => pick(await hid.getDevices()) });
+// Every order of a list
+export const orders = <T>(list: T[]): T[][] => (list.length < 2 ? [list] : list.flatMap((v, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [v, ...rest])));

@@ -262,12 +262,19 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
     await recover(await back(all, "BLE"));
     expect([Q, W, E].map((id) => code(other, id))).toEqual([0x14, 0x90, 0x91]);
   });
-  it("stays plugged in, and the first one is found on its cable all the same", async () => {
+  it("stays plugged in, and the first one is found on its cable once it is the only one there", async () => {
     const all = await cutOff();
     all.other.plug();
     await looked(all.other, all.mine);
+    all.other.log = [];
     all.mine.plug();
+    await pause(200);
+    // Which interfaces belong together, nobody can tell
+    none(all);
+    expect([all.cable.snapshot().crowded, all.other.log]).toEqual([true, []]);
+    all.other.unplug();
     await all.recover(await back(all, "USB + BLE"));
+    expect(all.cable.snapshot().crowded).toBe(false);
     expect(all.other.log.some((r) => r[0] === 0x05)).toBe(false);
   });
   it("is not used by a page that was loaded again either", async () => {
@@ -284,11 +291,14 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
     all.mine.comeBack();
     await all.recover(await back(next, "BLE"));
   });
-  it("is passed over when both are there", async () => {
+  it("is not told from the first one while both are on a cable", async () => {
     const all = await cutOff();
+    await Promise.all([all.cable.disconnect(), all.air.disconnect()]);
     all.other.plugged = all.mine.plugged = true;
     const next = new WebOmnisTransport({ hid: desk(all.other, all.mine) }, options);
     next.owed = () => owed(all.look.s);
+    await expect(next.connect(false)).rejects.toThrow("自動では見分けられません");
+    all.other.unplug();
     expect(await next.connect(false)).toBe(true);
     await all.recover(next);
   });
@@ -311,6 +321,8 @@ describe.each(["WebHID", "Web Bluetooth"])("another keyboard while a write is cu
   async function both(where: string, first = where === "both on a cable") {
     const all = await cutOff();
     const { mine, other, look } = all;
+    // (One page at a time)
+    await Promise.all([all.cable.disconnect(), all.air.disconnect()]);
     const combo = mine.combos[0];
     mine.load(changed);
     mine.combos[0] = combo;
@@ -943,14 +955,16 @@ describe.each(["WebHID", "Web Bluetooth"])("two keyboards that are alike in all 
     other.plug();
     await met(other);
     expect(link(t)).toBe("BLE");
+    other.unplug();
     mine.plug();
     await until(cable, "USB + BLE");
     expect([cable.snapshot().device.id, (await cable.read()).layers[0][W].tap]).toEqual([A, "Kana"]);
     expect(written(other)).toBe(false);
   });
-  it("is found among two on a cable when that is asked for, whichever comes first", async () => {
+  it("is used among two on a cable when it is chosen from the list, whichever comes first", async () => {
     const { mine, other, t } = await open();
     mine.plugged = other.plugged = true;
+    other.chooser = "cancel";
     const cable = new WebOmnisTransport({ hid: desk(other, mine) }, options);
     const next = way === "WebHID" ? cable : t;
     if (way === "WebHID") {
@@ -1056,11 +1070,19 @@ it("starts the new firmware on the keyboard it was for, and puts no settings on 
   other.info.id = B;
   const files = { version: "0.9.1", left: new Uint8Array(3000).fill(1), right: new Uint8Array(500).fill(2) };
   const t = new WebOmnisTransport({ hid: desk(other, mine), usb: mine.usb }, { ...options, files, restartMs: 3000 });
-  // The other one is plugged in the moment the first one restarts
-  const { unplug } = mine;
+  // The other one is plugged in the moment the first one restarts, and taken out
+  // again when both are there: until then neither is opened
+  const { plug, unplug } = mine;
   mine.unplug = () => {
     unplug.call(mine);
     other.plug();
+  };
+  mine.plug = () => {
+    plug.call(mine);
+    setTimeout(() => {
+      expect(t.snapshot()).toMatchObject({ crowded: true, device: { link: "未接続" } });
+      other.unplug();
+    }, 150);
   };
   await t.connect();
   expect(await t.prepare()).toBe(true);

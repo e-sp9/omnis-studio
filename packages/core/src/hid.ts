@@ -1,5 +1,5 @@
 import {
-  blocks, CHUNK, decodeBlocks, decodeInfo, decodeStores, encodeBlocks, fromReports, INFO, PRESSED, READ, REFUSED, REPORT, services, STORES, toReports,
+  blocks, CHUNK, decodeBlocks, decodeInfo, decodeStores, encodeBlocks, fromReports, INFO, INFO_BEFORE, PRESSED, READ, REFUSED, REPORT, services, STORES, toReports,
   type BlockName, type Info,
 } from "./custom";
 import { defaults, limits, sameKeys, type Combo, type Settings } from "./settings";
@@ -15,6 +15,9 @@ export interface HidPort {
   readonly productId: number;
   readonly opened: boolean;
   readonly collections: readonly { usagePage?: number; usage?: number; outputReports?: readonly Report[] }[];
+  // The device it is an interface of, where that is known: two of the same one
+  // belong together. WebHID does not say.
+  readonly of?: object;
   open(): Promise<void>;
   close(): Promise<void>;
   sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
@@ -36,6 +39,8 @@ export const speaks = (port: HidPort, f: HidFilter) => !!collection(port, f);
 export const GONE = "キーボードとの接続が切れました。";
 const SILENT = "キーボードから応答がありませんでした（時間切れ）。";
 const DIFFERENT = "書き込んだ内容を読み戻したところ、一致しませんでした。もう一度反映してください。";
+// The keyboard said no, which is not the same as saying nothing
+class Refused extends Error {}
 const REFUSAL = "キーボードがこの設定を受け付けませんでした。";
 const UNREADABLE = "キーボードの設定に、Studio で読み取れない値がありました。ファームウェアのバージョンが Studio に合っているか確かめてください。";
 
@@ -49,10 +54,11 @@ export const vialMarker: Marker = (n) => {
   return { ask: [0x01, 0, 0, ...mark], answers: (r) => r[0] === 0x01 && equal(r.subarray(3, 7), mark) };
 };
 // The Omnis reports return only which bytes of a block they carry. One byte
-// of the keyboard's state is asked for, at another place every time; nothing
-// else reads a single byte of it, and reading changes nothing.
+// of the keyboard's state is asked for, at another place every time, one that
+// older firmware has as well; nothing else reads a single byte of it, and
+// reading changes nothing.
 export const sideMarker: Marker = (n) => {
-  const ask = [services.info | READ, n % INFO, 1];
+  const ask = [services.info | READ, n % INFO_BEFORE, 1];
   return { ask, answers: (r) => equal(r.subarray(0, 3), ask) };
 };
 
@@ -198,7 +204,7 @@ export class Keyboard {
     let at = 0;
     for (const part of macroParts(all, 28)) {
       const reply = await this.vial.ask([0x0f, at >> 8, at & 255, part.length, ...part]);
-      if (reply[0] === REFUSED) throw Error(REFUSAL);
+      if (reply[0] === REFUSED) throw new Refused(REFUSAL);
       at += part.length;
     }
     same(all, await this.macros(all.length));
@@ -214,7 +220,7 @@ export class Keyboard {
     for (let at = 0; at < size; at += CHUNK) {
       const head = [id | READ, at, Math.min(CHUNK, size - at)];
       const reply = await this.side.ask(head, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), head));
-      if (reply[0] === REFUSED) throw Error(REFUSAL);
+      if (reply[0] === REFUSED) throw new Refused(REFUSAL);
       reports.push(reply);
     }
     return fromReports(reports);
@@ -222,16 +228,27 @@ export class Keyboard {
   async order(id: number, data: readonly number[] | Uint8Array) {
     const report = [id, 0, data.length, ...data];
     const reply = await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.slice(0, 3)));
-    if (reply[0] === REFUSED) throw Error(REFUSAL);
+    if (reply[0] === REFUSED) throw new Refused(REFUSAL);
   }
   private async setBlock(name: BlockName, data: Uint8Array) {
     for (const report of toReports(name, data)) {
       const reply = await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.subarray(0, 3)));
-      if (reply[0] === REFUSED) throw Error(REFUSAL);
+      if (reply[0] === REFUSED) throw new Refused(REFUSAL);
     }
     same(data, await this.record(blocks[name], data.length));
   }
-  info = async (): Promise<Info> => decodeInfo(await this.record(services.info, INFO));
+  // Firmware from before the number of the keyboard refuses to read past the end
+  // of its state. It is asked for what it has, from then on, too.
+  private size: typeof INFO | typeof INFO_BEFORE | null = null;
+  async info(): Promise<Info> {
+    const first = await this.record(services.info, this.size ?? INFO).catch((e: unknown) => {
+      if (this.size !== null || !(e instanceof Refused)) throw e;
+      return null;
+    });
+    const bytes = first ?? (await this.record(services.info, INFO_BEFORE));
+    this.size ??= first ? INFO : INFO_BEFORE;
+    return decodeInfo(bytes);
+  }
   stores = async () => decodeStores(await this.record(services.stores, STORES));
   // Asks to be told what is pressed. Firmware that does not know this refuses.
   async watch() {

@@ -121,12 +121,18 @@ export type Update = {
   // What was in use before the update
   previous?: string;
   // The new firmware starts with empty settings: they are read before the
-  // update and written back after it. False if that did not work.
+  // update and written back after it. False while they are not back.
   restored?: boolean;
+  // Nobody knows whether the one connected now is the one that was updated: one
+  // of them says no number. It gets none of these settings until the person has
+  // said so (see `putBack`).
+  unsure?: boolean;
 };
 // `session`: the number of this connection. A new one begins with every keyboard
 // that is connected, and with every other way to the same one.
-export type Snapshot = { device: Device; settings: Settings; update: Update; session: number };
+// `crowded`: several are on a cable, and nothing says which interfaces are of one
+// keyboard, so none of them is opened by itself.
+export type Snapshot = { device: Device; settings: Settings; update: Update; session: number; crowded?: boolean };
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;
@@ -158,6 +164,9 @@ export interface OmnisTransport {
   prepare(): Promise<boolean>;
   advance(): Promise<void>;
   reset(): Promise<void>;
+  // The answer to `unsure`. Without `same` that keyboard is let go of, nothing is
+  // written to it, and the settings wait for the other one.
+  putBack(same: boolean): Promise<void>;
 }
 export function crc32(bytes: Uint8Array) {
   let crc = -1;
@@ -337,6 +346,8 @@ export class MockOmnisTransport implements OmnisTransport {
     this.setProfiles(this.state.device.profiles.map((p) => (p.state === "ペアリング待ち" ? { name, state: "接続中" } : p)));
   }
   prepare = async () => true;
+  // (There is only one virtual keyboard)
+  putBack = async () => {};
   restartDemo() {
     const { version, target } = this.state.update;
     if (version === target)

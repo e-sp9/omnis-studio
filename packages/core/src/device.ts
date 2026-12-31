@@ -22,6 +22,7 @@ const text = {
   other: "書き込みが途中で切れた Omnis とは設定が違うため、つなぎませんでした。",
   another: "書き込みが途中で切れた Omnis とは別の Omnis のため、つなぎませんでした。",
   missing: "選んだ Omnis につなげませんでした。書き込みの残りは、この画面に残しています。ケーブルか Bluetooth の接続を確かめて、もう一度つないでください。",
+  crowded: "Omnis が 2 台以上 USB でつながっていて、自動では見分けられません。つなぐ 1 台だけを USB に残してから、「お手元の Omnis をつなぐ」を押してください。2 台ともつないだまま、一覧から選ぶこともできます。",
   several: "使える Omnis が 2 台以上あり、どれを選んだのか分かりませんでした。つなぐ 1 台だけを残して、もう一度つないでください。",
 };
 // A write was cut off, and this is not the keyboard it was for: its number says
@@ -35,17 +36,26 @@ export class OtherKeyboard extends Error {
 }
 const isOmnis = (p: HidPort) => p.productName.startsWith("Omnis");
 const sameDevice = (a: HidPort, b: HidPort) => a.vendorId === b.vendorId && a.productId === b.productId && a.productName === b.productName;
-// The ways to a keyboard, each with both interfaces: two devices over the
-// cable, one with both over Bluetooth. A keyboard can be there both ways.
-function ways(ports: HidPort[]): [vial: HidPort, side: HidPort][] {
-  const both = ports.filter((p) => speaks(p, VIAL) && speaks(p, OMNIS));
-  const rest = ports.filter((p) => !both.includes(p));
-  const sides = rest.filter((p) => speaks(p, OMNIS));
+// Over the cable WebHID gives a keyboard as two devices, and does not say that
+// they belong together: all keyboards look alike, and the number of one comes from
+// its Omnis interface only. A wrong pair would be known by the number of one and
+// write to the other.
+const loose = (ports: HidPort[]) => ports.filter((p) => !p.of && speaks(p, VIAL) !== speaks(p, OMNIS));
+// Whether there are more of those than one keyboard has: then nothing is paired
+const isCrowded = (ports: HidPort[]) => [VIAL, OMNIS].some((f) => loose(ports).filter((p) => speaks(p, f)).length > 1);
+// The ways to a keyboard, each with both interfaces: one device with both over
+// Bluetooth, two of which it is known (`of`), or the only two there are (`guess`).
+// A keyboard can be there both ways.
+type Way = { vial: HidPort; side: HidPort; guess?: boolean };
+function ways(ports: HidPort[]): Way[] {
+  const find = (list: HidPort[], f: typeof VIAL) => list.find((p) => speaks(p, f));
+  const known = [...new Set(ports.flatMap((p) => p.of ?? []))].map((of) => ports.filter((p) => p.of === of));
+  const rest = isCrowded(ports) ? [] : loose(ports);
   return [
-    ...both.map((p): [HidPort, HidPort] => [p, p]),
-    ...rest.filter((p) => speaks(p, VIAL)).flatMap((vial): [HidPort, HidPort][] => {
-      const at = sides.findIndex((p) => sameDevice(p, vial));
-      return at < 0 ? [] : [[vial, ...sides.splice(at, 1)] as [HidPort, HidPort]];
+    ...ports.filter((p) => speaks(p, VIAL) && speaks(p, OMNIS)).map((p) => ({ vial: p, side: p })),
+    ...[...known, rest].flatMap((list) => {
+      const [vial, side] = [find(list, VIAL), find(list, OMNIS)];
+      return vial && side && sameDevice(vial, side) ? [{ vial, side, ...(list === rest && { guess: true }) }] : [];
     }),
   ];
 }
@@ -55,7 +65,7 @@ const PIECE = 25;
 const states = ["空き", "登録済み", "接続中", "ペアリング待ち"] as const;
 
 // `live`: what it said is pressed, last of all. `held`: read already
-type Meeting = { ports: HidPort[]; talks: Talk[]; keyboard: Keyboard; live: Live; held?: Held };
+type Meeting = { way: Way; ports: HidPort[]; talks: Talk[]; keyboard: Keyboard; live: Live; held?: Held };
 type Link = Meeting & { info: Info };
 // Which keyboard will do. `cable`: not one on the air. `same`: only the one in
 // use now, on another way. `asked`: someone chose it. `only`: the one that was
@@ -64,7 +74,8 @@ type Link = Meeting & { info: Info };
 type Wish = { cable?: boolean; same?: boolean; asked?: boolean; only?: boolean; any?: boolean };
 // Every connection of this page has a number of its own
 let sessions = 0;
-type Work = { files: FirmwareFiles; usb: UsbPort; dfu: Dfu | null; kept: Settings | null };
+// `kept`: the settings from before the update, and `id` the keyboard they are of
+type Work = { files: FirmwareFiles; usb: UsbPort; dfu: Dfu | null; kept: Settings | null; id: string | null };
 
 // A real keyboard: Vial and the Omnis reports over WebHID, with a cable or
 // over Bluetooth, and firmware for the left hand over WebUSB. Everything goes
@@ -106,6 +117,8 @@ export class WebOmnisTransport implements OmnisTransport {
   private advancing = false;
   // Restarting into new firmware: the keyboard is expected to go away
   private restarting = false;
+  // What an update to `version` took off the keyboard `id`, until it is back there
+  private backup: { settings: Settings; id: string | null; version: string } | null = null;
 
   constructor(
     private api: { hid?: HidApi; usb?: UsbApi },
@@ -121,6 +134,8 @@ export class WebOmnisTransport implements OmnisTransport {
     api.hid?.addEventListener("disconnect", ({ device }) => {
       if (this.meeting?.ports.includes(device)) void this.leave(this.meeting);
       if (this.link?.ports.includes(device)) this.lost();
+      // With one keyboard less there may be no doubt any more
+      else if (this.wires) void this.again();
     });
     // Plugged in again, or back after an update; or the cable has come to one
     // that is connected over Bluetooth
@@ -184,8 +199,11 @@ export class WebOmnisTransport implements OmnisTransport {
     const known = await (ask ? Promise.race([this.known(), wait(2500).then((): HidPort[] => [])]) : this.known());
     // Let go of meanwhile
     if (round !== this.round) return false;
+    // With several on a cable, only the list tells which one is meant
+    const crowded = isCrowded(known);
+    if (crowded && !ask && !ways(known).length) throw Error(text.crowded);
     let other: unknown = null;
-    if (ways(known).length) {
+    if (ways(known).length && !(crowded && ask)) {
       try {
         await this.take(known, wish, round);
         return true;
@@ -198,11 +216,12 @@ export class WebOmnisTransport implements OmnisTransport {
     }
     const found = ask
       ? await hid.requestDevice({ filters: [VIAL, OMNIS] }).catch((e: unknown) => {
-          if (!other) throw e;
-          // Too long after the click there is no list any more. Then it can only
-          // be about the one that is there. Otherwise one was chosen, and that
-          // one is out of reach.
-          if (!(e instanceof Error && e.name === "SecurityError")) throw Error(text.missing);
+          // Too long after the click there is no list any more
+          const late = e instanceof Error && e.name === "SecurityError";
+          if (!other) throw late && crowded ? Error(text.several) : e;
+          // Then it can only be about the one that is there. Otherwise one was
+          // chosen, and that one is out of reach.
+          if (!late) throw Error(text.missing);
           throw ways(known).length > 1 ? Error(text.several) : other;
         })
       : [];
@@ -255,10 +274,15 @@ export class WebOmnisTransport implements OmnisTransport {
   // The two interfaces of one keyboard arrive one after the other
   private async again() {
     const { round } = this;
-    if (!this.due) return;
+    if (!this.due) return this.crowd(false);
     const ports = await this.known().catch(() => []);
-    if (round !== this.round || !this.due || !ways(ports).length) return;
+    if (round !== this.round) return;
+    this.crowd(!!this.due && isCrowded(ports));
+    if (!this.due || !ways(ports).length) return;
     await this.take(ports, null, round).catch(() => {});
+  }
+  private crowd(crowded: boolean) {
+    if (crowded !== !!this.state.crowded) this.publish({ crowded });
   }
   // In its turn, and in that of the partner when it is the one in use: a write
   // that is on its way comes to its end first, on the way it was made for.
@@ -281,17 +305,20 @@ export class WebOmnisTransport implements OmnisTransport {
     const on = () => {
       if (round !== this.round) throw Error(GONE);
     };
-    // The browser may hand over only the interface that matched
-    const known = only && ways(found).length ? [] : await this.known();
-    on();
     const old = this.link;
     const own = found.filter((p) => isOmnis(p) && !old?.ports.includes(p));
-    const there = ways(only ? this.whole(own, known) : [...new Set([...own, ...known])]);
-    const list = there.filter(([vial]) => asked || !this.others.has(vial));
-    // Looking for it may have connected those that are not wanted, too
-    await Promise.all(there.filter((way) => !list.includes(way)).flat().map((p) => p.close().catch(() => {})));
+    // What the browser hands over together belongs together. It may hand over only
+    // the interface that matched.
+    const given = only ? ways(own).map(({ vial, side }): Way => ({ vial, side })) : [];
+    const known = given.length ? [] : await this.known();
     on();
-    if (!list.length) throw Error(old ? text.same : text.unready);
+    const near = only ? this.whole(own, known) : [...new Set([...own, ...known])];
+    const there = given.length ? given : ways(near);
+    const list = there.filter(({ vial, side }) => asked || !(this.others.has(vial) && this.others.has(side)));
+    // Looking for it may have connected those that are not wanted, too
+    await Promise.all(there.filter((way) => !list.includes(way)).flatMap(({ vial, side }) => [vial, side]).map((p) => p.close().catch(() => {})));
+    on();
+    if (!list.length) throw Error(!given.length && isCrowded(near) ? text.crowded : old ? text.same : text.unready);
     let next: Link | null = null;
     let link: Link | null = null;
     let problem: unknown;
@@ -316,9 +343,10 @@ export class WebOmnisTransport implements OmnisTransport {
         link = null;
         if (better && wired && (twin || !this.current)) break;
       }
-      if (!next) throw problem ?? Error(text.same);
+      if (!next) throw problem ?? Error(!given.length && isCrowded(near) ? text.crowded : text.same);
       const held = next.held ?? (await next.keyboard.load(this.options.memory?.get()));
       await next.keyboard.watch();
+      await this.certain(next.way);
       // Let go of while it was read
       on();
       this.link = next;
@@ -337,6 +365,8 @@ export class WebOmnisTransport implements OmnisTransport {
     this.spare = false;
     this.found();
     this.feel(next.live);
+    this.crowd(!given.length && next.info.wireless && isCrowded(near));
+    this.weigh(any);
     this.show(next.info, { session: ++sessions });
     this.watch();
     // (At once: the partner may be about to do the same)
@@ -346,14 +376,18 @@ export class WebOmnisTransport implements OmnisTransport {
     if (next.info.wireless && !any) void this.partner?.again();
   }
   // The one that was chosen, with its other interface if that is missing. With
-  // several of those nobody can tell which one belongs to it.
+  // more than one keyboard there nobody can tell which one belongs to it.
   private whole(own: HidPort[], known: HidPort[]) {
-    const [one] = own;
-    if (!one || ways(own).length) return own;
-    const missing = speaks(one, VIAL) ? OMNIS : VIAL;
-    const rest = known.filter((p) => !own.includes(p) && speaks(p, missing) && !speaks(p, missing === VIAL ? OMNIS : VIAL) && sameDevice(p, one));
-    if (rest.length > 1) throw Error(text.several);
-    return [...own, ...rest];
+    if (!own.length || ways(own).length) return own;
+    const all = [...new Set([...own, ...loose(known)])];
+    if (isCrowded(all)) throw Error(text.several);
+    return all;
+  }
+  // Interfaces come and go one after the other, so for a moment the only two there
+  // are can be of two keyboards. Reading one takes longer than that moment: only
+  // then a guess counts, if there are no others by now.
+  private async certain({ vial, side, guess }: Way) {
+    if (guess && isCrowded([...new Set([vial, side, ...(await this.known())])])) throw Error(text.crowded);
   }
   // Whether this is the keyboard in use, on another way. The number of each says
   // so, whatever they hold. Without one (older firmware; WebHID knows no serial
@@ -395,7 +429,8 @@ export class WebOmnisTransport implements OmnisTransport {
   // Whether this can be the keyboard that is waited for, if there is one (see
   // `owed`). One that restarts into new firmware comes back with no settings.
   private async awaited(link: Link) {
-    const first = this.restarting ? null : this.owed();
+    if (this.restarting) return this.updated(link);
+    const first = this.owed();
     if (!first) return true;
     const { settings } = (link.held = await link.keyboard.load(first.device));
     // A write that ended well by now has nothing left
@@ -404,9 +439,30 @@ export class WebOmnisTransport implements OmnisTransport {
     if (!owed || isOwed(owed, settings, id)) return true;
     for (const p of link.ports) this.others.add(p);
     const certain = sameBoard(owed.id, id) === false;
+    await this.certain(link.way);
     throw new OtherKeyboard(certain ? text.another : text.other, link.ports, certain);
   }
-  private async meet([vial, side]: [HidPort, HidPort]): Promise<Link> {
+  // Whether this can be the one that restarts, by its number. If only one of the
+  // two says a number, it has other firmware than before: the new one, or it is
+  // not that keyboard.
+  private updated({ info, ports }: Link) {
+    const { id, version } = this.backup!;
+    const fits = sameBoard(id, info.id) ?? (info.version === version || id === info.id);
+    if (!fits) for (const p of ports) this.others.add(p);
+    return fits;
+  }
+  // What was read before an update, and the keyboard that is in use now. It is
+  // back there, or that may be another one. `any`: the person has said that this
+  // one will do, and the page knows what for.
+  private weigh(any: boolean) {
+    const { backup, link, held } = this;
+    if (!backup || !link || !held) return;
+    const there = !diff(held.settings, backup.settings).length;
+    if (there || any) this.backup = null;
+    this.step({ restored: there || (any ? undefined : false), unsure: !there && !any && sameBoard(backup.id, link.info.id) === null });
+  }
+  private async meet(way: Way): Promise<Link> {
+    const { vial, side } = way;
     const { timeoutMs } = this.options;
     const talks = [
       new Talk(vial, VIAL, vialMarker, timeoutMs),
@@ -416,7 +472,7 @@ export class WebOmnisTransport implements OmnisTransport {
         if (this.link === link) this.feel(link.live);
       }),
     ];
-    const link: Meeting = { ports: [...new Set([vial, side])], talks, keyboard: new Keyboard(talks[0], talks[1]), live: still };
+    const link: Meeting = { way, ports: [...new Set([vial, side])], talks, keyboard: new Keyboard(talks[0], talks[1]), live: still };
     this.meeting = link;
     try {
       for (const t of talks)
@@ -488,6 +544,7 @@ export class WebOmnisTransport implements OmnisTransport {
     this.round++;
     this.chosen = null;
     this.expected = null;
+    this.crowd(false);
     this.spare = false;
     const { link, meeting } = this;
     if (link) this.drop();
@@ -563,7 +620,7 @@ export class WebOmnisTransport implements OmnisTransport {
         throw e;
       }
     }
-    this.work = { files, usb: port, dfu: null, kept: null };
+    this.work = { files, usb: port, dfu: null, kept: null, id: null };
     return true;
   }
   private step(patch: Partial<Update>) {
@@ -601,6 +658,7 @@ export class WebOmnisTransport implements OmnisTransport {
       case "check":
         // The new firmware starts with empty settings
         work.kept = (this.held ??= await keyboard.load(this.state.settings)).settings;
+        work.id = this.link!.info.id;
         return this.step({ stage: "usb", progress: 0 });
       case "usb":
         work.dfu = await Dfu.open(work.usb);
@@ -651,7 +709,8 @@ export class WebOmnisTransport implements OmnisTransport {
   // one, which goes away and comes back empty
   private async restart(work: Work, keyboard: Keyboard) {
     this.restarting = true;
-    this.step({ restored: false });
+    this.backup = { settings: work.kept!, id: work.id, version: work.files.version };
+    this.step({ restored: false, unsure: false });
     await keyboard.order(services.start, [1]);
     await work.dfu!.finish();
     await work.dfu!.close();
@@ -660,22 +719,55 @@ export class WebOmnisTransport implements OmnisTransport {
     for (;;) {
       if (Date.now() >= until) throw Error("更新したあと、左手が戻ってきませんでした。USB ケーブルをつなぎ直してください。");
       const ports = await this.known();
+      this.crowd(isCrowded(ports));
       if (ways(ports).length && (await this.open(ports).then(() => true, () => false))) break;
       await wait(this.options.restartMs ? 20 : 500);
     }
     const info = await this.link!.keyboard.info();
-    // Whichever version came back, it gets the settings it had
-    const restored = await this.store(work.kept!).then(() => true, () => false);
     const previous = this.state.update.version;
-    this.step({ slot: info.slot, version: info.version, restored });
-    if (info.version !== work.files.version) return this.fail("新しいバージョンで起動できませんでした。", "start");
+    const started = info.version === work.files.version;
+    // It gets its settings back only when it is certain to be the one that had
+    // them, and has the new version. (`backup`: they are not there yet)
+    if (this.backup && started && sameBoard(work.id, info.id)) await this.returnTo().catch(() => {});
+    this.step({ slot: info.slot, version: info.version });
+    if (!started) return this.fail("新しいバージョンで起動できませんでした。", "start");
     this.work = null;
     this.show(info, { update: { ...this.state.update, stage: "done", progress: 100, reason: "", previous } });
+  }
+  private async returnTo() {
+    await this.store(this.backup!.settings);
+    this.backup = null;
+    this.step({ restored: true, unsure: false });
+  }
+  putBack(same: boolean) {
+    const { session } = this.state;
+    return this.queue(async () => {
+      if (!this.backup || !this.state.update.unsure) return;
+      this.bound(session);
+      this.online();
+      if (same) {
+        // Whatever comes of it, nobody has to be asked again
+        await this.returnTo().finally(() => this.step({ unsure: false }));
+        return;
+      }
+      const { link } = this;
+      for (const p of link!.ports) this.others.add(p);
+      this.chosen = null;
+      // From here on it is the first one again that comes back by itself
+      this.mine = this.backup.id;
+      if (this.partner) this.partner.mine = this.mine;
+      await this.leave(link);
+      this.drop();
+      // (Only now: until it is gone nobody may take it for the right one)
+      this.step({ unsure: false });
+      this.expect();
+    });
   }
   async reset() {
     const { update } = this.state;
     if (writing(update.stage)) return this.fail("更新を中止しました。", "cancel");
     this.work = null;
-    this.step({ stage: "check", progress: 0, reason: "", interrupted: undefined, cause: undefined, previous: undefined, restored: undefined });
+    this.backup = null;
+    this.step({ stage: "check", progress: 0, reason: "", interrupted: undefined, cause: undefined, previous: undefined, restored: undefined, unsure: undefined });
   }
 }

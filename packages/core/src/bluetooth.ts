@@ -154,6 +154,7 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
       productId: 0,
       opened: false,
       collections: [filter],
+      of: device,
       async open() {
         const ticket = epoch;
         let own: GattCharacteristic | null = null;

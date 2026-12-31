@@ -123,7 +123,10 @@ export const decodeLive = (r: Uint8Array): Live => ({
   down: keys.flatMap(({ id }) => (r[4 + (id >> 3)] & (1 << (id & 7)) ? [id] : [])),
 });
 
+// All of its state, and what there was of it before firmware had a number of its
+// keyboard to give (`id`)
 export const INFO = 26;
+export const INFO_BEFORE = 18;
 export const PROTOCOL = 1;
 export type Info = {
   protocol: number;
@@ -150,10 +153,12 @@ export type Info = {
 // Whether two of those numbers are of one keyboard. Null when one of them is
 // missing: then only what the keyboards hold can tell.
 export const sameBoard = (a: string | null, b: string | null) => (a && b ? a === b : null);
-const ID = 18;
 const hex = (d: Uint8Array) => (d.some(Boolean) ? [...d].map((b) => b.toString(16).padStart(2, "0")).join("") : null);
-const unhex = (id: string | null) => Array.from({ length: INFO - ID }, (_, i) => (id ? parseInt(id.slice(2 * i, 2 * i + 2), 16) : 0));
-export function decodeInfo(d: Uint8Array): Info {
+const unhex = (id: string | null) => Array.from({ length: INFO - INFO_BEFORE }, (_, i) => (id ? parseInt(id.slice(2 * i, 2 * i + 2), 16) : 0));
+export function decodeInfo(bytes: Uint8Array): Info {
+  // What older firmware does not say is zero
+  const d = new Uint8Array(INFO);
+  d.set(bytes);
   const v = new DataView(d.buffer, d.byteOffset);
   return {
     protocol: d[0],
@@ -167,8 +172,8 @@ export function decodeInfo(d: Uint8Array): Info {
     millivolts: [v.getUint16(9, true), v.getUint16(11, true)],
     optical: d[13],
     profile: d[14],
-    profiles: [...d.subarray(15, ID)],
-    id: hex(d.subarray(ID, INFO)),
+    profiles: [...d.subarray(15, INFO_BEFORE)],
+    id: hex(d.subarray(INFO_BEFORE)),
   };
 }
 // How many bytes of an update each hand has stored, and their CRC32

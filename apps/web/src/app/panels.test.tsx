@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actions, defaults, diff, initial, initialSync, keys, limits, notRecording, OtherKeyboard, type Settings } from "@omnis/core";
+import { actions, defaults, diff, initial, initialSync, keys, limits, notRecording, OtherKeyboard, sync, type Settings } from "@omnis/core";
 import { everything } from "../../../../packages/core/src/everything";
 import { ComboPanel, CombosPanel } from "./Combos";
 import { KeyPanel } from "./KeyPanel";
@@ -14,7 +14,7 @@ import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
 vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
-const { registeredAt } = await import("./useStudio");
+const { registeredAt, takenUp } = await import("./useStudio");
 
 function studio(draft: Settings, ui: Partial<Studio["ui"]> = {}): Studio {
   return {
@@ -150,6 +150,25 @@ describe("the way to the keyboard on the desk", () => {
     expect(html).not.toMatch(/同じ Omnis|設定が違う/);
     expect(words(html)).not.toMatch(inside);
   });
+  it("asks whether the one that is there was updated, and offers no other way on until that is answered", () => {
+    const html = panel({ real: "hid", asking: true, snap: { ...latest, update: { ...latest.update, stage: "done", previous: "0.8.0", restored: false, unsure: true } } });
+    expect(html).toContain("更新した Omnis か確かめてください");
+    expect(html).toContain("この Omnis には何も書き込んでいません。更新前の設定は、この画面に残しています");
+    expect(html).toMatch(/>同じ Omnis なので書き戻す<\/button>.*別の Omnis のときは.*>書き戻さずに待つ<\/button>/);
+    expect(html).not.toMatch(/左右とも最新|書き戻しました|変更を反映|USB でつながっています|お手元の Omnis をつなぐ<\/button>/);
+    expect(words(html)).not.toMatch(inside);
+  });
+  it("says why none is opened while several are on a cable, and what to do", () => {
+    const html = panel({ real: "hid", crowded: true, ...gone });
+    expect(html).toContain("自動では見分けられません。つなぐ 1 台だけを USB に残すか、下のボタンを押して一覧から選んでください");
+    expect(html).not.toContain("自動でつながります");
+    expect(html).toContain(">お手元の Omnis をつなぐ</button>");
+    // On the air meanwhile
+    const air = panel({ real: "bluetooth", crowded: true, snap: { ...latest, device: { ...latest.device, link: "BLE" } } });
+    expect(air).toContain("無線でつながっています");
+    expect(air).toContain("USB には切り替えていません。いま使っている Omnis の左手だけを USB に残すと");
+    expect(panel({ real: "bluetooth", snap: { ...latest, device: { ...latest.device, link: "BLE" } } })).not.toContain("見分けられない");
+  });
   it("starts with the time to sleep that the firmware has", () => {
     expect(panel({})).toMatch(/<option value="30" selected="">30 分<\/option>/);
   });
@@ -159,6 +178,19 @@ describe("the way to the keyboard on the desk", () => {
     expect(html).toContain("公開中の更新はありません");
     expect(html.match(/<b>—<\/b>/g)).toHaveLength(1);
     expect(html).toContain("Omnis との接続を解除");
+  });
+});
+
+describe("changes kept from an earlier visit", () => {
+  const minutes = (sleepMin: Settings["power"]["sleepMin"]) => ({ ...defaults(), power: { ...defaults().power, sleepMin } });
+  const kept = (from: Settings, to: Settings, more: object = {}) => sync(initialSync(defaults()), { type: "restore", origin: from, draft: to, ...more });
+  it("are not used up by the demo, which may hold already what they change to", () => {
+    expect(takenUp(kept(minutes(0), minutes(30)), defaults())).toBe(true);
+    expect(takenUp(kept(minutes(30), minutes(0)), defaults())).toBe(false);
+    expect(takenUp(kept(minutes(5), minutes(0)), defaults())).toBe(false);
+    // The demo reads what a write to it may have left, as any keyboard does
+    expect(takenUp(kept(minutes(0), minutes(30), { tried: minutes(30) }), defaults())).toBe(false);
+    expect(takenUp(initialSync(defaults()), defaults())).toBe(false);
   });
 });
 

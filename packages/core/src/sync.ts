@@ -88,6 +88,11 @@ export type SyncState = {
   // end well. Until one does, or the keyboard is read, it may hold either, and
   // other things may be missing there too (see `basis`).
   tried: Settings | null;
+  // A write to the keyboard `id` was begun and did not end well, so what is not
+  // written yet is meant for that one. Reading it again says how far the write
+  // got (`tried`), and does not change that. It ends when nothing is left to
+  // write, or with a discard.
+  bound: boolean;
   // Why the keyboard could not take the edits when it was attached. It stays
   // detached, and the edits stay on screen.
   refused: { reason: string } | null;
@@ -122,8 +127,8 @@ export type SyncEvent =
   // Bring back unwritten edits made against `origin`, without a keyboard
   | ({ type: "restore"; origin: Settings; draft: Settings } & Cut);
 // What a write that may have been cut off adds to unwritten edits, and which
-// keyboard it was for
-export type Cut = Partial<{ tried: Settings; base: Settings; id: string }>;
+// keyboard they are for since
+export type Cut = Partial<{ tried: Settings; base: Settings; bound: true; id: string }>;
 
 const UNDO_LIMIT = 50;
 
@@ -145,6 +150,7 @@ export function initialSync(
     failure: null,
     held: false,
     tried: null,
+    bound: false,
     refused: null,
     burst: [],
     burstFrom: null,
@@ -171,19 +177,21 @@ function attempt(s: SyncState): Settings | null {
   const sent = writing?.units.filter((u) => differs(device, writing.target, u)) ?? [];
   return sent.length ? sent.reduce((to, u) => applyUnit(to, writing!.target, u), tried ?? device) : tried;
 }
+// Whether what is unwritten is for this keyboard only, with the write on its way
+const begun = (s: SyncState) => s.bound || attempt(s) !== s.tried;
 // Kept across a reload with the edits. It has to be there before the first
 // report of a write goes out.
 export const cut = (s: SyncState): Cut => {
   const tried = attempt(s);
   const base = diff(s.base, s.device).length ? s.base : null;
-  if (!tried && !base) return {};
-  return { ...(tried && { tried }), ...(base && { base }), ...(s.id && { id: s.id }) };
+  if (!tried && !base && !(begun(s) && pending(s).length)) return {};
+  return { ...(tried && { tried }), ...(base && { base }), bound: true, ...(s.id && { id: s.id }) };
 };
 
 // What is known of the keyboard that a write was cut off on, and may be without
 // a combo or a macro since: what it held (`device`), and what was on its way
 // there (`tried`), unless that has been read since. Null when nothing is left
-// to bring back.
+// to write to it.
 export type Owed = { device: Settings; tried: Settings | null; id: string | null };
 export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s), id: s.id } : null);
 // Whether a keyboard that holds `now`, with the number `id`, can be that one.
@@ -246,6 +254,9 @@ function release(s: SyncState): SyncState {
     next = { ...next, held: true };
   return next;
 }
+
+// All of it is written, or was given up: the next edits are for any keyboard
+const free = (s: SyncState): SyncState => (s.bound && !s.writing && !pending(s).length ? { ...s, bound: false } : s);
 
 // Start the next write if nothing is in flight
 function pump(s: SyncState): SyncState {
@@ -339,7 +350,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       // still in flight is written back once it lands, and so is all that a
       // write which did not end well may have changed, so both end equal.
       const back = s.attached ? [...(s.writing?.units ?? []), ...pending(next)] : [];
-      return pump({ ...next, queue: enqueue([], back) });
+      return free(pump({ ...next, queue: enqueue([], back) }));
     }
     case "mode": {
       // Switching never writes by itself. Leaving live mode stops the queue
@@ -386,16 +397,19 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       // not show
       const [was, now] = [s.device.feel.guard, e.device.feel.guard];
       const guard = attempt(s)?.feel.guard ?? was;
+      const bound = begun(s) && pending(s).length > 0;
       const next: SyncState = {
         ...initialSync(e.device, s.mode),
         attached: true,
-        id: e.id ?? null,
+        // (Taken for the one that is waited for, so it goes by the number of that)
+        id: e.id ?? (bound ? s.id : null),
         base,
         draft,
         tried: guard !== was && now === was ? { ...e.device, feel: { ...e.device.feel, guard } } : null,
         seq: s.seq,
       };
-      return release({ ...next, held: pending(next).length > 0 });
+      const left = pending(next).length > 0;
+      return release({ ...next, held: left, bound: left && bound });
     }
     case "detach": {
       const failure = s.writing && {
@@ -413,13 +427,14 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         failure: failure || s.failure,
         held: false,
         tried: attempt(s),
+        bound: begun(s),
       };
     }
     case "written": {
       if (!s.writing || s.writing.id !== e.id) return s;
       const { units, target } = s.writing;
       const written = new Set(units.map(unitKey));
-      return pump({
+      return free(pump({
         ...s,
         device: target,
         base: units.reduce((to, u) => applyUnit(to, target, u), s.base),
@@ -429,7 +444,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         burst: [...s.burst.filter((u) => !written.has(unitKey(u))), ...units],
         burstFrom: s.burstFrom ?? s.device,
         at: e.at,
-      });
+      }));
     }
     case "failed": {
       if (!s.writing || s.writing.id !== e.id) return s;
@@ -445,12 +460,13 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         },
         held: true,
         tried: attempt(s),
+        bound: begun(s),
       });
     }
     case "reset":
       return { ...initialSync(e.settings, s.mode), seq: s.seq };
     case "restore":
-      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, id: e.id ?? null, seq: s.seq };
+      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, bound: !!(e.bound || e.tried || e.base), id: e.id ?? null, seq: s.seq };
   }
 }
 
