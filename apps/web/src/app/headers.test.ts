@@ -14,7 +14,7 @@ describe("response headers", () => {
       ["script-src", "'self'", "https://static.cloudflareinsights.com/beacon.min.js", "https://static.cloudflareinsights.com/beacon.min.js/"],
       ["style-src", "'self'"],
       ["img-src", "'self'"],
-      ["connect-src", "'self'", "https://cloudflareinsights.com/cdn-cgi/rum"],
+      ["connect-src", "'self'"],
       ["font-src", "'self'"],
       ["base-uri", "'none'"],
       ["form-action", "'none'"],

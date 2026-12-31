@@ -2,53 +2,62 @@ import assert from "node:assert/strict";
 import { cspValue } from "../deploy/headers.mjs";
 
 const beacon = "https://static.cloudflareinsights.com/beacon.min.js";
-const rum = "https://cloudflareinsights.com/cdn-cgi/rum";
+const isBeacon = (url) => url === beacon || url.startsWith(beacon + "/");
+const withoutQuery = (url) => {
+  const { origin, pathname } = new URL(url);
+  return origin + pathname;
+};
+const sent = (page, url, options) =>
+  page.waitForResponse((r) => withoutQuery(r.url()) === url && r.request().method() === "POST" && r.ok(), options);
 
 // The deployed smoke check sees the real edge script, including its SRI hash.
 // Keep all other external requests subject to the normal network guard.
 export function isInsightsRequest(request) {
-  const url = new URL(request.url());
-  if (request.method() === "POST") return url.origin + url.pathname === rum;
-  return (
-    request.method() === "GET" &&
-    request.resourceType() === "script" &&
-    (url.origin + url.pathname === beacon || (url.origin + url.pathname).startsWith(beacon + "/"))
-  );
+  return request.method() === "GET" && request.resourceType() === "script" && isBeacon(withoutQuery(request.url()));
 }
 
 // Wrangler serves the real _headers but doesn't inject Web Analytics. Exercise
-// both the versioned module (same-origin RUM) and the unversioned defer tag.
+// both the versioned module and the unversioned defer tag. Each reports to
+// this site, which is all that connect-src allows.
 export async function checkInsights(page, origin) {
-  const local = origin + "/cdn-cgi/rum";
   const versioned = beacon + "/vtest";
+  const local = (from) => `${origin}/cdn-cgi/rum/${from}`;
   await page.route(origin + "/", async (route) => {
     const response = await route.fetch();
     const tags = `<script type="module" crossorigin="anonymous" src="${versioned}"></script>
       <script defer src="${beacon}"></script>`;
     await route.fulfill({ response, body: (await response.text()).replace("</body>", tags + "</body>") });
   });
-  const headers = { "Access-Control-Allow-Origin": "*" };
-  await page.route(versioned, (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      headers,
-      body: 'navigator.sendBeacon("/cdn-cgi/rum", "{}");',
-    }),
-  );
-  await page.route(beacon, (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `fetch("${rum}", { method: "POST", body: "{}" });`,
-    }),
-  );
-  for (const url of [local, rum]) {
-    await page.route(url, (route) => route.fulfill({ status: 204, headers }));
+  for (const [url, from] of [
+    [versioned, "module"],
+    [beacon, "defer"],
+  ]) {
+    await page.route(url, (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: `navigator.sendBeacon("/cdn-cgi/rum/${from}", "{}");`,
+      }),
+    );
+    await page.route(local(from), (route) => route.fulfill({ status: 204 }));
   }
-  const post = (url) =>
-    page.waitForResponse((r) => r.url() === url && r.request().method() === "POST" && r.status() === 204);
-  const [response] = await Promise.all([page.goto(origin), post(local), post(rum)]);
+  const [response] = await Promise.all([page.goto(origin), sent(page, local("module")), sent(page, local("defer"))]);
   assert.equal(response.headers()["content-security-policy"], cspValue);
   await page.locator('[data-ready="3d"]').waitFor();
+}
+
+// On the deployed site the edge adds the tag itself. Its script has to load,
+// and its report has to reach this site.
+export async function checkDeployedInsights(page, origin) {
+  const wait = { timeout: 20_000 };
+  const [script, report] = await Promise.all([
+    page.waitForResponse((r) => isBeacon(withoutQuery(r.url())), wait),
+    sent(page, origin + "/cdn-cgi/rum", wait),
+    page.goto(origin),
+  ]);
+  assert.ok(script.ok(), `the edge script answered ${script.status()}`);
+  await page.locator('[data-ready="3d"]').waitFor();
+  return { script: script.url(), report: report.status() };
 }
 
 // Isolate the two intentional violations from the zero-violation app checks.

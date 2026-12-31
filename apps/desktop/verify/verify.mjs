@@ -37,6 +37,7 @@ const CSP = conf.app.security.csp;
 const win = Object.fromEntries(conf.app.windows.map((w) => [w.label, w]));
 const DIST = path.join(desktop, "dist");
 const DPR = 2;
+// Most the light and dark greys lean to one side; anything past it is a colour
 const CHROMA = 8;
 const PRODUCTION = "https://omnis-studio.e-sp9.dev/";
 const log = (...a) => console.log(...a);
@@ -74,19 +75,26 @@ function custom() {
   s.layers[3][16] = { tap: "Home", hold: "Shift" };
   // The longest values the HUD's band has to hold
   s.dial = { normal: "横スクロール", shift: "縦スクロール", nav: "横スクロール" };
-  const r = (-135 * Math.PI) / 180;
-  s.pointer = { cos: Math.round(1e4 * Math.cos(r)), sin: Math.round(1e4 * Math.sin(r)), gain: 2500, swap: true, invert_x: true, invert_y: true, autoClickMs: 1500 };
+  s.pointer = { ...core.face({ angle: -45, swap: true, invert_x: true, invert_y: true }), gain: 2500, autoClickMs: 1500 };
+  // Two more combos on Base, one on Nav, and Delete on Shift + Backspace
+  s.combos[1] = { layer: 0, keys: [1, 2], out: "Primary+Shift+S" };
+  s.combos[2] = { layer: 0, keys: [7, 8], out: "Once:Symbols" };
+  s.combos[3] = { layer: 3, keys: [15, 17], out: "Home" };
+  s.swaps[0] = { mod: "Shift", key: "Bksp", out: "Del" };
+  s.tri = true;
   return s;
 }
 const customFile = Buffer.from(core.settingsFile(custom()));
-// The widest band the HUD can show: both dials scrolling, -135°, ×3.00,
-// 2000 ms and all three flips, for a Mac and for Windows
+// The most the HUD can have to show: both dials scrolling, -45°, ×3.00,
+// 2000 ms, all three flips, and eight combos on one layer
 function widest(mode) {
   const s = core.defaults();
   s.mode = mode;
   s.dial = { normal: "横スクロール", shift: "縦スクロール", nav: "横スクロール" };
-  const r = (-135 * Math.PI) / 180;
-  s.pointer = { cos: Math.round(1e4 * Math.cos(r)), sin: Math.round(1e4 * Math.sin(r)), gain: 3000, swap: true, invert_x: true, invert_y: true, autoClickMs: 2000 };
+  s.pointer = { ...core.face({ angle: -45, swap: true, invert_x: true, invert_y: true }), gain: 3000, autoClickMs: 2000 };
+  s.combos = [[1, 2], [2, 3], [11, 12], [12, 13], [20, 21], [15, 16, 17], [34, 38], [7, 8]].map((keys, i) => ({ layer: 0, keys, out: i % 2 ? "Primary+Alt+Del" : "Lang" }));
+  s.layers[0][26] = { tap: "M", hold: "Shift", double: "Tab", again: "Ctrl" };
+  s.layers[0][39] = { tap: "Esc", hold: "Nav", double: "Primary+Shift+4", again: "Shift" };
   return Buffer.from(core.settingsFile(s));
 }
 // Names as long as the Rust side keeps (clean_name: 120 characters)
@@ -139,7 +147,7 @@ log(`serving ${DIST} at ${ORIGIN} (port 0, chosen by the OS)`);
       if (!m[1].startsWith("#") && (/^[a-z]+:/i.test(m[1]) || !existsSync(path.resolve(path.dirname(f), m[1].replace(/^\//, path.relative(path.dirname(f), DIST) + "/"))))) problems.push(`css refers to ${m[1]}`);
   const js = files.filter((f) => f.endsWith(".js")).map((f) => readFileSync(f, "utf8")).join("\n");
   const network = [...js.matchAll(/\bfetch\(|\bXMLHttpRequest\b|\bnew WebSocket\(|\bEventSource\(|\bsendBeacon\(/g)].map((m) => m[0]);
-  const licences = ["licenses/jost-OFL.txt", "licenses/share-tech-mono-OFL.txt"].filter((f) => existsSync(path.join(DIST, f)));
+  const licences = ["licenses/geist-OFL.txt", "licenses/ibm-plex-mono-OFL.txt"].filter((f) => existsSync(path.join(DIST, f)));
   gate("dist: no inline code or style, every referenced file present, no network API in the bundle, font licences included", problems.length === 0 && network.length === 0 && licences.length === 2, { files: files.length, problems, network, licences });
 }
 
@@ -157,7 +165,7 @@ try {
   await matrix();
   await states();
   await hudLayers();
-  await hudBand();
+  await hudFull();
   await sync();
   await systemTheme();
   await reducedMotion();
@@ -176,7 +184,7 @@ gate("console.error 0, pageerror 0, failed requests 0", sink.console.length + si
 gate("securitypolicyviolation 0", sink.csp.length === 0, { violations: sink.csp.slice(0, 5) });
 gate("requests to other origins 0", sink.external.length === 0, { external: sink.external.slice(0, 5) });
 gate(
-  "fonts: Jost and Share Tech Mono loaded from the build",
+  "fonts: Geist and IBM Plex Mono loaded from the build",
   all.every((s) => s.fonts.ok),
   { fonts: all.map((s) => s.fonts).find((f) => f) },
 );
@@ -198,14 +206,9 @@ gate(
   { issues: all.filter((s) => s.axe.serious).map((s) => ({ state: s.name, ids: s.axe.ids })) },
 );
 gate(
-  "square corners: computed border-radius 0",
-  all.every((s) => s.radius.length === 0),
-  { rounded: all.flatMap((s) => s.radius).slice(0, 5) },
-);
-gate(
-  `monochrome: no pixel outside the status light has chroma > ${CHROMA}`,
+  "one colour: every pixel and every computed colour is a grey or the signal red",
   all.every((s) => s.chroma.pixels === 0 && s.colours.length === 0),
-  { max: Math.max(...all.map((s) => s.chroma.max)), colours: all.flatMap((s) => s.colours).slice(0, 5) },
+  { pixels: all.map((s) => s.chroma.pixels).reduce((a, b) => Math.max(a, b)), colours: all.flatMap((s) => s.colours).slice(0, 5) },
 );
 gate(
   "targets >= 24 x 24 CSS px",
@@ -268,7 +271,7 @@ async function importFile(page, name, buffer) {
 
 // Screenshot on a white and a black wallpaper, and every check on both
 async function audit(page, decoder, dir, name, { hud = false } = {}) {
-  const s = { name: `${dir}/${name}`, shots: [], contrast: [], layout: [], fonts: null, axe: null, radius: [], colours: [], small: [], chroma: { pixels: 0, max: 0 } };
+  const s = { name: `${dir}/${name}`, shots: [], contrast: [], layout: [], fonts: null, axe: null, colours: [], small: [], chroma: { pixels: 0 } };
   await page.mouse.move(1, 1);
   for (const wall of ["#FFFFFF", "#000000"]) {
     await page.evaluate((wall) => {
@@ -282,12 +285,11 @@ async function audit(page, decoder, dir, name, { hud = false } = {}) {
     s.shots.push(file);
     const c = await contrast(page, decoder, wall);
     s.contrast.push(...c.rows.map((r) => ({ ...r, wall, state: s.name })));
-    if (c.chroma.pixels > s.chroma.pixels || c.chroma.max > s.chroma.max) s.chroma = { pixels: Math.max(s.chroma.pixels, c.chroma.pixels), max: Math.max(s.chroma.max, c.chroma.max) };
+    s.chroma.pixels = Math.max(s.chroma.pixels, c.chroma.pixels);
     await page.evaluate(() => (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== window.__wall)));
   }
   s.layout = await page.evaluate(layoutCheck);
   s.fonts = await page.evaluate(fontsCheck);
-  s.radius = await page.evaluate(radiusCheck);
   s.colours = await page.evaluate(colourCheck);
   s.small = await page.evaluate(targetCheck);
   await page.evaluate(axeSource);
@@ -329,24 +331,24 @@ async function states() {
   const decoder = await ctx.newPage();
   await click(tray, "theme", "light");
   await click(tray, "demo", "low");
-  const lowNimh = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct").textContent, c.querySelector(".cell-note").textContent]));
+  const lowNimh = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct .sr").textContent, c.querySelector(".cell-note").textContent]));
   await audit(tray, decoder, "tray", "low-nimh");
   await click(tray, "chem", "アルカリ");
-  const lowAlk = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct").textContent]));
+  const lowAlk = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct .sr").textContent]));
   await audit(tray, decoder, "tray", "low-alkaline");
   await click(tray, "chem", "NiMH");
   await click(tray, "demo", "absent");
-  const absent = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct").textContent, c.querySelector(".cell-note").textContent]));
+  const absent = await tray.evaluate(() => [...document.querySelectorAll(".cell")].map((c) => [c.className, c.querySelector(".pct .sr").textContent, c.querySelector(".cell-note").textContent]));
   await audit(tray, decoder, "tray", "absent");
   await click(tray, "demo", "normal");
   gate(
-    "tray battery: low cells inverted with 交換, NiMH/alkaline change the %, an absent battery shows —",
+    "tray battery: low cells in red with 交換, NiMH/alkaline change the %, an absent battery shows —",
     lowNimh.every(([c, , n]) => c.includes("is-low") && n.includes("電池を交換")) &&
       lowNimh.map((x) => x[1]).join() === "6%,5%" &&
       lowAlk.map((x) => x[1]).join() === "8%,6%" &&
       absent[0][0].includes("is-absent") &&
       absent[0][1] === "—" &&
-      absent[0][2].startsWith("未装着") &&
+      absent[0][2].startsWith("電池なし") &&
       !absent[1][0].includes("is-low"),
     { lowNimh, lowAlk, absent },
   );
@@ -386,7 +388,7 @@ async function states() {
   await tray.waitForTimeout(60);
   const keptAfterDialog = await line();
   await click(tray, "theme", "light");
-  const idle = "Web Studio の「書き出す」で保存した JSON を読み込むと";
+  const idle = "Web Studio（omnis-studio.e-sp9.dev）の「書き出す」で保存した JSON を読み込むと";
   gate(
     "tray message: a refusal goes once another change succeeds or the tray is opened again, and stays when said after the dialog",
     !afterTheme.text.includes("broken.json") &&
@@ -460,30 +462,44 @@ async function states() {
   await audit(tray, decoder, "tray", "custom-json");
   gate(
     "tray import: an accepted file is named with its changes and time",
-    /omnis\.json を適用中既定から \d+ か所 · \d+\/\d+ \d\d:\d\d に読み込み/.test(applied.state) && applied.msg.includes("HUD の図に反映しました"),
+    /omnis\.json を表示中既定から \d+ か所 · \d+\/\d+ \d\d:\d\d に読み込み/.test(applied.state) && applied.msg.includes("早見表に反映しました"),
     applied,
   );
 
-  // A shortcut without a modifier is refused and the one in use is kept
-  await tray.fill("#shortcut", "K");
+  // Set by pressing it. One without a modifier is refused and the one in use
+  // is kept; Esc stops waiting
+  const shortcut = async (keys) => {
+    await click(tray, "shortcut");
+    const waiting = await tray.evaluate(() => document.querySelector('[data-act="shortcut"]').textContent);
+    await tray.keyboard.press(keys);
+    await tray.waitForTimeout(60);
+    return tray.evaluate((waiting) => ({
+      waiting,
+      msg: document.querySelector(".t-msg").textContent,
+      now: document.querySelector('[data-act="shortcut"]').textContent,
+      hud: document.querySelector('[data-act="hud"] kbd').textContent,
+    }), waiting);
+  };
+  const mac = await tray.evaluate(() => /Mac/.test(navigator.platform));
+  const [old, fresh] = mac ? ["⌘⇧K", "⌘⌥J"] : ["Ctrl+Shift+K", "Ctrl+Alt+J"];
+  const primary = mac ? "Meta" : "Control";
+  const refusedKey = await shortcut("k");
+  const stopped = await shortcut("Escape");
+  const newKey = await shortcut(`${primary}+Alt+j`);
+  await audit(tray, decoder, "tray", "new-shortcut");
   await click(tray, "shortcut");
-  const refusedKey = await tray.evaluate(() => ({ msg: document.querySelector(".t-msg").textContent, placeholder: document.querySelector("#shortcut").placeholder }));
-  await tray.fill("#shortcut", "CmdOrCtrl+Alt+J");
-  await click(tray, "shortcut");
-  const newKey = await tray.evaluate(() => ({
-    msg: document.querySelector(".t-msg").textContent,
-    placeholder: document.querySelector("#shortcut").placeholder,
-    hud: document.querySelector('[data-act="hud"] kbd').textContent,
-  }));
-  await tray.fill("#shortcut", "CommandOrControl+Shift+K");
-  await click(tray, "shortcut");
+  await audit(tray, decoder, "tray", "waiting-for-shortcut");
+  await tray.keyboard.press(`${primary}+Shift+k`);
   gate(
-    "HUD shortcut: one without a modifier is refused and the old one stays; a valid one is shown on the HUD button",
-    refusedKey.msg.startsWith("K は使えません（修飾キーを指定してください。）。HUD のショートカットは") &&
-      refusedKey.placeholder === "CmdOrCtrl+Shift+K" &&
-      newKey.placeholder === "CmdOrCtrl+Alt+J" &&
-      newKey.msg.includes("HUD のショートカットを"),
-    { refusedKey, newKey },
+    "HUD shortcut: pressed to set; one without a modifier is refused, Esc changes nothing, a valid one is shown on the HUD button",
+    refusedKey.waiting === "新しいキーを押す…" &&
+      refusedKey.msg.startsWith("K は使えません（修飾キーを指定してください。）。早見表のショートカットは") &&
+      refusedKey.now === old &&
+      stopped.now === old &&
+      newKey.now === fresh &&
+      newKey.hud === fresh &&
+      newKey.msg === `早見表のショートカットを ${fresh} にしました。`,
+    { refusedKey, stopped, newKey },
   );
 
   // The two links never load anything here: the Web Studio URL is recorded
@@ -512,25 +528,31 @@ async function hudLayers() {
     await until(hud, (l) => document.querySelector("main")?.dataset.layer === String(l), l);
     const got = await hud.evaluate(() => ({
       labels: [...document.querySelectorAll(".board [data-key]")].map((g) => [+g.dataset.key, g.dataset.label]),
-      caption: document.querySelector(".cap-label").textContent + " " + document.querySelector(".cap-kind").textContent,
-      held: [...document.querySelectorAll(".board .heldbar")].map((r) => +r.closest("[data-key]").dataset.key),
-      band: document.querySelector(".h-band").textContent,
+      kind: document.querySelector(".h-kind").textContent,
+      held: [...document.querySelectorAll(".board .is-held")].map((g) => +g.dataset.key),
+      names: [...document.querySelectorAll("[data-link]")].map((l) => l.textContent),
+      lines: document.querySelectorAll(".overlay path").length,
+      foot: document.querySelector(".h-foot").textContent,
       tab: document.querySelector('[role="tab"][aria-selected="true"]').textContent,
     }));
     const want = expected.layers[l].map((b) => [b.tap, b.hold]);
     const mismatched = got.labels.filter(([id, label]) => label !== bindingText(want[id], expected.mode));
-    layers.push({ layer: l, tab: got.tab, caption: got.caption, held: got.held, mismatched: mismatched.length, band: got.band });
+    const { labels: _, ...rest } = got;
+    layers.push({ layer: l, ...rest, mismatched: mismatched.length });
     await audit(hud, decoder, "hud", `custom-0${l + 1}-${["base", "numbers", "symbols", "nav"][l]}`, { hud: true });
   }
   gate(
-    "HUD shows the imported keys on every layer, with its dial, trackball and layer keys",
+    "HUD shows the imported keys on every layer, with its combos, dial, trackball and layer keys",
     layers.every((x) => x.mismatched === 0) &&
-      layers[2].caption === "SYMBOLS Space を押している間" &&
-      layers[2].held.join() === "34" &&
-      layers[1].caption === "NUMBERS Enter を押している間" &&
-      layers[0].band.includes("横スクロールShift縦スクロールNav横スクロール") &&
-      layers[0].band.includes("-135° · ×2.50 · 自動クリック 1500 ms · 縦横入替・左右逆・上下逆") &&
-      layers[0].band.includes("Win+Space"),
+      layers.map((x) => x.kind).join() === "いつも有効なレイヤー,Enter を押している間,Space を押している間,Esc か親指キーを押している間" &&
+      layers.map((x) => x.held.join()).join("|") === "|38|34|0,37" &&
+      layers[0].names.join("|") === "F ＋ J  入力切替|W ＋ E  Ctrl+Shift+S|I ＋ O  次だけ 03|Enter ＋ Space  04 Nav" &&
+      layers[1].names.length === 0 &&
+      layers[3].names.join("|") === "F12 ＋ ↓  Home|Shift ＋ ⌫  Del|Enter ＋ Space でも開く" &&
+      // Lines for three names or fewer; with more they would only cross
+      layers.map((x) => x.lines).join() === "0,0,0,5" &&
+      layers[0].foot.includes("ドラム横スクロールShift縦スクロールNav横スクロール") &&
+      layers[0].foot.includes("-45° · ×2.50 · 1500 ms で自動クリック · 縦横入替・左右逆・上下逆"),
     { layers },
   );
   await hud.keyboard.press("Escape");
@@ -541,49 +563,43 @@ async function hudLayers() {
   await hud.waitForSelector("main");
   await click(hud, "close");
   const closedByButton = await hud.evaluate(() => !document.querySelector("main"));
-  gate("HUD closes with Esc and with its close button", closedByEsc === "HUD を閉じました" && closedByButton, { closedByEsc, closedByButton });
+  gate("HUD closes with Esc and with its close button", closedByEsc === "早見表を閉じました" && closedByButton, { closedByEsc, closedByButton });
   await ctx.close();
 }
 
-// 3b. The HUD's band with the widest values on a Mac and on Windows, and the
-//     battery badges of a low battery: the 12px right margin is kept
-async function hudBand() {
+// 3b. The HUD with the most it can have to show, on a Mac and on Windows,
+//     and the low battery: nothing runs into the next thing
+async function hudFull() {
   const ctx = await context();
   const tray = await open(ctx, TRAY, win.tray);
   const hud = await open(ctx, HUD, win.hud);
   const decoder = await ctx.newPage();
   await click(tray, "theme", "dark");
   await click(tray, "demo", "low");
-  const bands = [];
+  const full = [];
   for (const mode of ["Mac", "Windows"]) {
-    const file = `wide-${mode === "Mac" ? "mac" : "win"}.json`;
+    const file = `full-${mode === "Mac" ? "mac" : "win"}.json`;
     await importFile(tray, file, widest(mode));
     await until(hud, (f) => document.querySelector(".h-src")?.dataset.keymap === f, file);
     const got = await hud.evaluate(() => {
-      const band = document.querySelector(".h-band"),
-        items = [...band.querySelectorAll(".h-item")],
-        val = band.querySelector(".h-val");
-      const b = band.getBoundingClientRect(),
-        last = items.at(-1).getBoundingClientRect();
+      const box = (el) => el.getBoundingClientRect();
+      const row = (sel) => [...document.querySelectorAll(sel)].map(box);
+      const gaps = (list) => list.slice(1).map((b, i) => +(b.left - list[i].right).toFixed(1));
       return {
-        text: band.textContent,
-        right: +(b.right - Math.max(...items.map((i) => i.getBoundingClientRect().right))).toFixed(1),
-        toWindow: +(innerWidth - last.right).toFixed(1),
-        ellipsis: val.scrollWidth > val.clientWidth + 0.5,
-        title: band.querySelector('[data-info="ball"]').title,
-        overflow: band.scrollWidth > band.clientWidth + 0.5,
+        ball: document.querySelector('[data-info="ball"]').textContent,
+        foot: gaps(row(".h-foot > *")),
+        top: gaps(row(".h-top > *")),
+        names: document.querySelectorAll("[data-link]").length,
+        rows: new Set(row("[data-link]").map((b) => b.top)).size,
       };
     });
-    bands.push({ mode, ...got });
-    await audit(hud, decoder, "hud", `widest-${mode.toLowerCase()}`, { hud: true });
+    full.push({ mode, ...got });
+    await audit(hud, decoder, "hud", `full-${mode.toLowerCase()}`, { hud: true });
   }
-  report.hudBand = bands;
   gate(
-    "HUD band: the widest values on a Mac and on Windows keep >= 12 px on the right, unshortened",
-    bands.every((b) => b.right >= 12 && !b.ellipsis && !b.overflow && b.text.includes("-135° · ×3.00 · 自動クリック 2000 ms · 縦横入替・左右逆・上下逆") && b.title.startsWith("-135°")) &&
-      bands[0].text.includes(core.shortcuts.Mac.combo) &&
-      bands[1].text.includes(core.shortcuts.Windows.combo),
-    { bands: bands.map(({ mode, right, toWindow, ellipsis }) => ({ mode, right, toWindow, ellipsis })) },
+    "HUD with the most to show: the top and bottom rows keep >= 12 px between items, eight names fit in two rows",
+    full.every((f) => f.ball === "ボール-45° · ×3.00 · 2000 ms で自動クリック · 縦横入替・左右逆・上下逆" && Math.min(...f.foot, ...f.top) >= 12 && f.names === 8 && f.rows === 2),
+    { full },
   );
   await ctx.close();
 }
@@ -726,12 +742,12 @@ async function reducedMotion() {
   const r = out.reduce.samples,
     n = out["no-preference"].samples;
   gate(
-    "reduced motion: the low-battery light is still (no animation, opacity 0.95) and the tray switch has no transition",
+    "reduced motion: the low-battery light is still (no animation, full opacity) and the tray switch has no transition",
     r.length === 8 &&
-      r.every((x) => x.name === "none" && x.running === 0 && x.opacity === 0.95) &&
+      r.every((x) => x.name === "none" && x.running === 0 && x.opacity === 1) &&
       out.reduce.switchTransition === "0s" &&
       // Without the preference the same light does breathe
-      n.some((x) => x.name === "lampLow" && x.running > 0) &&
+      n.some((x) => x.name === "lamp-low" && x.running > 0) &&
       new Set(n.map((x) => x.opacity)).size > 1 &&
       out["no-preference"].switchTransition !== "0s",
     out,
@@ -753,7 +769,7 @@ function layoutCheck() {
     out.push(`content ${main.scrollWidth}x${main.scrollHeight} larger than ${main.clientWidth}x${main.clientHeight}`);
   const shown = (el) => !el.closest(".sr") && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   for (const el of main.querySelectorAll("*")) {
-    if (el instanceof SVGElement && !(el instanceof SVGTextElement) && !el.matches(".rim, .dial-body, .ball-cup")) continue;
+    if (el instanceof SVGElement && !(el instanceof SVGTextElement) && !el.matches(".rim, .dial-rim, .ball-rim")) continue;
     if (!shown(el)) continue;
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) continue;
@@ -764,15 +780,16 @@ function layoutCheck() {
     if ((cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.textOverflow === "ellipsis") && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
       out.push(`cut off: ${name(el)} ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);
   }
-  // Controls overlapping each other
-  const ctrls = [...main.querySelectorAll("button, input, label.btn-d, [role=tab], [role=switch]")]
+  // Controls and names overlapping each other. Keys may touch: a turned
+  // one has a larger box than its shape.
+  const ctrls = [...main.querySelectorAll("button, input, label, [data-link], .key")]
     .filter((el) => shown(el) && !el.classList.contains("sr"))
     .map((el) => [el, el.getBoundingClientRect()]);
   for (let i = 0; i < ctrls.length; i++)
     for (let j = i + 1; j < ctrls.length; j++) {
       const [a, ra] = ctrls[i],
         [b, rb] = ctrls[j];
-      if (a.contains(b) || b.contains(a)) continue;
+      if (a.contains(b) || b.contains(a) || (a.matches(".key") && b.matches(".key"))) continue;
       const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left),
         h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
       if (w > 0.5 && h > 0.5) out.push(`overlap: ${name(a)} and ${name(b)}`);
@@ -787,41 +804,25 @@ function fontsCheck() {
     .filter((r) => /\.woff2$/.test(r.name))
     .map((r) => ({ url: new URL(r.name).pathname, sameOrigin: new URL(r.name).origin === location.origin }));
   const ok =
-    loaded.includes("Jost") &&
-    loaded.includes("Share Tech Mono") &&
-    document.fonts.check('800 20px "Jost"') &&
-    document.fonts.check('13px "Share Tech Mono"') &&
+    loaded.includes("Geist Variable") &&
+    loaded.includes("IBM Plex Mono") &&
     files.length > 0 &&
     files.every((f) => f.sameOrigin);
   return { ok, loaded: [...new Set(loaded)], files };
 }
 
-function radiusCheck() {
-  const rounded = [];
-  for (const el of document.querySelectorAll("*")) {
-    if (el instanceof SVGElement) continue;
-    for (const pseudo of [null, "::before", "::after"]) {
-      const cs = getComputedStyle(el, pseudo);
-      if (pseudo && cs.content === "none") continue;
-      const r = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius];
-      if (r.some((x) => parseFloat(x) !== 0)) rounded.push(`${el.tagName.toLowerCase()}.${el.className} ${pseudo ?? ""} ${r.join(" ")}`);
-    }
-  }
-  return rounded;
-}
-
 function colourCheck() {
   const out = [];
-  const chroma = (c) => {
-    const m = c && c.match(/[\d.]+/g);
-    if (!m || m.length < 3 || (m.length > 3 && +m[3] === 0)) return 0;
-    return Math.max(+m[0], +m[1], +m[2]) - Math.min(+m[0], +m[1], +m[2]);
-  };
   for (const el of document.querySelectorAll("body *")) {
-    if (el.closest("[data-lamp], radialGradient") || !el.checkVisibility?.()) continue;
+    if (!el.checkVisibility?.()) continue;
     const cs = getComputedStyle(el);
-    for (const p of ["color", "backgroundColor", "borderTopColor", "borderBottomColor", "borderLeftColor", "borderRightColor", "outlineColor", "fill", "stroke"])
-      if (chroma(cs[p]) > 0 && !(p === "fill" && /url\(/.test(cs[p]))) out.push(`${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(" ")[0]} ${p} ${cs[p]}`);
+    for (const p of ["color", "backgroundColor", "borderTopColor", "borderBottomColor", "borderLeftColor", "borderRightColor", "outlineColor", "fill", "stroke"]) {
+      const m = cs[p].startsWith("rgb") && cs[p].match(/[\d.]+/g).map(Number);
+      if (!m || m[3] === 0) continue;
+      const [r, g, b] = m,
+        chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (chroma > 8 && !(r > g && r > b && Math.abs(g - b) < chroma * 0.1)) out.push(`${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(" ")[0]} ${p} ${cs[p]}`);
+    }
   }
   return out;
 }
@@ -840,7 +841,8 @@ function targetCheck() {
 }
 
 async function geometry(page) {
-  const want = core.keys.map((k) => ({ id: k.id, ...core.project(k), w: k.width, d: k.depth }));
+  // Neighbours in the columns touch; the drawing leaves 1 mm between them
+  const want = core.keys.map((k) => ({ id: k.id, ...core.project(k), w: k.width - (k.plane === "main" ? 1 : 0), d: k.depth - (k.plane === "main" ? 1 : 0) }));
   const dial = core.projectCorner(core.dial);
   const got = await page.evaluate(() => {
     const keys = [...document.querySelectorAll(".board [data-key]")].map((g) => {
@@ -875,15 +877,15 @@ async function geometry(page) {
     return {
       homingOk,
       keys,
-      dial: { at: tr(d), width: +d.querySelector(".dial-body").getAttribute("width"),
-        height: +d.querySelector(".dial-body").getAttribute("height") },
-      ball: { at: tr(b), r: +b.querySelector("circle:nth-of-type(2)").getAttribute("r") },
+      dial: { at: tr(d), width: +d.querySelector(".dial-rim").getAttribute("width"),
+        height: +d.querySelector(".dial-rim").getAttribute("height") },
+      ball: { at: tr(b), r: +b.querySelector(".ball-rim").getAttribute("r") },
       holdPx: hold.length ? Math.min(...hold) : null,
     };
   });
   const off = want.filter((k) => {
     const g = got.keys.find((x) => x.id === k.id);
-    if (g && core.keys[k.id].plane === "corner" && (!g.bottomRim || g.vertices.some((n) => n !== (k.id === 30 || k.id === 31 ? 8 : 6)))) return true;
+    if (g && (!g.bottomRim || (core.keys[k.id].plane === "corner" && g.vertices.some((n) => n !== (k.id === 30 || k.id === 31 ? 8 : 6))))) return true;
     return !g || [g.x - k.x, g.y - k.y, g.angle - k.angle, g.w - k.w, g.d - k.d].some((v) => Math.abs(v) > 1e-6);
   });
   const homing = got.keys
@@ -929,7 +931,7 @@ async function geometry(page) {
 // wallpaper is under the transparent window, so the ratio is the one a
 // person sees over it.
 async function contrast(page, decoder, wall) {
-  const { targets, lamps } = await page.evaluate(() => {
+  const targets = await page.evaluate(() => {
     const out = [],
       w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT),
       r = document.createRange();
@@ -962,40 +964,19 @@ async function contrast(page, decoder, wall) {
         });
       }
     }
-    // An empty input shows its placeholder (the shortcut in use)
-    for (const el of document.querySelectorAll("input[placeholder]")) {
-      if (el.value || !el.checkVisibility()) continue;
-      const b = el.getBoundingClientRect(),
-        cs = getComputedStyle(el),
-        pl = parseFloat(cs.paddingLeft),
-        fs = parseFloat(cs.fontSize);
-      const w = Math.min(b.width - pl * 2, el.placeholder.length * fs * 0.55);
-      out.push({
-        text: el.placeholder,
-        color: getComputedStyle(el, "::placeholder").color,
-        opacity: 1,
-        x: b.left + pl,
-        y: b.top + (b.height - fs * 1.2) / 2,
-        w,
-        h: fs * 1.2,
-        px: fs,
-        where: "placeholder",
-      });
-    }
-    const lamps = [...document.querySelectorAll("[data-lamp]")].map((e) => e.getBoundingClientRect()).map((b) => ({ x: b.left - 10, y: b.top - 10, w: b.width + 20, h: b.height + 20 }));
-    return { targets: out, lamps };
+    return out;
   });
   const plain = await page.screenshot({ animations: "disabled" });
   await page.evaluate(() => {
     const s = new CSSStyleSheet();
-    s.replaceSync("*{-webkit-text-fill-color:transparent!important;caret-color:transparent!important}svg text{fill:transparent!important}input::placeholder{color:transparent!important}");
+    s.replaceSync("*{-webkit-text-fill-color:transparent!important;caret-color:transparent!important}svg text{fill:transparent!important}");
     window.__hide = s;
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
   });
   const png = await page.screenshot({ animations: "disabled" });
   await page.evaluate(() => (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== window.__hide)));
   return decoder.evaluate(
-    async ({ b64, plain, targets, lamps, CHROMA, DPR }) => {
+    async ({ b64, plain, targets, CHROMA, DPR }) => {
       const load = async (data) => {
         const img = new Image();
         img.src = "data:image/png;base64," + data;
@@ -1032,18 +1013,14 @@ async function contrast(page, decoder, wall) {
         .filter(Boolean);
       const p = await load(plain);
       const all = p.g.getImageData(0, 0, p.img.width, p.img.height).data;
-      let pixels = 0,
-        max = 0;
-      const inLamp = (x, y) => lamps.some((l) => x >= l.x && x < l.x + l.w && y >= l.y && y < l.y + l.h);
-      for (let i = 0, n = 0; i < all.length; i += 4, n++) {
-        const c = Math.max(all[i], all[i + 1], all[i + 2]) - Math.min(all[i], all[i + 1], all[i + 2]);
-        if (c === 0) continue;
-        if (inLamp((n % p.img.width) / DPR, Math.floor(n / p.img.width) / DPR)) continue;
-        if (c > max) max = c;
-        if (c > CHROMA) pixels++;
+      let pixels = 0;
+      for (let i = 0; i < all.length; i += 4) {
+        const [r, gg, b] = all.subarray(i, i + 3);
+        const c = Math.max(r, gg, b) - Math.min(r, gg, b);
+        if (c > CHROMA && !(r > gg && r > b && Math.abs(gg - b) < Math.max(8, c * 0.15))) pixels++;
       }
-      return { rows, chroma: { pixels, max } };
+      return { rows, chroma: { pixels } };
     },
-    { b64: png.toString("base64"), plain: plain.toString("base64"), targets, lamps, CHROMA, DPR },
+    { b64: png.toString("base64"), plain: plain.toString("base64"), targets, CHROMA, DPR },
   );
 }

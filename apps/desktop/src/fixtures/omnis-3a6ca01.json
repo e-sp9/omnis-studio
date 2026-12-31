@@ -3,168 +3,636 @@
   "mode": "Mac",
   "layers": [
     [
-      {"tap": "Q", "hold": "None"},
-      {"tap": "W", "hold": "None"},
-      {"tap": "E", "hold": "None"},
-      {"tap": "R", "hold": "None"},
-      {"tap": "T", "hold": "None"},
-      {"tap": "Y", "hold": "None"},
-      {"tap": "U", "hold": "None"},
-      {"tap": "I", "hold": "None"},
-      {"tap": "O", "hold": "None"},
-      {"tap": "P", "hold": "None"},
-      {"tap": "A", "hold": "None"},
-      {"tap": "S", "hold": "None"},
-      {"tap": "D", "hold": "None"},
-      {"tap": "F", "hold": "None"},
-      {"tap": "G", "hold": "None"},
-      {"tap": "H", "hold": "None"},
-      {"tap": "J", "hold": "None"},
-      {"tap": "K", "hold": "None"},
-      {"tap": "L", "hold": "None"},
-      {"tap": ";", "hold": "None"},
-      {"tap": "Z", "hold": "None"},
-      {"tap": "X", "hold": "None"},
-      {"tap": "C", "hold": "None"},
-      {"tap": "V", "hold": "None"},
-      {"tap": "B", "hold": "None"},
-      {"tap": "N", "hold": "None"},
-      {"tap": "M", "hold": "None"},
-      {"tap": ",", "hold": "None"},
-      {"tap": ".", "hold": "None"},
-      {"tap": "/", "hold": "None"},
-      {"tap": "Middle", "hold": "None"},
-      {"tap": "Right", "hold": "None"},
-      {"tap": "Toggle", "hold": "PTT"},
-      {"tap": "Shift", "hold": "None"},
-      {"tap": "Space", "hold": "Numbers"},
-      {"tap": "Primary", "hold": "None"},
-      {"tap": "Alt", "hold": "None"},
-      {"tap": "None", "hold": "Nav"},
-      {"tap": "Enter", "hold": "Symbols"}
+      {
+        "tap": "Q",
+        "hold": "None"
+      },
+      {
+        "tap": "W",
+        "hold": "None"
+      },
+      {
+        "tap": "E",
+        "hold": "None"
+      },
+      {
+        "tap": "R",
+        "hold": "None"
+      },
+      {
+        "tap": "T",
+        "hold": "None"
+      },
+      {
+        "tap": "Y",
+        "hold": "None"
+      },
+      {
+        "tap": "U",
+        "hold": "None"
+      },
+      {
+        "tap": "I",
+        "hold": "None"
+      },
+      {
+        "tap": "O",
+        "hold": "None"
+      },
+      {
+        "tap": "P",
+        "hold": "None"
+      },
+      {
+        "tap": "A",
+        "hold": "None"
+      },
+      {
+        "tap": "S",
+        "hold": "None"
+      },
+      {
+        "tap": "D",
+        "hold": "None"
+      },
+      {
+        "tap": "F",
+        "hold": "None"
+      },
+      {
+        "tap": "G",
+        "hold": "None"
+      },
+      {
+        "tap": "H",
+        "hold": "None"
+      },
+      {
+        "tap": "J",
+        "hold": "None"
+      },
+      {
+        "tap": "K",
+        "hold": "None"
+      },
+      {
+        "tap": "L",
+        "hold": "None"
+      },
+      {
+        "tap": ";",
+        "hold": "None"
+      },
+      {
+        "tap": "Z",
+        "hold": "None"
+      },
+      {
+        "tap": "X",
+        "hold": "None"
+      },
+      {
+        "tap": "C",
+        "hold": "None"
+      },
+      {
+        "tap": "V",
+        "hold": "None"
+      },
+      {
+        "tap": "B",
+        "hold": "None"
+      },
+      {
+        "tap": "N",
+        "hold": "None"
+      },
+      {
+        "tap": "M",
+        "hold": "None"
+      },
+      {
+        "tap": ",",
+        "hold": "None"
+      },
+      {
+        "tap": ".",
+        "hold": "None"
+      },
+      {
+        "tap": "/",
+        "hold": "None"
+      },
+      {
+        "tap": "Middle",
+        "hold": "None"
+      },
+      {
+        "tap": "Right",
+        "hold": "None"
+      },
+      {
+        "tap": "Toggle",
+        "hold": "PTT"
+      },
+      {
+        "tap": "Shift",
+        "hold": "None"
+      },
+      {
+        "tap": "Space",
+        "hold": "Numbers"
+      },
+      {
+        "tap": "Primary",
+        "hold": "None"
+      },
+      {
+        "tap": "Alt",
+        "hold": "None"
+      },
+      {
+        "tap": "None",
+        "hold": "Nav"
+      },
+      {
+        "tap": "Enter",
+        "hold": "Symbols"
+      }
     ],
     [
-      {"tap": "1", "hold": "None"},
-      {"tap": "2", "hold": "None"},
-      {"tap": "3", "hold": "None"},
-      {"tap": "4", "hold": "None"},
-      {"tap": "5", "hold": "None"},
-      {"tap": "0", "hold": "None"},
-      {"tap": "[", "hold": "None"},
-      {"tap": "]", "hold": "None"},
-      {"tap": "'", "hold": "None"},
-      {"tap": "-", "hold": "None"},
-      {"tap": "6", "hold": "None"},
-      {"tap": "7", "hold": "None"},
-      {"tap": "8", "hold": "None"},
-      {"tap": "9", "hold": "None"},
-      {"tap": "=", "hold": "None"},
-      {"tap": "+", "hold": "None"},
-      {"tap": "[", "hold": "None"},
-      {"tap": "]", "hold": "None"},
-      {"tap": "\\", "hold": "None"},
-      {"tap": "/", "hold": "None"},
-      {"tap": "`", "hold": "None"},
-      {"tap": "~", "hold": "None"},
-      {"tap": "(", "hold": "None"},
-      {"tap": ")", "hold": "None"},
-      {"tap": "_", "hold": "None"},
-      {"tap": "*", "hold": "None"},
-      {"tap": ".", "hold": "None"},
-      {"tap": ",", "hold": "None"},
-      {"tap": ";", "hold": "None"},
-      {"tap": ":", "hold": "None"},
-      {"tap": "Left", "hold": "None"},
-      {"tap": "Right", "hold": "Shift"},
-      {"tap": "Toggle", "hold": "PTT"},
-      {"tap": "0", "hold": "None"},
-      {"tap": "Space", "hold": "Numbers"},
-      {"tap": "Primary", "hold": "None"},
-      {"tap": "Alt", "hold": "None"},
-      {"tap": "None", "hold": "Nav"},
-      {"tap": "Enter", "hold": "Symbols"}
+      {
+        "tap": "1",
+        "hold": "None"
+      },
+      {
+        "tap": "2",
+        "hold": "None"
+      },
+      {
+        "tap": "3",
+        "hold": "None"
+      },
+      {
+        "tap": "4",
+        "hold": "None"
+      },
+      {
+        "tap": "5",
+        "hold": "None"
+      },
+      {
+        "tap": "0",
+        "hold": "None"
+      },
+      {
+        "tap": "[",
+        "hold": "None"
+      },
+      {
+        "tap": "]",
+        "hold": "None"
+      },
+      {
+        "tap": "'",
+        "hold": "None"
+      },
+      {
+        "tap": "-",
+        "hold": "None"
+      },
+      {
+        "tap": "6",
+        "hold": "None"
+      },
+      {
+        "tap": "7",
+        "hold": "None"
+      },
+      {
+        "tap": "8",
+        "hold": "None"
+      },
+      {
+        "tap": "9",
+        "hold": "None"
+      },
+      {
+        "tap": "=",
+        "hold": "None"
+      },
+      {
+        "tap": "+",
+        "hold": "None"
+      },
+      {
+        "tap": "[",
+        "hold": "None"
+      },
+      {
+        "tap": "]",
+        "hold": "None"
+      },
+      {
+        "tap": "\\",
+        "hold": "None"
+      },
+      {
+        "tap": "/",
+        "hold": "None"
+      },
+      {
+        "tap": "`",
+        "hold": "None"
+      },
+      {
+        "tap": "~",
+        "hold": "None"
+      },
+      {
+        "tap": "(",
+        "hold": "None"
+      },
+      {
+        "tap": ")",
+        "hold": "None"
+      },
+      {
+        "tap": "_",
+        "hold": "None"
+      },
+      {
+        "tap": "*",
+        "hold": "None"
+      },
+      {
+        "tap": ".",
+        "hold": "None"
+      },
+      {
+        "tap": ",",
+        "hold": "None"
+      },
+      {
+        "tap": ";",
+        "hold": "None"
+      },
+      {
+        "tap": ":",
+        "hold": "None"
+      },
+      {
+        "tap": "Left",
+        "hold": "None"
+      },
+      {
+        "tap": "Right",
+        "hold": "Shift"
+      },
+      {
+        "tap": "Toggle",
+        "hold": "PTT"
+      },
+      {
+        "tap": "0",
+        "hold": "None"
+      },
+      {
+        "tap": "Space",
+        "hold": "Numbers"
+      },
+      {
+        "tap": "Primary",
+        "hold": "None"
+      },
+      {
+        "tap": "Alt",
+        "hold": "None"
+      },
+      {
+        "tap": "None",
+        "hold": "Nav"
+      },
+      {
+        "tap": "Enter",
+        "hold": "Symbols"
+      }
     ],
     [
-      {"tap": "!", "hold": "None"},
-      {"tap": "@", "hold": "None"},
-      {"tap": "#", "hold": "None"},
-      {"tap": "$", "hold": "None"},
-      {"tap": "%", "hold": "None"},
-      {"tap": "{", "hold": "None"},
-      {"tap": "}", "hold": "None"},
-      {"tap": "[", "hold": "None"},
-      {"tap": "]", "hold": "None"},
-      {"tap": "^", "hold": "None"},
-      {"tap": "&", "hold": "None"},
-      {"tap": "*", "hold": "None"},
-      {"tap": "(", "hold": "None"},
-      {"tap": ")", "hold": "None"},
-      {"tap": "_", "hold": "None"},
-      {"tap": "=", "hold": "None"},
-      {"tap": "+", "hold": "None"},
-      {"tap": "-", "hold": "None"},
-      {"tap": "|", "hold": "None"},
-      {"tap": ":", "hold": "None"},
-      {"tap": "~", "hold": "None"},
-      {"tap": "`", "hold": "None"},
-      {"tap": "\\", "hold": "None"},
-      {"tap": "<", "hold": "None"},
-      {"tap": ">", "hold": "None"},
-      {"tap": "?", "hold": "None"},
-      {"tap": "\"", "hold": "None"},
-      {"tap": ",", "hold": "None"},
-      {"tap": ".", "hold": "None"},
-      {"tap": "/", "hold": "None"},
-      {"tap": "Left", "hold": "None"},
-      {"tap": "Right", "hold": "None"},
-      {"tap": "Toggle", "hold": "PTT"},
-      {"tap": "Shift", "hold": "None"},
-      {"tap": "Space", "hold": "Numbers"},
-      {"tap": "Primary", "hold": "None"},
-      {"tap": "Alt", "hold": "None"},
-      {"tap": "None", "hold": "Nav"},
-      {"tap": "Enter", "hold": "Symbols"}
+      {
+        "tap": "!",
+        "hold": "None"
+      },
+      {
+        "tap": "@",
+        "hold": "None"
+      },
+      {
+        "tap": "#",
+        "hold": "None"
+      },
+      {
+        "tap": "$",
+        "hold": "None"
+      },
+      {
+        "tap": "%",
+        "hold": "None"
+      },
+      {
+        "tap": "{",
+        "hold": "None"
+      },
+      {
+        "tap": "}",
+        "hold": "None"
+      },
+      {
+        "tap": "[",
+        "hold": "None"
+      },
+      {
+        "tap": "]",
+        "hold": "None"
+      },
+      {
+        "tap": "^",
+        "hold": "None"
+      },
+      {
+        "tap": "&",
+        "hold": "None"
+      },
+      {
+        "tap": "*",
+        "hold": "None"
+      },
+      {
+        "tap": "(",
+        "hold": "None"
+      },
+      {
+        "tap": ")",
+        "hold": "None"
+      },
+      {
+        "tap": "_",
+        "hold": "None"
+      },
+      {
+        "tap": "=",
+        "hold": "None"
+      },
+      {
+        "tap": "+",
+        "hold": "None"
+      },
+      {
+        "tap": "-",
+        "hold": "None"
+      },
+      {
+        "tap": "|",
+        "hold": "None"
+      },
+      {
+        "tap": ":",
+        "hold": "None"
+      },
+      {
+        "tap": "~",
+        "hold": "None"
+      },
+      {
+        "tap": "`",
+        "hold": "None"
+      },
+      {
+        "tap": "\\",
+        "hold": "None"
+      },
+      {
+        "tap": "<",
+        "hold": "None"
+      },
+      {
+        "tap": ">",
+        "hold": "None"
+      },
+      {
+        "tap": "?",
+        "hold": "None"
+      },
+      {
+        "tap": "\"",
+        "hold": "None"
+      },
+      {
+        "tap": ",",
+        "hold": "None"
+      },
+      {
+        "tap": ".",
+        "hold": "None"
+      },
+      {
+        "tap": "/",
+        "hold": "None"
+      },
+      {
+        "tap": "Left",
+        "hold": "None"
+      },
+      {
+        "tap": "Right",
+        "hold": "None"
+      },
+      {
+        "tap": "Toggle",
+        "hold": "PTT"
+      },
+      {
+        "tap": "Shift",
+        "hold": "None"
+      },
+      {
+        "tap": "Space",
+        "hold": "Numbers"
+      },
+      {
+        "tap": "Primary",
+        "hold": "None"
+      },
+      {
+        "tap": "Alt",
+        "hold": "None"
+      },
+      {
+        "tap": "None",
+        "hold": "Nav"
+      },
+      {
+        "tap": "Enter",
+        "hold": "Symbols"
+      }
     ],
     [
-      {"tap": "F1", "hold": "None"},
-      {"tap": "F2", "hold": "None"},
-      {"tap": "F3", "hold": "None"},
-      {"tap": "F4", "hold": "None"},
-      {"tap": "F5", "hold": "None"},
-      {"tap": "F6", "hold": "None"},
-      {"tap": "Home", "hold": "None"},
-      {"tap": "↑", "hold": "None"},
-      {"tap": "End", "hold": "None"},
-      {"tap": "PgUp", "hold": "None"},
-      {"tap": "F7", "hold": "None"},
-      {"tap": "F8", "hold": "None"},
-      {"tap": "F9", "hold": "None"},
-      {"tap": "F10", "hold": "None"},
-      {"tap": "F11", "hold": "None"},
-      {"tap": "F12", "hold": "None"},
-      {"tap": "←", "hold": "None"},
-      {"tap": "↓", "hold": "None"},
-      {"tap": "→", "hold": "None"},
-      {"tap": "PgDn", "hold": "None"},
-      {"tap": "Esc", "hold": "None"},
-      {"tap": "Tab", "hold": "None"},
-      {"tap": "Bksp", "hold": "None"},
-      {"tap": "Del", "hold": "None"},
-      {"tap": "Profile", "hold": "None"},
-      {"tap": "Link", "hold": "None"},
-      {"tap": "Mac", "hold": "None"},
-      {"tap": "Windows", "hold": "None"},
-      {"tap": "Ctrl", "hold": "None"},
-      {"tap": "GUI", "hold": "None"},
-      {"tap": "Left", "hold": "None"},
-      {"tap": "Right", "hold": "None"},
-      {"tap": "Esc", "hold": "PTT"},
-      {"tap": "Shift", "hold": "None"},
-      {"tap": "Space", "hold": "Numbers"},
-      {"tap": "Primary", "hold": "None"},
-      {"tap": "Alt", "hold": "None"},
-      {"tap": "None", "hold": "Nav"},
-      {"tap": "Enter", "hold": "Symbols"}
+      {
+        "tap": "F1",
+        "hold": "None"
+      },
+      {
+        "tap": "F2",
+        "hold": "None"
+      },
+      {
+        "tap": "F3",
+        "hold": "None"
+      },
+      {
+        "tap": "F4",
+        "hold": "None"
+      },
+      {
+        "tap": "F5",
+        "hold": "None"
+      },
+      {
+        "tap": "F6",
+        "hold": "None"
+      },
+      {
+        "tap": "Home",
+        "hold": "None"
+      },
+      {
+        "tap": "↑",
+        "hold": "None"
+      },
+      {
+        "tap": "End",
+        "hold": "None"
+      },
+      {
+        "tap": "PgUp",
+        "hold": "None"
+      },
+      {
+        "tap": "F7",
+        "hold": "None"
+      },
+      {
+        "tap": "F8",
+        "hold": "None"
+      },
+      {
+        "tap": "F9",
+        "hold": "None"
+      },
+      {
+        "tap": "F10",
+        "hold": "None"
+      },
+      {
+        "tap": "F11",
+        "hold": "None"
+      },
+      {
+        "tap": "F12",
+        "hold": "None"
+      },
+      {
+        "tap": "←",
+        "hold": "None"
+      },
+      {
+        "tap": "↓",
+        "hold": "None"
+      },
+      {
+        "tap": "→",
+        "hold": "None"
+      },
+      {
+        "tap": "PgDn",
+        "hold": "None"
+      },
+      {
+        "tap": "Esc",
+        "hold": "None"
+      },
+      {
+        "tap": "Tab",
+        "hold": "None"
+      },
+      {
+        "tap": "Bksp",
+        "hold": "None"
+      },
+      {
+        "tap": "Del",
+        "hold": "None"
+      },
+      {
+        "tap": "Profile",
+        "hold": "None"
+      },
+      {
+        "tap": "Link",
+        "hold": "None"
+      },
+      {
+        "tap": "Mac",
+        "hold": "None"
+      },
+      {
+        "tap": "Windows",
+        "hold": "None"
+      },
+      {
+        "tap": "Ctrl",
+        "hold": "None"
+      },
+      {
+        "tap": "GUI",
+        "hold": "None"
+      },
+      {
+        "tap": "Left",
+        "hold": "None"
+      },
+      {
+        "tap": "Right",
+        "hold": "None"
+      },
+      {
+        "tap": "Esc",
+        "hold": "PTT"
+      },
+      {
+        "tap": "Shift",
+        "hold": "None"
+      },
+      {
+        "tap": "Space",
+        "hold": "Numbers"
+      },
+      {
+        "tap": "Primary",
+        "hold": "None"
+      },
+      {
+        "tap": "Alt",
+        "hold": "None"
+      },
+      {
+        "tap": "None",
+        "hold": "Nav"
+      },
+      {
+        "tap": "Enter",
+        "hold": "Symbols"
+      }
     ]
   ],
   "dial": {

@@ -52,7 +52,9 @@ export function prettyShortcut(accel: string, mac = isMac) {
   const m: Record<string, string> = mac
     ? { commandorcontrol: "⌘", cmdorctrl: "⌘", command: "⌘", cmd: "⌘", super: "⌘", meta: "⌘", control: "⌃", ctrl: "⌃", alt: "⌥", option: "⌥", shift: "⇧" }
     : { commandorcontrol: "Ctrl", cmdorctrl: "Ctrl", control: "Ctrl", ctrl: "Ctrl", alt: "Alt", option: "Alt", shift: "Shift", super: "Win", meta: "Win", command: "Win", cmd: "Win" };
-  const parts = accel.split("+").map((p) => m[p.toLowerCase()] ?? p.replace(/^(Key|Digit)/, ""));
+  // Keys other than letters and digits come by their place on the keyboard
+  const named: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Comma: ",", Period: ".", Slash: "/", Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Backquote: "`", Minus: "-", Equal: "=" };
+  const parts = accel.split("+").map((p) => m[p.toLowerCase()] ?? named[p] ?? p.replace(/^(Key|Digit)/, ""));
   return parts.join(mac ? "" : "+");
 }
 

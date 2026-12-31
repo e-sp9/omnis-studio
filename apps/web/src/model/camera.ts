@@ -9,7 +9,10 @@ export const detail = (right: boolean): Pose => ({
   pan: right ? -1 : 1,
 });
 
-// On a phone each hand fills one scroll stop. Keep both the tilted rows
-// and the recessed corner visible enough to pick a 24 px square on each.
-export const handOverview: Pose = { ...overview, pitch: 31, spread: 8 };
-export const handProfile: Pose = { ...profile, pitch: 39, spread: -2 };
+// Up to this width of the drawing the hands move together, and the camera
+// tilts so that the rows and the recessed corner all show a 24 px square.
+export const TIGHT = 860;
+// Below this, one hand at a time (the same width as in studio.css)
+export const PHONE = 684;
+export const tightOverview: Pose = { ...overview, pitch: 34, spread: 4 };
+export const tightProfile: Pose = { ...profile, pitch: 39, spread: 0 };

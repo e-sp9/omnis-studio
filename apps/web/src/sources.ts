@@ -1,29 +1,42 @@
-import { MockOmnisTransport, type OmnisTransport } from "@omnis/core";
+import { decode, MockOmnisTransport, settingsFile, WebOmnisTransport, type FirmwareFiles, type HidApi, type UsbApi } from "@omnis/core";
 
-// The one place that decides what the studio talks to. Step 1 has no code
-// that reaches a real keyboard: connecting, writing and updating all run on
-// the virtual keyboard below, and the screen says so while `kind` is "mock".
-// Phase 2 replaces this module with WebHID / WebUSB DFU and a real feed of
-// release notes. A real transport must read the keyboard back after a failed
-// or timed-out write before writing again: a write reported as timed out may
-// still have arrived (packages/core/src/sync.ts, runWrite).
-export type Backend = {
-  kind: "mock";
-  transport: OmnisTransport;
-  // Fault injection for the demo controls; only the mock has it
-  mock: MockOmnisTransport;
-  // Whether this browser has the APIs a real keyboard needs
-  supported(): boolean;
-};
+// What the studio talks to. It opens with the virtual keyboard of the demo;
+// a real one takes over when it is chosen from the browser's list.
+const { hid, usb } = navigator as Navigator & { hid?: HidApi; usb?: UsbApi };
 
-const mock = new MockOmnisTransport({
+export const demo = new MockOmnisTransport({
   device: { link: "未接続" },
-  writeDelayMs: 280,
+  // About one report each way and one item written to Flash
+  writeDelayMs: 60,
 });
 
-export const backend: Backend = {
-  kind: "mock",
-  transport: mock,
-  mock,
-  supported: () => "hid" in navigator && navigator.hid != null && "usb" in navigator && navigator.usb != null,
-};
+// Firmware published for a real keyboard. There is none yet, so the studio
+// offers no update for one.
+const files: FirmwareFiles | null = null;
+
+const KEY = "omnis-studio:device";
+export const keyboard = new WebOmnisTransport(
+  { hid, usb },
+  {
+    files,
+    memory: {
+      get() {
+        try {
+          return decode(localStorage.getItem(KEY)!);
+        } catch {
+          return undefined;
+        }
+      },
+      set(s) {
+        try {
+          localStorage.setItem(KEY, settingsFile(s));
+        } catch {
+          /* storage blocked: a few keys may read back under another name */
+        }
+      },
+    },
+  },
+);
+
+// Whether this browser has the APIs a real keyboard needs
+export const supported = () => hid != null && usb != null;

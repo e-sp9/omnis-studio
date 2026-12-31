@@ -1,3 +1,10 @@
+// Wait for what is moving to come to rest. The promises of an animation can
+// stay open when its element changes halfway, so look again instead.
+export async function still() {
+  const moving = (a) => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity;
+  while (document.getAnimations().some(moving)) await new Promise(requestAnimationFrame);
+}
+
 // The projected key polygons have intersecting bounding boxes. Hit-test the
 // actual controls and legends, including the clipped surfaces on the corner.
 export function layout() {
@@ -13,8 +20,18 @@ export function layout() {
     el.closest(".board-scroll") ? { left: -scrollLeft, right: board.scrollWidth - scrollLeft } : { left: 0, right: innerWidth };
   const outside = (rect, bounds) => rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
   if (document.documentElement.scrollWidth > innerWidth) issues.push("horizontal page overflow");
+  // What shows of a control in the panel, and in a list that scrolls inside it
+  const shown = (el) => {
+    let { left, right, top, bottom } = el.getBoundingClientRect();
+    for (const box of [el.closest(".palette"), el.closest(".inspector")]) {
+      if (!box || getComputedStyle(box).overflowY === "visible") continue;
+      const r = box.getBoundingClientRect();
+      [top, bottom] = [Math.max(top, r.top), Math.min(bottom, r.bottom)];
+    }
+    return { left, right, top, bottom };
+  };
   for (const [i, el] of controls.entries()) {
-    const rect = el.getBoundingClientRect();
+    const rect = shown(el);
     if (outside(rect, bounds(el))) issues.push("off screen: " + name(el));
     if (
       el.matches("button,summary") &&
@@ -27,8 +44,10 @@ export function layout() {
       if (el.contains(other) || other.contains(el)) continue;
       // The footer floats above a scrollable page. Check reachability below.
       if (!!sticky(el) !== !!sticky(other)) continue;
-      if (el.matches(".part") && other.matches(".part") && !el.closest(".flat")) continue;
-      const b = other.getBoundingClientRect();
+      // Slanted keys, and the names over them, have boxes that cross. What can
+      // be pressed is checked below.
+      if (el.closest(".board-area:not(.flat)") && other.closest(".board-area:not(.flat)")) continue;
+      const b = shown(other);
       if (
         Math.min(rect.right, b.right) - Math.max(rect.left, b.left) > 1 &&
         Math.min(rect.bottom, b.bottom) - Math.max(rect.top, b.top) > 1
@@ -91,6 +110,23 @@ export function layout() {
   return { controls: controls.length, issues: [...new Set(issues)] };
 }
 
+// Do something while the page has a few more rules. The policy of the site
+// refuses style tags, and so the `style` of a screenshot.
+export async function styled(page, css, run) {
+  const sheet = await page.evaluateHandle((css) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets.push(sheet);
+    return sheet;
+  }, css);
+  try {
+    return await run();
+  } finally {
+    await sheet.evaluate((s) => (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((t) => t !== s)));
+    await sheet.dispose();
+  }
+}
+
 // Compare the computed foreground to the actual background under glyphs.
 // A pair of captures isolates the ink, including over the WebGL canvas. Use
 // the specified colour (not antialiased edge pixels) for the WCAG calculation.
@@ -116,6 +152,9 @@ export async function contrast(page) {
       range.selectNodeContents(n);
       for (const b of range.getClientRects()) {
         if (!b.width || !b.height || b.bottom > innerHeight || b.top < 0 || b.left < 0 || b.right > innerWidth) continue;
+        // Scrolled out of a list inside the panel
+        const list = el.closest(".palette")?.getBoundingClientRect();
+        if (list && (b.top < list.top || b.bottom > list.bottom)) continue;
         const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
         if (css.pointerEvents !== "none" && !(el.contains(hit) || hit?.contains(el))) continue;
         rows.push({
@@ -134,17 +173,11 @@ export async function contrast(page) {
     return rows;
   });
   const visible = await page.screenshot({ animations: "disabled" });
-  const sheet = await page.evaluateHandle(() => {
-    const sheet = new CSSStyleSheet();
-    sheet.replaceSync(
-      "*{-webkit-text-fill-color:transparent!important;caret-color:transparent!important} svg text{fill:transparent!important}",
-    );
-    document.adoptedStyleSheets.push(sheet);
-    return sheet;
-  });
-  const hidden = await page.screenshot({ animations: "disabled" });
-  await sheet.evaluate((s) => (document.adoptedStyleSheets = document.adoptedStyleSheets.filter((t) => t !== s)));
-  await sheet.dispose();
+  const hidden = await styled(
+    page,
+    "*{-webkit-text-fill-color:transparent!important;caret-color:transparent!important} svg text{fill:transparent!important}",
+    () => page.screenshot({ animations: "disabled" }),
+  );
   return page.evaluate(
     async ({ targets, visible, hidden }) => {
       async function load(b64) {

@@ -3,16 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./proof": "./src/proof/index.tsx",
-    "./proof/*.css": "./src/proof/*.css"
+    ".": "./src/index.tsx",
+    "./*.css": "./src/*.css"
   },
   "scripts": {
     "typecheck": "tsc",
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/jost": "5.3.1",
-    "@fontsource/share-tech-mono": "5.3.1",
     "@omnis/core": "workspace:*",
     "react": "^19"
   },

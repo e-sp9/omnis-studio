@@ -10,10 +10,9 @@ import {
   defaults,
   encode,
   decode,
-  resolve,
-  combo,
+  label,
   serviceGesture,
-  wheel,
+  Engine,
   drumDirections,
   rotation,
   crc32,
@@ -112,11 +111,28 @@ describe("layout", () => {
 });
 describe("firmware", () => {
   const s = defaults();
+  // Hold `held`, then press the key for `ms`; what the key itself did
+  const play = (id: number, held: number[] = [], ms = 0, change: Partial<typeof s> = {}, moved = false) => {
+    const e = new Engine({ ...s, ...change });
+    held.forEach((h, i) => e.press(h, i * 10));
+    e.tick(1000);
+    if (moved) e.motion(1000);
+    const fired = [...e.press(id, 1001), ...e.tick(1001 + ms), ...e.release(id, 1001 + ms), ...e.tick(3000)];
+    return fired.find((f) => f.ids.includes(id))!;
+  };
+  const pair = (a: number, b: number, gap: number, change: Partial<typeof s> = {}, moved?: number) => {
+    const e = new Engine({ ...s, ...change });
+    if (moved !== undefined) e.motion(1000 - moved);
+    return [...e.press(a, 1000), ...e.press(b, 1000 + gap), ...e.tick(2000)].find((f) => f.kind === "combo")?.sent[0] ?? null;
+  };
   it("requires Base and respects a J click already emitted after motion", () => {
-    expect(combo(s, 13, 16, 20, { layer: 1 })).toBeNull();
-    expect(combo(s, 16, 13, 20, { sinceMotion: 499 })).toBeNull();
-    expect(combo(s, 16, 13, 20, { sinceMotion: 500 })).toBe("Ctrl+Space");
-    expect(combo(s, 13, 16, 20, { sinceMotion: 499 })).toBe("Ctrl+Space");
+    const e = new Engine(s);
+    e.press(34, 0);
+    e.tick(300);
+    expect(e.layer).toBe(1);
+    expect([...e.press(13, 400), ...e.press(16, 420)].map((f) => f.action)).toEqual(["9", "["]);
+    expect(pair(16, 13, 20, {}, 499)).toBeNull();
+    expect(pair(16, 13, 20, {}, 500)).toBe("Ctrl+Space");
   });
   it("matches input.rs rows and layer priority", () => {
     expect(
@@ -132,24 +148,25 @@ describe("firmware", () => {
       '!@#$%{}[]^&*()_=+-|:~`\\<>?",./',
       "F1F2F3F4F5F6Home↑EndPgUpF7F8F9F10F11F12←↓→PgDnEscTabBkspDelProfileLinkMacWindowsCtrlGUI",
     ]);
-    expect(resolve(s, 33, [34])).toBe("0");
-    expect(resolve(s, 0, [34, 38])).toBe("!");
-    expect(resolve(s, 0, [34, 38, 37])).toBe("F1");
-    expect(resolve(s, 34, [], 299)).toBe("Space");
-    expect(resolve(s, 38, [], 300)).toBe("Symbols");
-    expect(resolve(s, 34, [], 300)).toBe("Numbers");
+    expect(play(33, [34]).action).toBe("0");
+    expect(play(0, [34, 38]).action).toBe("!");
+    expect(play(0, [34, 38, 37]).action).toBe("F1");
+    expect(play(34, [], 299)).toMatchObject({ kind: "tap", action: "Space" });
+    expect(play(38, [], 300)).toMatchObject({ kind: "layer", action: "Symbols" });
+    expect(play(34, [], 300)).toMatchObject({ kind: "layer", action: "Numbers" });
   });
   it("uses OS-specific voice and combo thresholds", () => {
-    expect(resolve(s, 32)).toBe("Ctrl+Option+Space");
-    expect(resolve({ ...s, mode: "Windows" }, 32, [], 300)).toBe("Ctrl+Shift");
-    expect(combo(s, 13, 16, 44)).toBe("Ctrl+Space");
-    expect(combo(s, 16, 13, 45)).toBeNull();
+    expect(play(32).sent).toEqual(["Ctrl+Alt+Space"]);
+    expect(play(32, [], 300, { mode: "Windows" })).toMatchObject({ kind: "hold", action: "PTT" });
+    expect(label("PTT", "Windows")).toBe("Ctrl+Shift");
+    expect(pair(13, 16, 44)).toBe("Ctrl+Space");
+    expect(pair(16, 13, 45)).toBeNull();
     expect(serviceGesture([5, 9, 38], 4999, false, true)).toBeNull();
     expect(serviceGesture([5, 9, 38], 5000, false, false)).toBeNull();
     expect(serviceGesture([5, 9, 38], 5000, false, true)).toBe("shutdown");
     expect(serviceGesture([25, 29, 38], 5000, true, false)).toBe("unlock");
     expect(serviceGesture([25, 29, 38], 5000, false, true)).toBeNull();
-    expect(combo({ ...s, mode: "Windows" }, 16, 13, 0)).toBe("Win+Space");
+    expect(pair(16, 13, 0, { mode: "Windows" })).toBe("GUI+Space");
   });
   it("preserves the firmware corner bindings on all layers", () => {
     for (const layer of s.layers) {
@@ -161,41 +178,46 @@ describe("firmware", () => {
         { tap: "Toggle", hold: "PTT" },
       ]);
     }
-    expect(resolve(s, 32)).toBe("Ctrl+Option+Space");
-    expect(resolve(s, 32, [], 300)).toBe("Ctrl+Option");
+    expect(label("Toggle", "Mac")).toBe("Ctrl+Option+Space");
+    expect(label("PTT", "Mac")).toBe("Ctrl+Option");
   });
   it("maps motion and dial modifiers", () => {
-    expect([16, 17, 18].map((i) => resolve(s, i, [], 0, 499))).toEqual([
-      "Left",
-      "Middle",
-      "Right",
-    ]);
-    expect(resolve(s, 16, [], 0, 500)).toBe("J");
-    expect([[], [33], [33, 37]].map((v) => wheel(s, v))).toEqual([
-      "縦スクロール",
-      "横スクロール",
-      "音量",
-    ]);
-    expect(drumDirections[wheel(s, [])]).toEqual({
+    expect([16, 17, 18].map((i) => play(i, [], 0, {}, true).action)).toEqual(["Left", "Middle", "Right"]);
+    expect(play(16).action).toBe("J");
+    const dial = (held: number[]) => {
+      const e = new Engine(s);
+      held.forEach((id) => e.press(id, 0));
+      e.tick(1000);
+      return s.dial[e.dial];
+    };
+    expect([[], [33], [33, 37]].map(dial)).toEqual(["縦スクロール", "横スクロール", "音量"]);
+    expect(drumDirections[dial([])]).toEqual({
       pull: "下へ",
       push: "上へ",
     });
-    expect(drumDirections[wheel(s, [33])]).toEqual({
+    expect(drumDirections[dial([33])]).toEqual({
       pull: "右へ",
       push: "左へ",
     });
-    expect(drumDirections[wheel(s, [37])]).toEqual({
+    expect(drumDirections[dial([37])]).toEqual({
       pull: "音量が下がる",
       push: "音量が上がる",
     });
   });
   it("retains fractional motion", () => {
-    const apply = rotation(s.pointer);
+    const turned = { ...s.pointer, cos: 8192, sin: 5736, swap: false, invert_y: false };
+    const apply = rotation(turned);
     expect(apply(1, 0)).toEqual([0, 0]);
     expect(apply(1, 0)).toEqual([1, 1]);
-    expect(
-      rotation({ ...s.pointer, swap: true, invert_y: true })(100, 0),
-    ).toEqual([57, -81]);
+    expect(rotation({ ...turned, swap: true, invert_y: true })(100, 0)).toEqual([57, -81]);
+  });
+  it("moves the pointer with the thumb, as RIGHT_TRACKBALL does", () => {
+    // e-sp9/omnis-keyboard#77: the sensor's counts for the thumb rolling to
+    // the right and away, and where the pointer goes. HID +Y points down.
+    expect(s.pointer).toEqual({ cos: 10000, sin: 0, gain: 1000, swap: true, invert_x: false, invert_y: true, autoClickMs: 500 });
+    const roll = (x: number, y: number) => rotation(s.pointer)(x, y);
+    expect(roll(-226, 9659)).toEqual([9659, 226]);
+    expect(roll(9962, 0).map((v) => v + 0)).toEqual([0, -9962]);
   });
   it("round trips a changed binding", () => {
     const map = defaults();

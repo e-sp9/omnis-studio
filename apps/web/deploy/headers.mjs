@@ -14,11 +14,7 @@ export const csp = [
   ],
   ["style-src", ["'self'"], "One stylesheet on this site. React sets the few dynamic styles through the CSSOM, which this directive does not restrict."],
   ["img-src", ["'self'"], "The SVG favicon is served from this site."],
-  [
-    "connect-src",
-    ["'self'", "https://cloudflareinsights.com/cdn-cgi/rum"],
-    "The REV.0 model and automatic RUM reports use this site. A beacon without a version posts to Cloudflare instead.",
-  ],
+  ["connect-src", ["'self'"], "The REV.0 model, and the reports of Web Analytics: the script Cloudflare adds posts them to this site."],
   ["font-src", ["'self'"], "Geist and IBM Plex Mono, served from this site."],
   ["base-uri", ["'none'"], "The page has no <base>; an injected one could redirect relative URLs."],
   ["form-action", ["'none'"], "Nothing is submitted anywhere."],

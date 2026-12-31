@@ -17,7 +17,7 @@
       {
         "label": "tray",
         "width": 400,
-        "height": 630,
+        "height": 650,
         "transparent": true,
         "visible": false,
         "decorations": false,

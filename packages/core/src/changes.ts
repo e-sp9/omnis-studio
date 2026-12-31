@@ -1,66 +1,105 @@
+import { macroAction, macroSlot } from "./actions";
 import { keys } from "./layout";
-import type { Settings } from "./settings";
+import { mapActions, playedSlots, slotsIn } from "./macros";
+import { limits, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
+import { compile } from "./vial";
 
-// The smallest pieces a write is made of. A key's tap and hold travel
-// together, and the trackball angle keeps cos and sin together, so a write
-// that stops half way never leaves a key or the angle half changed.
+// The smallest pieces a write is made of. Everything one key does travels
+// together, and so does the way the trackball faces (its angle and which axes
+// are swapped or inverted), so a write that stops half way never leaves a key
+// or the pointer half changed.
+const fields = {
+  feel: ["holdMs", "comboMs", "guard"],
+  drum: ["reverse", "inertia", "flickMs", "glideMs"],
+  scroll: ["step", "invert_x", "invert_y"],
+  power: ["battery", "sleepMin"],
+} as const;
+type Section = keyof typeof fields;
+const slotted = { macro: "macros", combo: "combos", swap: "swaps" } as const;
+type Slotted = keyof typeof slotted;
 export type Unit =
   | { kind: "mode" }
+  | { kind: Slotted; slot: number }
   | { kind: "key"; layer: number; id: number }
+  | { kind: "tri" }
   | { kind: "dial"; slot: "normal" | "shift" | "nav" }
-  | {
-      kind: "pointer";
-      field: "angle" | "gain" | "autoClickMs" | "swap" | "invert_x" | "invert_y";
-    };
+  | { kind: "pointer"; field: (typeof pointerFields)[number] }
+  | { [K in Section]: { kind: K; field: (typeof fields)[K][number] } }[Section];
 
 const dialSlots = ["normal", "shift", "nav"] as const;
-const pointerFields = [
-  "angle",
-  "gain",
-  "autoClickMs",
-  "swap",
-  "invert_x",
-  "invert_y",
-] as const;
+const pointerFields = ["facing", "gain", "autoClickMs"] as const;
+const facingFields = ["cos", "sin", "swap", "invert_x", "invert_y"] as const;
+const pointerPart = (field: (typeof pointerFields)[number]) => (field === "facing" ? facingFields : ([field] as const));
+const slotUnits = (kind: Slotted) =>
+  Array.from({ length: limits[slotted[kind]] }, (_, slot): Unit => ({ kind, slot }));
 
-// Stable order: mode, then layers and keys in id order, then dial, then pointer.
+// Stable order. Macros go before the keys, so that a key never plays a
+// macro the keyboard does not have yet.
 export const allUnits: readonly Unit[] = [
   { kind: "mode" },
+  ...slotUnits("macro"),
   ...Array.from({ length: 4 }, (_, layer) =>
     keys.map(({ id }): Unit => ({ kind: "key", layer, id })),
   ).flat(),
+  ...slotUnits("combo"),
+  ...slotUnits("swap"),
+  { kind: "tri" },
   ...dialSlots.map((slot): Unit => ({ kind: "dial", slot })),
   ...pointerFields.map((field): Unit => ({ kind: "pointer", field })),
+  ...(Object.keys(fields) as Section[]).flatMap((kind) =>
+    fields[kind].map((field) => ({ kind, field }) as Unit),
+  ),
 ];
 
 export function unitKey(u: Unit) {
   switch (u.kind) {
     case "mode":
-      return "mode";
+    case "tri":
+      return u.kind;
     case "key":
       return `key:${u.layer}:${u.id}`;
+    case "macro":
+    case "combo":
+    case "swap":
     case "dial":
-      return `dial:${u.slot}`;
-    case "pointer":
-      return `pointer:${u.field}`;
+      return `${u.kind}:${u.slot}`;
+    default:
+      return `${u.kind}:${u.field}`;
   }
 }
 
-export function differs(a: Settings, b: Settings, u: Unit) {
+// Plain data, whatever order its properties were written in
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  const names = Object.keys(a);
+  return (
+    names.length === Object.keys(b).length &&
+    names.every((n) => same((a as Record<string, unknown>)[n], (b as Record<string, unknown>)[n]))
+  );
+}
+
+export function differs(a: Settings, b: Settings, u: Unit): boolean {
   switch (u.kind) {
     case "mode":
       return a.mode !== b.mode;
+    case "tri":
+      return a.tri !== b.tri;
     case "key": {
       const left = a.layers[u.layer][u.id];
       const right = b.layers[u.layer][u.id];
-      return left.tap !== right.tap || left.hold !== right.hold;
+      return left.tap !== right.tap || left.hold !== right.hold || left.double !== right.double || left.again !== right.again;
     }
+    case "macro":
+    case "combo":
+    case "swap":
+      return !same(a[slotted[u.kind]][u.slot], b[slotted[u.kind]][u.slot]);
     case "dial":
       return a.dial[u.slot] !== b.dial[u.slot];
     case "pointer":
-      return u.field === "angle"
-        ? a.pointer.cos !== b.pointer.cos || a.pointer.sin !== b.pointer.sin
-        : a.pointer[u.field] !== b.pointer[u.field];
+      return pointerPart(u.field).some((f) => a.pointer[f] !== b.pointer[f]);
+    default:
+      return (a[u.kind] as Record<string, unknown>)[u.field] !== (b[u.kind] as Record<string, unknown>)[u.field];
   }
 }
 
@@ -68,32 +107,71 @@ export function differs(a: Settings, b: Settings, u: Unit) {
 export const diff = (a: Settings, b: Settings) =>
   a === b ? [] : allUnits.filter((u) => differs(a, b, u));
 
-// Copy one unit from `from` into a copy of `to`.
+// What is still to be sent: units that differ on screen, and those of `tried`,
+// what a write that did not end well was sending. The keyboard may hold either.
+export const unsent = (device: Settings, draft: Settings, tried?: Settings | null) =>
+  allUnits.filter((u) => differs(device, draft, u) || (!!tried && differs(device, tried, u)));
+
+// A combo by its layer and keys: its number changes when edits meet another
+// keyboard. -1 when there is none.
+const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
+export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && pressed(x) === pressed(c));
+
+// `to` with one unit taken from `from`. Settings are never changed in place,
+// so everything else can be shared.
 export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
-  const next: Settings = {
-    ...to,
-    dial: { ...to.dial },
-    pointer: { ...to.pointer },
-    layers: to.layers.map((layer) => layer.map((key) => ({ ...key }))),
-  };
+  const swapIn = <T>(list: T[], source: T[], at: number) => list.map((v, i) => (i === at ? source[at] : v));
   switch (u.kind) {
     case "mode":
-      next.mode = from.mode;
-      break;
+      return { ...to, mode: from.mode };
+    case "tri":
+      return { ...to, tri: from.tri };
     case "key":
-      next.layers[u.layer][u.id] = { ...from.layers[u.layer][u.id] };
-      break;
+      return { ...to, layers: to.layers.map((row, i) => (i === u.layer ? swapIn(row, from.layers[i], u.id) : row)) };
+    case "macro":
+      return { ...to, macros: swapIn(to.macros, from.macros, u.slot) };
+    case "combo":
+      return { ...to, combos: swapIn(to.combos, from.combos, u.slot) };
+    case "swap":
+      return { ...to, swaps: swapIn(to.swaps, from.swaps, u.slot) };
     case "dial":
-      next.dial[u.slot] = from.dial[u.slot];
-      break;
+      return { ...to, dial: { ...to.dial, [u.slot]: from.dial[u.slot] } };
     case "pointer":
-      if (u.field === "angle") {
-        next.pointer.cos = from.pointer.cos;
-        next.pointer.sin = from.pointer.sin;
-      } else if (u.field === "gain" || u.field === "autoClickMs")
-        next.pointer[u.field] = from.pointer[u.field];
-      else next.pointer[u.field] = from.pointer[u.field];
-      break;
+      return { ...to, pointer: { ...to.pointer, ...Object.fromEntries(pointerPart(u.field).map((f) => [f, from.pointer[f]])) } };
+    default:
+      return { ...to, [u.kind]: { ...to[u.kind], [u.field]: (from[u.kind] as Record<string, unknown>)[u.field] } };
+  }
+}
+
+// Settings to rebase onto that have no room for what was added
+const full = (what: string, count: number) =>
+  Error(`キーボードの${what}が ${count} 個すべて使われているため、追加した${what}を入れられません。キーボードには書き込んでいません。追加した${what}を減らしてから、もう一度つないでください。`);
+
+// The entries of a list whose numbers were given out on each side on its own.
+// `about` says what an entry is for: the change finds the entry for the same
+// thing, wherever it is, and a new one takes a slot that is free.
+function placed<T>(was: (T | null)[], now: (T | null)[], there: (T | null)[], changed: (i: number) => boolean, about: (v: T) => string, what: string) {
+  const left = [...there];
+  const next = [...there];
+  const added: [number, T][] = [];
+  const take = (v: T | null, i: number) => {
+    if (!v) return -1;
+    const fits = (w: T | null) => !!w && about(w) === about(v);
+    const at = fits(left[i]) ? i : left.findIndex(fits);
+    if (at >= 0) left[at] = next[at] = null;
+    return at;
+  };
+  for (const [i, v] of now.entries()) {
+    if (!changed(i)) continue;
+    const [old, same] = [take(was[i], i), take(v, i)];
+    const at = old < 0 ? same : old;
+    if (v && at >= 0) next[at] = v;
+    else if (v) added.push([i, v]);
+  }
+  for (const [i, v] of added) {
+    const at = next[i] === null ? i : next.indexOf(null);
+    if (at < 0) throw full(what, next.length);
+    next[at] = v;
   }
   return next;
 }
@@ -102,6 +180,95 @@ export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
 // top of `onto`. Used when a keyboard is connected after trying the editor
 // without one: what the person changed is kept, everything else comes from
 // the keyboard.
-export function rebase(origin: Settings, draft: Settings, onto: Settings) {
-  return diff(origin, draft).reduce((s, u) => applyUnit(s, draft, u), onto);
+//
+// "Macro:1" on the screen and on the keyboard may be two different macros. A
+// key counts as changed when its steps were, and goes on playing the steps it
+// had on screen. They keep their slot, unless a key that was not changed plays
+// that slot on the keyboard; then they move to a free one. Throws when there
+// is none, so that no macro is ever replaced for a key nobody touched.
+export function rebase(origin: Settings, draft: Settings, onto: Settings): Settings {
+  const edits = diff(origin, draft);
+  if (!edits.length) return onto;
+  const edited = new Set(edits.map(unitKey));
+  const moved = (slot: number) => edited.has(unitKey({ kind: "macro", slot }));
+  const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some(moved);
+  // Until every slot is known, macros of the screen are told apart by a mark
+  const mark = "screen:";
+  const own = <T extends Binding | Combo | Swap>(v: T) => mapActions(v, (a) => (macroSlot(a) === null ? a : mark + a));
+  const wanted = new Set(draft.macros.flatMap((m, i) => (m && moved(i) ? [i] : [])));
+  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", was: (T | null)[], now: (T | null)[], there: (T | null)[], about: (v: T) => string, what: string) => {
+    const changed = now.map((v, slot) => edited.has(unitKey({ kind, slot })) || replays(v));
+    now.forEach((v, i) => changed[i] && slotsIn(v).forEach((slot) => wanted.add(slot)));
+    return placed(was, now.map((v) => v && own(v)), there, (i) => changed[i], about, what);
+  };
+  const next: Settings = {
+    ...edits.filter((u) => !["key", "macro", "combo", "swap"].includes(u.kind)).reduce((s, u) => applyUnit(s, draft, u), onto),
+    layers: draft.layers.map((row, layer) =>
+      row.map((b, id) => {
+        if (!edited.has(unitKey({ kind: "key", layer, id })) && !replays(b)) return onto.layers[layer][id];
+        slotsIn(b).forEach((slot) => wanted.add(slot));
+        return own(b);
+      }),
+    ),
+    combos: listed("combo", origin.combos, draft.combos, onto.combos, pressed, "同時押し"),
+    swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, (w) => `${w.mod}:${w.key}`, "キーの置き換え"),
+  };
+  // Played by what was not changed
+  const kept = playedSlots(next);
+  const macros = [...onto.macros];
+  // Taken away here: also there, or the beginning a write that was cut off left
+  const begins = (m: Macro, whole: Macro | null) => m.steps.every((step, i) => same(step, whole?.steps[i]));
+  for (const [i, m] of draft.macros.entries())
+    if (!m && moved(i) && !kept.has(i) && onto.macros[i] && begins(onto.macros[i], origin.macros[i])) macros[i] = null;
+  const place = new Map<number, number>();
+  for (const i of wanted) if (!kept.has(i) || (!moved(i) && same(onto.macros[i], draft.macros[i]))) place.set(i, i);
+  for (const i of wanted) {
+    if (place.has(i)) continue;
+    const taken = new Set([...kept, ...place.values()]);
+    const free = (empty: boolean) => macros.findIndex((m, at) => !taken.has(at) && !(empty && m));
+    // An empty slot, or else one that nothing plays any more
+    const at = free(true) < 0 ? free(false) : free(true);
+    if (at < 0) throw full("連続手順", limits.macros);
+    place.set(i, at);
+  }
+  for (const [i, at] of place) macros[at] = draft.macros[i];
+  const settle = <T extends Binding | Combo | Swap>(v: T) =>
+    mapActions(v, (a) => (a.startsWith(mark) ? macroAction(place.get(macroSlot(a.slice(mark.length))!)!) : a));
+  return {
+    ...next,
+    macros,
+    layers: next.layers.map((row) => row.map(settle)),
+    combos: next.combos.map((c) => c && settle(c)),
+    swaps: next.swaps.map((w) => w && settle(w)),
+  };
+}
+
+// What a key is on the keyboard, wherever its Morse entry is
+const codes = (s: Settings) => {
+  const { keymap, morse } = compile(s);
+  return keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? morse[code & 255].join() : String(code))));
+};
+// `from`, what the keyboard held, once a write to `tried` was cut off: without
+// what `draft` has that the write may have taken along, so that it counts as
+// an edit to bring back. All macros are one buffer, a combo is kept by the
+// keycodes of its keys and is taken out while they change, and a new mode or
+// long press time gives other keys new codes as well. What was sent and set
+// back on screen since counts too.
+export function atRisk(from: Settings, draft: Settings, tried: Settings | null): Settings {
+  const sent = tried ? diff(from, tried) : [];
+  if (!tried || !sent.length) return from;
+  const next = sent.filter((u) => !differs(from, draft, u)).reduce((s, u) => applyUnit(s, tried, u), from);
+  const all = from.mode !== tried.mode;
+  const steps = all || sent.some((u) => u.kind === "macro");
+  const [was, now] = [codes(from), codes(tried)];
+  const moved = (layer: number, id: number) => was[layer][id] !== now[layer][id] || differs(from, tried, { kind: "key", layer, id });
+  const without = <T>(list: T[], shown: T[], empty: T, gone: (v: T, i: number) => boolean) =>
+    list.map((v, i) => (gone(v, i) && same(v, shown[i]) ? empty : v));
+  return {
+    ...next,
+    layers: next.layers.map((row, layer) => without(row, draft.layers[layer], { tap: "None", hold: "None" }, (_, id) => moved(layer, id))),
+    macros: without(next.macros, draft.macros, null, () => steps),
+    combos: without(next.combos, draft.combos, null, (c) => all || !!c?.keys.some((id) => moved(c.layer, id))),
+    swaps: without(next.swaps, draft.swaps, null, () => all),
+  };
 }

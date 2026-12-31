@@ -71,28 +71,33 @@ describe("M1: changes of many things at once are never written live", () => {
 
 describe("M2: a failure holds live writing only while something is unwritten", () => {
   const failed = () => timeout(sync(live(), { type: "edit", draft: assign(defaults(), 0, 0, "Esc") }));
-  it("clears the failure when the key is set back, and the next change is written", () => {
-    let s = failed();
+  // The keyboard may have Esc all the same, so the key that is Q again is
+  // written once more before anything counts as done
+  const back = (s: SyncState) => {
+    expect(s.draft).toEqual(defaults());
+    expect(keys(s)).toEqual(["key:0:0"]);
+    expect([s.failure !== null, s.held, s.writing]).toEqual([true, true, null]);
+    s = sync(s, { type: "commit" });
+    expect(s.writing).toMatchObject({ unit: { kind: "key", layer: 0, id: 0 }, target: defaults(), reread: true });
+    s = ok(s);
+    expect([keys(s), s.failure, s.held]).toEqual([[], null, false]);
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
+    expect(s.writing).toMatchObject({ unit: { kind: "key", layer: 0, id: 1 }, reread: false });
+  };
+  it("keeps a key that was set back unwritten until the keyboard has it, then the next change is written", () => {
+    const s = failed();
     expect(s.failure).not.toBeNull();
-    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Q") });
-    expect(keys(s)).toEqual([]);
-    expect(s.failure).toBeNull();
-    expect(s.held).toBe(false);
-    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
-    expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
+    back(sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Q") }));
   });
-  it("clears the failure on undo", () => {
-    let s = sync(failed(), { type: "undo" });
-    expect(keys(s)).toEqual([]);
-    expect(s.failure).toBeNull();
-    expect(s.held).toBe(false);
-  });
-  it("resumes live writing after discarding everything", () => {
+  it("does the same after an undo", () => back(sync(failed(), { type: "undo" })));
+  it("writes back by itself after discarding everything, and resumes live writing", () => {
     let s = sync(failed(), { type: "discard" });
-    expect(s.failure).toBeNull();
+    expect([s.failure, s.held]).toEqual([null, false]);
+    expect(s.writing).toMatchObject({ unit: { kind: "key", layer: 0, id: 0 }, target: defaults(), reread: true });
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "Tab") });
+    s = ok(s);
     expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
-    expect(s.held).toBe(false);
+    expect([keys(ok(s)), ok(s).held]).toEqual([[], false]);
   });
   it("keeps holding while another unwritten change remains", () => {
     let s = failed();
@@ -100,16 +105,20 @@ describe("M2: a failure holds live writing only while something is unwritten", (
     expect(s.writing).toBeNull();
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Q") });
     expect(s.writing).toBeNull();
-    expect(keys(s)).toEqual(["key:0:1"]);
+    expect(keys(s)).toEqual(["key:0:0", "key:0:1"]);
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "W") });
+    expect(keys(s)).toEqual(["key:0:0"]);
+    s = ok(sync(s, { type: "commit" }));
     expect(s.failure).toBeNull();
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 2, "Del") });
     expect(s.writing?.unit).toEqual({ kind: "key", layer: 0, id: 2 });
   });
-  it("does not leave a failure behind when a commit has nothing to write", () => {
+  it("does not leave a failure behind when a commit has nothing new to write", () => {
     let s = failed();
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 0, "Q") });
     s = sync(s, { type: "commit" });
+    expect(s.failure).toBeNull();
+    s = ok(s);
     expect(s.failure).toBeNull();
     expect(s.held).toBe(false);
   });
@@ -161,13 +170,14 @@ describe("Round 2 review, R2-1: a write that lands after the queue was emptied",
 
 describe("Round 2 review, R2-5: the failure goes when its change is no longer unwritten", () => {
   it("M2x: keeps the hold for the other change and drops the failure", () => {
-    // W → Tab times out; E → Del waits because writing is held
-    let s = timeout(sync(live(), { type: "edit", draft: assign(defaults(), 0, 1, "Tab") }));
+    // F → J is refused before anything is written, as F and J are a combo;
+    // E → Del waits because writing is held
+    let s = sync(sync(live(), { type: "edit", draft: assign(defaults(), 0, 13, "J"), bulk: true }), { type: "commit" });
     s = sync(s, { type: "edit", draft: assign(s.draft, 0, 2, "Del") });
     expect(s.writing).toBeNull();
-    expect(s.failure?.unit).toEqual({ kind: "key", layer: 0, id: 1 });
-    // W goes back
-    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 1, "W") });
+    expect(s.failure?.unit).toEqual({ kind: "key", layer: 0, id: 13 });
+    // F goes back
+    s = sync(s, { type: "edit", draft: assign(s.draft, 0, 13, "F") });
     expect(keys(s)).toEqual(["key:0:2"]);
     expect(s.failure).toBeNull();
     expect(s.held).toBe(true);

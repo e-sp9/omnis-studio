@@ -1,0 +1,34 @@
+/* The look the Web Studio and the desktop app share: black, white, and one
+   red that always means something (chosen, held down, running low).
+   --spot is the red of marks and dots, --signal the one for text and edges. */
+
+/* Arrows and modifier signs: the ones in Geist are too thin for a keycap */
+@font-face {
+  font-family: "Key Marks";
+  src: local("Lucida Grande"), local("Segoe UI Symbol");
+  unicode-range: U+2190-2193, U+21B5, U+21E7, U+2303, U+2318, U+2325, U+232B;
+}
+:root {
+  color-scheme: light;
+  --paper: #f7f7f5;
+  --surface: #fff;
+  --ink: #111;
+  --muted: #646462;
+  --line: #e2e2df;
+  --soft: #eeefec;
+  --spot: #d71921;
+  --signal: #c8141b;
+  --sans: "Key Marks", "Geist Variable", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  --mono: "IBM Plex Mono", "Hiragino Sans", monospace;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #141414;
+  --surface: #1b1b1b;
+  --ink: #f7f7f5;
+  --muted: #aaa;
+  --line: #353535;
+  --soft: #2c2c2c;
+  --spot: #ef3037;
+  --signal: #ff6369;
+}

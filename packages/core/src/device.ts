@@ -1,0 +1,356 @@
+import { blockText, crc32, faults, initial, links, rollback, updateBlock, writing, PROFILES, type Cause, type Device, type OmnisTransport, type Profile, type Snapshot, type Update } from "./transport";
+import { PROTOCOL, profileOrders, services, u32, type Info } from "./custom";
+import { DFU, Dfu, type UsbApi, type UsbPort } from "./dfu";
+import { COLS, Keyboard, LAYERS, OMNIS, ROWS, sideMarker, speaks, Talk, VIAL, vialMarker, type Held, type HidApi, type HidPort } from "./hid";
+import { defaults, type Settings } from "./settings";
+
+// Firmware for both hands, from a published release
+export type FirmwareFiles = { version: string; left: Uint8Array; right: Uint8Array };
+// What this browser wrote last, to tell apart words that share a keycode
+export type Memory = { get(): Settings | undefined; set(s: Settings): void };
+
+const text = {
+  unready: "この Omnis のファームウェアは、Studio からの設定変更にまだ対応していません。",
+  stranger: "選んだ機器は Omnis ではありません。",
+  busy: "キーボードを開けませんでした。ほかのタブやアプリが使っていないか確かめてください。",
+  offline: "キーボードにつながっていないため、変更できません。つなぎ直してから、もう一度試してください。",
+  updating: "ファームウェアの更新中は変更できません。更新が終わってから、もう一度試してください。",
+};
+const isOmnis = (p: HidPort) => p.productName.startsWith("Omnis");
+// Both interfaces are there
+const whole = (ports: HidPort[]) => ports.some((p) => speaks(p, VIAL)) && ports.some((p) => speaks(p, OMNIS));
+const sameDevice = (a: HidPort, b: HidPort) => a.vendorId === b.vendorId && a.productId === b.productId && a.productName === b.productName;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// One report to the right hand: where the bytes go, then the bytes
+const PIECE = 25;
+const states = ["空き", "登録済み", "接続中", "ペアリング待ち"] as const;
+
+type Link = { ports: HidPort[]; talks: Talk[]; keyboard: Keyboard };
+type Work = { files: FirmwareFiles; usb: UsbPort; dfu: Dfu | null; kept: Settings | null };
+
+// A real keyboard: Vial and the Omnis reports over WebHID, and firmware for
+// the left hand over WebUSB. Everything goes through one queue.
+export class WebOmnisTransport implements OmnisTransport {
+  // Reads all of it again first if the write before this one went wrong
+  readonly writeTimeoutMs = 20000;
+  private state: Snapshot;
+  private listeners = new Set<() => void>();
+  private link: Link | null = null;
+  private chosen: HidPort | null = null;
+  // Any this page may use is opened once it is plugged in (see `expect`)
+  private expected = false;
+  // What the keyboard is known to hold; null after a write that did not end well
+  private held: Held | null = null;
+  private last: Promise<unknown> = Promise.resolve();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private work: Work | null = null;
+  private advancing = false;
+  // Restarting into new firmware: the keyboard is expected to go away
+  private restarting = false;
+
+  constructor(
+    private api: { hid?: HidApi; usb?: UsbApi },
+    private options: { files?: FirmwareFiles | null; memory?: Memory; timeoutMs?: number; pollMs?: number; restartMs?: number } = {},
+  ) {
+    const version = "—";
+    this.state = {
+      device: { ...initial, link: "未接続", left: 0, right: 0, profiles: Array.from({ length: PROFILES }, () => ({ name: "", state: "空き" as const })) },
+      settings: defaults(),
+      update: { stage: "check", progress: 0, reason: "", slot: "A", version, target: version },
+    };
+    api.hid?.addEventListener("disconnect", ({ device }) => this.link?.ports.includes(device) && this.lost());
+    api.hid?.addEventListener("connect", ({ device }) => {
+      // Plugged in again, or back after an update
+      if (!this.link && (this.expected || (this.chosen && sameDevice(device, this.chosen)))) void this.again();
+    });
+  }
+  snapshot = () => this.state;
+  subscribe = (cb: () => void) => {
+    this.listeners.add(cb);
+    return () => {
+      this.listeners.delete(cb);
+    };
+  };
+  private publish(patch: Partial<Snapshot>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((cb) => cb());
+  }
+  private queue<T>(job: () => Promise<T>): Promise<T> {
+    const next = this.last.then(job, job);
+    this.last = next.catch(() => {});
+    return next;
+  }
+
+  // Asks which keyboard to use, unless this page may use one already
+  async connect(ask = true) {
+    const { hid } = this.api;
+    if (!hid) throw Error("このブラウザでは実機に接続できません。");
+    if (this.link) return true;
+    let found = await this.known();
+    if (!whole(found)) found = ask ? await hid.requestDevice({ filters: [VIAL, OMNIS] }) : [];
+    if (!found.length) return false;
+    await this.queue(() => this.open(found));
+    return true;
+  }
+  // It was not there: open it by itself when it is, like one that went away
+  expect() {
+    this.expected = true;
+  }
+  private known = async () => ((await this.api.hid?.getDevices()) ?? []).filter(isOmnis);
+  // The two interfaces of one keyboard arrive one after the other
+  private async again() {
+    const ports = await this.known().catch(() => []);
+    if (this.link || !whole(ports)) return;
+    await this.queue(async () => {
+      if (!this.link) await this.open(ports);
+    }).catch(() => {});
+  }
+  private async open(found: HidPort[]) {
+    if (!found.some(isOmnis)) throw Error(text.stranger);
+    // The browser may hand over only the interface that matched
+    const all = [...new Set([...found.filter(isOmnis), ...(await this.known())])];
+    const vial = all.find((p) => speaks(p, VIAL));
+    const side = vial && all.find((p) => speaks(p, OMNIS) && sameDevice(p, vial));
+    if (!vial || !side) throw Error(text.unready);
+    const talks = [...new Set([vial, side])].map((p) => new Talk(p, p === vial ? vialMarker : sideMarker, this.options.timeoutMs));
+    const keyboard = new Keyboard(talks[0], talks.at(-1)!);
+    const link: Link = { ports: [...new Set([vial, side])], talks, keyboard };
+    try {
+      await Promise.all(talks.map((t) => t.open())).catch(() => {
+        throw Error(text.busy);
+      });
+      this.link = link;
+      this.chosen = vial;
+      this.expected = false;
+      if (!(await keyboard.greets())) throw Error(text.unready);
+      const info = await keyboard.info();
+      if (info.protocol !== PROTOCOL || info.layers !== LAYERS || info.rows !== ROWS || info.cols !== COLS) throw Error(text.unready);
+      this.held = await keyboard.load(this.options.memory?.get());
+      this.show(info);
+    } catch (e) {
+      this.link = null;
+      this.held = null;
+      await Promise.all(talks.map((t) => t.close()));
+      throw e;
+    }
+    this.watch();
+  }
+  private show(info: Info, patch: Partial<Snapshot> = {}) {
+    const settings = this.held?.settings ?? this.state.settings;
+    const { update } = this.state;
+    const device: Device = {
+      link: info.right ? links[0] : "USB",
+      left: info.millivolts[0],
+      right: info.right ? info.millivolts[1] : 0,
+      type: settings.power.battery,
+      optical: info.optical,
+      fault: faults[0],
+      profile: info.profile,
+      // The keyboard only knows an address, so there is no name to show
+      profiles: info.profiles.map((n, i): Profile => ({ name: n === 1 || n === 2 ? `機器 ${i + 1}` : "", state: states[n] ?? "空き" })),
+    };
+    this.publish({
+      device,
+      settings,
+      update: writing(update.stage) ? update : { ...update, slot: info.slot, version: info.version, target: this.options.files?.version ?? info.version },
+      ...patch,
+    });
+  }
+  // Batteries, the sensor and Bluetooth change without being asked to
+  private watch() {
+    clearTimeout(this.timer);
+    if (!this.link) return;
+    const pairing = this.state.device.profiles.some((p) => p.state === "ペアリング待ち");
+    const pollMs = this.options.pollMs ?? 15000;
+    this.timer = setTimeout(async () => {
+      if (!writing(this.state.update.stage)) await this.queue(async () => this.link && this.show(await this.link.keyboard.info())).catch(() => {});
+      this.watch();
+    }, pairing ? pollMs / 15 : pollMs);
+  }
+  private lost() {
+    const talks = this.link?.talks ?? [];
+    this.link = null;
+    this.held = null;
+    clearTimeout(this.timer);
+    for (const t of talks) void t.close();
+    const device: Device = { ...this.state.device, link: "未接続" };
+    if (writing(this.state.update.stage) && !this.restarting) this.fail(blockText["no-usb"], "no-usb", device);
+    else this.publish({ device });
+  }
+  async disconnect() {
+    this.chosen = null;
+    this.expected = false;
+    if (this.link) this.lost();
+  }
+
+  private online() {
+    if (!this.link) throw Error(text.offline);
+    return this.link.keyboard;
+  }
+  private idle() {
+    if (writing(this.state.update.stage)) throw Error(text.updating);
+  }
+  async read() {
+    this.online();
+    return structuredClone(this.state.settings);
+  }
+  write(settings: Settings, reread = false) {
+    return this.queue(() => {
+      this.idle();
+      if (reread) this.held = null;
+      return this.store(settings);
+    });
+  }
+  private async store(settings: Settings) {
+    const keyboard = this.online();
+    const from = this.held ?? (await keyboard.load(this.state.settings, true));
+    // Until it ends well nobody knows how far it got
+    this.held = null;
+    this.held = await keyboard.save(from, settings);
+    this.options.memory?.set(settings);
+    this.publish({ settings });
+  }
+  private order(what: keyof typeof profileOrders, i: number) {
+    return this.queue(async () => {
+      this.idle();
+      const keyboard = this.online();
+      await keyboard.order(services.profile, [profileOrders[what], i]);
+      this.show(await keyboard.info());
+      this.watch();
+    });
+  }
+  selectProfile = (i: number) => (this.state.device.profiles[i].state === "空き" ? this.pairProfile(i) : this.order("selectProfile", i));
+  pairProfile = (i: number) => this.order("pairProfile", i);
+  clearProfile = (i: number) => this.order("clearProfile", i);
+
+  async prepare() {
+    const { usb } = this.api;
+    const { files } = this.options;
+    if (!usb || !files || !this.chosen) return false;
+    const { vendorId, productId } = this.chosen;
+    let port = (await usb.getDevices()).find((p) => p.vendorId === vendorId && p.productId === productId);
+    if (!port) {
+      try {
+        port = await usb.requestDevice({ filters: [{ ...DFU, vendorId, productId }] });
+      } catch (e) {
+        // Closing the browser's list without choosing
+        if (e instanceof Error && e.name === "NotFoundError") return false;
+        throw e;
+      }
+    }
+    this.work = { files, usb: port, dfu: null, kept: null };
+    return true;
+  }
+  private step(patch: Partial<Update>) {
+    this.publish({ update: { ...this.state.update, ...patch } });
+  }
+  private fail(reason: string, cause: Cause, device = this.state.device) {
+    const { work } = this;
+    this.work = null;
+    this.publish({ device, update: rollback(this.state.update, reason, cause) });
+    // Nothing was marked to start from, so the old version stays
+    void work?.dfu?.abort().catch(() => {}).then(() => work.dfu?.close());
+  }
+  async advance() {
+    if (this.advancing) return;
+    this.advancing = true;
+    const { work } = this;
+    try {
+      if (work) await this.queue(() => this.next(work));
+    } catch (e) {
+      if (this.work === work)
+        this.fail(e instanceof Error && e.message ? e.message : "転送が中断しました。", this.restarting ? "start" : this.state.update.stage === "right" ? "transfer" : "left");
+    } finally {
+      this.advancing = false;
+      this.restarting = false;
+    }
+  }
+  private async next(work: Work) {
+    const { device, update } = this.state;
+    if (updateBlock(device, update) || this.work !== work) return;
+    const { files } = work;
+    const keyboard = this.online();
+    const from = update.progress;
+    const to = Math.min(100, from + 5);
+    switch (update.stage) {
+      case "check":
+        // The new firmware starts with empty settings
+        work.kept = (this.held ??= await keyboard.load(this.state.settings)).settings;
+        return this.step({ stage: "usb", progress: 0 });
+      case "usb":
+        work.dfu = await Dfu.open(work.usb);
+        await keyboard.order(services.begin, [0, ...u32(files.left.length), ...u32(crc32(files.left))]);
+        return this.step({ stage: "left", progress: 0 });
+      case "left": {
+        const dfu = work.dfu!;
+        const blocks = Math.ceil(files.left.length / dfu.size);
+        for (let i = Math.ceil((blocks * from) / 100); i < Math.ceil((blocks * to) / 100); i++) {
+          if (this.work !== work) return;
+          await dfu.write(files.left.subarray(i * dfu.size, (i + 1) * dfu.size));
+        }
+        if (to === 100 && !(await this.arrived(keyboard, "left", files.left))) return this.fail("CRC32 が一致しません。", "crc");
+        return this.work === work ? this.step({ stage: to < 100 ? "left" : "leftVerified", progress: to }) : undefined;
+      }
+      case "leftVerified":
+        await keyboard.order(services.begin, [1, ...u32(files.right.length), ...u32(crc32(files.right))]);
+        return this.step({ stage: "right", progress: 0 });
+      case "right": {
+        const pieces = Math.ceil(files.right.length / PIECE);
+        for (let i = Math.ceil((pieces * from) / 100); i < Math.ceil((pieces * to) / 100); i++) {
+          if (this.work !== work) return;
+          await this.relay(keyboard, i * PIECE, files.right.subarray(i * PIECE, (i + 1) * PIECE));
+        }
+        if (to < 100) return this.work === work ? this.step({ progress: to }) : undefined;
+        if (!(await this.arrived(keyboard, "right", files.right))) return this.fail("CRC32 が一致しません。", "crc");
+        if (this.work !== work) return;
+        this.step({ progress: 100 });
+        return this.restart(work, keyboard);
+      }
+    }
+  }
+  // The same bytes may be sent again: each piece says where it goes
+  private async relay(keyboard: Keyboard, at: number, data: Uint8Array) {
+    for (let left = 3; ; left--) {
+      try {
+        return await keyboard.order(services.data, [...u32(at), ...data]);
+      } catch (e) {
+        if (left <= 1 || !this.link) throw e;
+      }
+    }
+  }
+  private async arrived(keyboard: Keyboard, hand: "left" | "right", file: Uint8Array) {
+    const { size, crc } = (await keyboard.stores())[hand];
+    return size === file.length && crc === crc32(file);
+  }
+  // Both hands have all of it: the right one starts from it, then the left
+  // one, which goes away and comes back empty
+  private async restart(work: Work, keyboard: Keyboard) {
+    this.restarting = true;
+    this.step({ restored: false });
+    await keyboard.order(services.start, [1]);
+    await work.dfu!.finish();
+    await work.dfu!.close();
+    const until = Date.now() + (this.options.restartMs ?? 60000);
+    while (this.link && Date.now() < until) await wait(20);
+    for (;;) {
+      if (Date.now() >= until) throw Error("更新したあと、左手が戻ってきませんでした。USB ケーブルをつなぎ直してください。");
+      const ports = await this.known();
+      if (whole(ports) && (await this.open(ports).then(() => true, () => false))) break;
+      await wait(this.options.restartMs ? 20 : 500);
+    }
+    const info = await this.link!.keyboard.info();
+    // Whichever version came back, it gets the settings it had
+    const restored = await this.store(work.kept!).then(() => true, () => false);
+    const previous = this.state.update.version;
+    this.step({ slot: info.slot, version: info.version, restored });
+    if (info.version !== work.files.version) return this.fail("新しいバージョンで起動できませんでした。", "start");
+    this.work = null;
+    this.show(info, { update: { ...this.state.update, stage: "done", progress: 100, reason: "", previous } });
+  }
+  async reset() {
+    const { update } = this.state;
+    if (writing(update.stage)) return this.fail("更新を中止しました。", "cancel");
+    this.work = null;
+    this.step({ stage: "check", progress: 0, reason: "", interrupted: undefined, cause: undefined, previous: undefined, restored: undefined });
+  }
+}

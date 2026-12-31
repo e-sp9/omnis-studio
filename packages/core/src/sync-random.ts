@@ -1,4 +1,4 @@
-import { defaults, diff, initialSync, pending, sync, unitKey, writesLive, type Settings, type SyncEvent, type SyncState } from "./index";
+import { cut, defaults, diff, initialSync, pending, sync, unitKey, writesLive, type Settings, type SyncEvent, type SyncState } from "./index";
 
 // Test helper, not part of the package's exports. A random sequence of 40
 // events against a simulated keyboard, checked after every step. Returns the
@@ -39,25 +39,32 @@ export function randomRun(seed: number, check: (s: SyncState, where: string) => 
       if (r() < 0.7) {
         kb = s.writing.target;
         [e, name] = [{ type: "written", id: s.writing.id, at: step }, "written"];
-      } else [e, name] = [{ type: "failed", id: s.writing.id, reason: "x" }, "failed"];
+      } else {
+        // It may have arrived all the same
+        if (r() < 0.5) kb = s.writing.target;
+        [e, name] = [{ type: "failed", id: s.writing.id, reason: "x" }, "failed"];
+      }
     } else if (roll < 0.84 && s.attached) [e, name] = [{ type: "detach" }, "detach"];
     else if (roll < 0.9 && !s.attached) [e, name] = [{ type: "attach", device: kb }, "attach"];
-    else if (roll < 0.93 && !s.writing) {
-      // A reload: the saved edits come back, then the keyboard is attached
-      s = sync(s, { type: "restore", origin: s.device, draft: s.draft });
+    else if (roll < 0.93) {
+      // A reload, at any moment of a write: the saved edits come back, then the
+      // keyboard is attached
+      if (s.writing && r() < 0.5) kb = s.writing.target;
+      s = sync(s, { type: "restore", origin: s.device, draft: s.draft, ...cut(s) });
       [e, name] = [{ type: "attach", device: kb }, "reload"];
     } else continue;
     s = sync(s, e);
     log.push(name);
     const where = `seed ${seed} step ${step} [${log.join(",")}]`;
     const started = s.writing && s.writing !== prev.writing;
-    if (s.attached && diff(s.device, kb).length) return `${where}: the screen's copy of the keyboard is wrong`;
+    if (s.attached && !s.tried && diff(s.device, kb).length) return `${where}: the screen's copy of the keyboard is wrong`;
     if (!s.attached && s.writing) return `${where}: writing while detached`;
     if (started && name === "edit" && !writesLive(prev) && !prev.writing) return `${where}: wrote while held or in batch mode`;
     if (started && ["bulk", "defaults", "mode"].includes(name)) return `${where}: wrote on ${name}`;
     if (s.attached && !s.writing && s.queue.length === 0) {
       const left = pending(s).map(unitKey);
       const n = left.length;
+      if (n === 0 && diff(s.draft, kb).length) return `${where}: nothing unwritten, but the keyboard differs from the screen`;
       if (s.mode === "live" && n > 0 && !s.held) return `${where}: live with ${n} unwritten, not held`;
       if (n === 0 && (s.held || s.failure)) return `${where}: nothing unwritten, held=${s.held} failure=${!!s.failure}`;
       if (s.failure && !left.includes(unitKey(s.failure.unit))) return `${where}: the failed change is no longer unwritten`;

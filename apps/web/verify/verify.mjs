@@ -2,14 +2,16 @@
 // production headers. Chromium headless only; nothing opens on screen.
 //
 //   pnpm --filter @omnis/web build
-//   node apps/web/verify/verify.mjs [--quick] [--out DIR]
+//   node apps/web/verify/verify.mjs [--quick] [--software] [--out DIR]
 //
 // --quick      header, CSP, console and a short walk through the main screens
+// --software   draw the model without the GPU, as a machine without one does
 // --out        where screenshots and report.json go
 //              (default: $OMNIS_SCRATCH/verify, else a temp folder)
 // --url        check a deployed site instead of serving dist locally
 //              (use with --quick after a deploy)
 // --dist       check another build than apps/web/dist (served the same way)
+// --only       run only the checks whose name has this text (never a full pass)
 //
 // Exit code 0 only when every gate passes.
 import { createRequire } from "node:module";
@@ -19,10 +21,11 @@ import path from "node:path";
 import { runnerImport } from "vite";
 import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
-import { contrast, layout } from "./visual.mjs";
-import { checkIndicators, inspectionArrows, keyboard, mobileHits, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { cornerPicking, edit, fileErrors, firmware, liveRules, shortcuts, tabConflict } from "./scenarios.mjs";
-import { checkBlocked, checkInsights, isInsightsRequest } from "./insights.mjs";
+import { contrast, layout, still } from "./visual.mjs";
+import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
+import { closeUp, comboRenumbered, connections, cornerPicking, discardAfterTimeout, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { fakeKeyboard } from "./keyboard.mjs";
+import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
 import { security, immutable } from "../deploy/headers.mjs";
 
@@ -30,6 +33,7 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
 const quick = flag("--quick");
+const only = opt("--only");
 const OUT = path.resolve(
   opt("--out") ??
     (process.env.OMNIS_SCRATCH ? path.join(process.env.OMNIS_SCRATCH, "verify") : path.join(tmpdir(), "omnis-verify")),
@@ -125,9 +129,27 @@ try {
   report.headers = headerChecks;
 
   // Use Metal on macOS so the full STL meshes don't compete with other CPU jobs in SwiftShader.
-  browser = await chromium.launch({ headless: true, args: process.platform === "darwin" ? ["--enable-gpu"] : [] });
-  if (!opt("--url")) {
-    await check("Cloudflare Insights scripts and both RUM POSTs", {}, (page) => checkInsights(page, URL0));
+  // --software goes without it, down to the renderer a machine without a GPU has.
+  const software = flag("--software");
+  browser = await chromium.launch({
+    headless: true,
+    args: software ? ["--disable-gpu", "--enable-unsafe-swiftshader"] : process.platform === "darwin" ? ["--enable-gpu"] : [],
+  });
+  const blank = await browser.newPage();
+  report.renderer = await blank.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    return gl?.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) ?? "none";
+  });
+  await blank.close();
+  gate(software ? "the model is drawn without the GPU" : "the model can be drawn", software ? report.renderer.includes("SwiftShader") : report.renderer !== "none", {
+    renderer: report.renderer,
+  });
+  if (opt("--url")) {
+    await check("Cloudflare Insights: the tag from the edge loads and reports to this site", {}, async (page) => {
+      log(JSON.stringify(await checkDeployedInsights(page, URL0)));
+    });
+  } else {
+    await check("Cloudflare Insights: both kinds of tag report to this site", {}, (page) => checkInsights(page, URL0));
     const violations = await checkBlocked(browser, URL0);
     gate("CSP blocks untrusted scripts and connections", true, { violations });
   }
@@ -140,20 +162,17 @@ try {
       ]) {
     await check(`${width}x${height}`, { viewport: { width, height } }, async (page) => {
       await open(page, "3d");
-      await page.locator(".device > button").filter({ hasText: "デモ接続中" }).waitFor();
+      await page.locator(".device").filter({ hasText: "デモ接続中" }).waitFor();
+      // What is new is known without asking
+      await page.locator(".device").filter({ hasText: "更新あり" }).waitFor();
       assert.equal(await page.locator(".cap").count(), 40);
       assert.ok(
         await page.evaluate(
           () => document.fonts.check('14px "Geist Variable"') && document.fonts.check('12px "IBM Plex Mono"'),
         ),
       );
-      await inspect(page, "keymap", 40);
+      await inspect(page, "start", 40);
       if (!quick) {
-        if (width === 390) {
-          await page.locator(".slots button").last().click();
-          await inspect(page, "hold", 40);
-          await page.locator(".slots button").first().click();
-        }
         await layers(page, "3d");
         await page.locator(".camera").getByText("立体").click();
         await inspect(page, "profile", 40);
@@ -169,25 +188,53 @@ try {
         await page.locator(".theme").click();
         await inspect(page, "flat", 40);
         await layers(page, "2d");
-        await page.locator(".camera").getByText("俯瞰").click();
+      }
+    });
+    for (const [state, go] of Object.entries(states)) {
+      if (quick && !["key", "guard", "dial", "device", "tester"].includes(state)) continue;
+      for (const theme of quick || width !== 1440 ? ["light"] : ["light", "dark"]) {
+        await check(`${width}x${height} ${state} ${theme}`, { viewport: { width, height } }, async (page) => {
+          await open(page, "3d", `?fast=1&theme=${theme}`);
+          await go(page);
+          await inspect(page, `${state}-${theme}`);
+        });
+      }
+    }
+  }
+  // The widths in between: every view with the longest names on the keys, and
+  // both corners brought close
+  for (const [width, height] of quick
+    ? []
+    : [
+        [1280, 800],
+        [1023, 700],
+        [844, 390],
+        [768, 1024],
+        [684, 900],
+        [651, 900],
+        [360, 740],
+        [320, 640],
+      ]) {
+    await check(`${width}x${height} long names and close-ups`, { viewport: { width, height } }, async (page) => {
+      await open(page, "3d");
+      for (const mode of ["Windows", "Mac"]) {
+        await importSettings(page, core, longest(core, mode));
+        for (const [name, view] of [["top", "俯瞰"], ["profile", "立体"], ["flat", "2D"]]) {
+          await page.locator(".camera").getByText(view).click();
+          await measure(page, `${mode}-${name}`, 40);
+        }
       }
       for (const part of ["dial", "ball"]) {
-        await page.locator(`[data-part="${part}"]`).click();
-        await page.locator(".inspect .axis").waitFor();
-        await inspect(page, part, part === "dial" ? 4 : 0);
-        await page.locator(".back").click();
-      }
-      await page.locator("nav").getByText("ファームウェア").click();
-      await inspect(page, "firmware");
-      await page.locator("nav").getByText("キーマップ").click();
-      if (width === 1440 || quick) await edit(page, core, desktop);
-      else {
-        await page.locator(".categories").getByText("操作").click();
-        await page.locator(".palette").getByText("音声切替").click();
-        await inspect(page, "pending", 40);
+        await page.locator(`.accessories button`)[part === "dial" ? "first" : "last"]().click();
+        await page.locator(".camera").getByText("部位拡大").click();
+        await measure(page, `close-${part}`);
       }
     });
   }
+  await check("all seven areas, undo, redo, export and import", {}, async (page) => {
+    await open(page, "3d");
+    await edit(page, core, desktop);
+  });
   if (!quick) {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} keyboard navigation`, { viewport }, async (page) => {
@@ -195,14 +242,14 @@ try {
         await keyboard(page, gate);
       });
     }
-    await check("3D arrow navigation in profile and detail", {}, async (page) => {
-      await open(page, "3d");
-      await inspectionArrows(page);
-    });
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await check(`${viewport.width} picks both clicks, voice bar, macro bar and drum`, { viewport }, async (page) => {
         await open(page, "3d");
         await cornerPicking(page);
+      });
+      await check(`${viewport.width} drum and ball come close and step back`, { viewport }, async (page) => {
+        await open(page, "3d");
+        await closeUp(page);
       });
       await check(`${viewport.width} arrows reach all 42 targets and return`, { viewport }, async (page) => {
         await open(page, "3d");
@@ -227,13 +274,13 @@ try {
         await page.locator('.flat[data-loading="true"]').waitFor();
         assert.equal(await page.locator(".legend:visible").count(), 40);
         await page.locator('[data-key="12"]').press("Enter");
-        await page.locator('[data-option="0"]').press("Enter");
-        await page.locator('[data-key="12"]').focus();
+        await page.keyboard.press("1");
+        await saved(page);
       } finally {
         resolve();
       }
       await page.locator('[data-ready="3d"]').waitFor();
-      assert.equal(await page.locator('[data-key="12"]:focus').textContent(), "Esc");
+      assert.equal(await page.locator('[data-key="12"]:focus').textContent(), "1");
     });
     await check("model timeout keeps the editor in 2D", {}, async (page) => {
       // Simulate a stalled body after a successful HTTP response. Let the
@@ -256,16 +303,67 @@ try {
       await page.locator('.flat[data-loading="false"]').waitFor({ timeout: 15_000 });
       assert.equal(await page.evaluate(() => window.modelError), "TimeoutError");
       assert.equal(await page.locator(".legend:visible").count(), 40);
-      await page.locator('[data-option="0"]').press("Enter");
-      assert.equal(await page.locator('[data-key="13"]').textContent(), "Esc");
+      await page.locator('[data-key="13"]').click();
+      await page.keyboard.press("1");
+      await saved(page);
+      assert.equal(await page.locator('[data-key="13"]').textContent(), "1");
     });
-    await check("shortcuts and unsupported keys during capture", {}, async (page) => {
+    await check("shortcuts while a key is being recorded", {}, async (page) => {
       await open(page, "3d");
       await shortcuts(page);
     });
     await check("persistent JSON and saved draft errors", {}, async (page) => {
       await open(page, "3d");
       await fileErrors(page, core);
+    });
+    await check("files and drafts of version 1 with 39 keys", {}, async (page) => {
+      await open(page, "3d");
+      await oldFiles(page, core);
+    });
+    await check("tester and desktop preview", {}, async (page) => {
+      await open(page, "3d");
+      await tester(page, core);
+    });
+    await check("drum and ball pads follow the settings", {}, async (page) => {
+      await open(page, "3d");
+      await pads(page);
+    });
+    await check("response plots agree with the settings", {}, async (page) => {
+      await open(page, "3d");
+      await plots(page);
+    });
+    const board = await fakeKeyboard();
+    await check("a real keyboard over WebHID", {}, async (page) => {
+      await page.addInitScript({ content: board });
+      await open(page, "3d");
+      await realKeyboard(page, core);
+    });
+    await check("a real keyboard: places shared by macros and combos, and lost answers", {}, async (page) => {
+      await page.addInitScript({ content: board });
+      await open(page, "3d");
+      await sharedPlaces(page, core);
+    });
+    for (const [name, scenario] of Object.entries({
+      "an open combo whose number changed when it was connected again": comboRenumbered,
+      "the page loaded again in the middle of a write": reloadedMidWrite,
+      "all taken back after a write that timed out": discardAfterTimeout,
+    }))
+      await check(`a real keyboard: ${name}`, {}, async (page) => {
+        await page.addInitScript({ content: board });
+        await open(page, "3d");
+        await scenario(page, core);
+      });
+    await check("macro steps after an undo and up to the limit", {}, async (page) => {
+      await open(page, "3d", "?fast=1&demo=trial");
+      await macroSteps(page);
+    });
+    await check("a layer opened for the next key only moves to another key", {}, async (page) => {
+      await open(page, "3d");
+      await onceOpener(page, core);
+    });
+    await check("Bluetooth destinations and battery type", {}, async (page) => {
+      await open(page, "3d");
+      await connections(page);
     });
     await check("WebGL unavailable", { noWebGL: true }, async (page) => {
       await page.addInitScript(() => {
@@ -287,13 +385,15 @@ try {
       await page.locator(".accessories button").last().click();
       await page.locator(".switches button").first().click();
       await noMotion(page);
-      await page.locator("nav").getByText("ファームウェア").click();
+      await page.locator(".test").click();
+      await noMotion(page);
+      await page.locator(".device").click();
       await page.locator(".firmware .primary").click();
       await page.locator("progress").waitFor();
       await noMotion(page);
     });
     await check("firmware progress, interruption, recovery", {}, async (page) => {
-      await open(page, "3d", "?view=firmware&demo=trial&fast=1");
+      await open(page, "3d", "?view=firmware&fast=1");
       await firmware(page);
     });
     await check("unsupported browser", {}, async (page) => {
@@ -302,13 +402,13 @@ try {
         delete Navigator.prototype.usb;
       });
       await open(page, "3d");
-      await page.locator("footer [role=status]").filter({ hasText: "WebHID と WebUSB" }).waitFor();
+      await page.locator("footer [role=status]").filter({ hasText: "このブラウザでは Omnis をつなげません" }).waitFor();
+      // The demo goes on; there is only no way to a real keyboard
+      await page.locator(".device").filter({ hasText: "デモ接続中" }).waitFor();
       await inspect(page, "unsupported", 40);
-      await page.locator("nav").getByText("ファームウェア").click();
-      await page
-        .locator("aside")
-        .getByText(/WebHID と WebUSB/)
-        .waitFor();
+      await page.locator(".device").click();
+      await page.locator(".joining").getByText("パソコンの Chrome か Edge で開いてください").waitFor();
+      assert.equal(await page.getByRole("button", { name: "お手元の Omnis をつなぐ" }).count(), 0);
     });
     await check("unwritten changes across tabs", {}, async (page) => {
       await open(page, "3d");
@@ -328,12 +428,14 @@ if (fail.length) throw Error("Failed: " + fail.join(", "));
 log(`PASS ${Object.keys(report.gates).length} checks · ${OUT}`);
 
 async function check(name, { noWebGL, ...options }, run) {
+  if (only && !name.includes(only)) return;
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     serviceWorkers: "block",
     ...options,
   });
-  context.setDefaultTimeout(10000);
+  // Drawing without a GPU keeps the page busy for seconds at a time
+  context.setDefaultTimeout(flag("--software") ? 60000 : 10000);
   const events = { consoleErrors: [], cspWarnings: [], pageErrors: [], violations: [], external: [], failed: [], models: [] };
   report.runtime[name] = events;
   context.on("console", (m) => {
@@ -373,7 +475,7 @@ async function check(name, { noWebGL, ...options }, run) {
     gate(name, true);
   } catch (error) {
     gate(name, false, { error: String(error), stack: error.stack });
-    await page.screenshot({ path: path.join(OUT, name + "-failure.png") });
+    await page.screenshot({ path: path.join(OUT, name + "-failure.png") }).catch(() => {});
     console.error(error);
   } finally {
     await context.close();
@@ -393,7 +495,7 @@ async function open(page, mode, query = "?fast=1") {
 }
 
 async function layers(page, mode) {
-  const buttons = page.locator(".layers > div:first-child button");
+  const buttons = page.locator(".tabs button");
   for (const index of [1, 2, 3]) {
     await buttons.nth(index).click();
     const result = await page.evaluate(layout);
@@ -420,7 +522,8 @@ async function noMotion(page) {
   assert.deepEqual(moving, { timed: [], active: 0, flat: true });
 }
 
-async function inspect(page, state, legends = 0) {
+// Nothing cut off, on top of something else or too small to press or to read
+async function measure(page, state, legends = null) {
   const { width, height } = page.viewportSize();
   const id = `${width}x${height}-${state}`;
   await page.mouse.move(0, 0);
@@ -429,18 +532,27 @@ async function inspect(page, state, legends = 0) {
     window.scrollTo(0, 0);
     document.querySelector(".inspector").scrollTop = 0;
     await document.fonts.ready;
-    await Promise.allSettled(document.getAnimations().map((a) => a.finished));
   });
+  await page.evaluate(still);
   const geometry = await page.evaluate(layout);
   const screen = (report.screens[id] = { geometry });
   gate(id + " layout", geometry.controls > 0 && !geometry.issues.length, geometry);
   const sizes = await page.evaluate(targetSizes);
-  gate(id + " targets >= 24 x 24 CSS px", sizes.count > 0 && !sizes.small.length && sizes.keys === legends &&
-    (width !== 390 || !legends || sizes.legendMinimum >= 11), sizes);
-  if (width === 390 && ["keymap", "profile", "flat", "dial"].includes(state)) {
-    const hits = await page.evaluate(mobileHits);
-    gate(id + " visible hit masks contain 24 x 24 CSS px", hits.count === (state === "dial" ? 5 : 42) && !hits.small.length, hits);
-  }
+  gate(
+    id + " targets >= 24 x 24 CSS px, legends >= 11 px",
+    sizes.count > 0 &&
+      !sizes.small.length &&
+      (legends === null || (sizes.keys === legends && sizes.parts === legends + 2)) &&
+      (sizes.legendMinimum === null || sizes.legendMinimum >= 11),
+    sizes,
+  );
+  await page.screenshot({ path: path.join(OUT, id + ".png") });
+  return { id, screen };
+}
+
+async function inspect(page, state, legends = null) {
+  const { width } = page.viewportSize();
+  const { id, screen } = await measure(page, state, legends);
   if (quick) return;
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axeSource);
   screen.axe = await page.evaluate(async () => {
@@ -448,23 +560,24 @@ async function inspect(page, state, legends = 0) {
     return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target) }));
   });
   gate(id + " axe", !screen.axe.some((v) => ["critical", "serious"].includes(v.impact)), { issues: screen.axe });
-  await page.screenshot({ path: path.join(OUT, id + ".png") });
   const rows = await contrast(page);
   if (legends === 40 && width === 390) {
-    const label = page.locator(".hold-label");
-    const before = state === "hold" ? await label.boundingBox() : null;
     await page.locator(".hands button:last-child").click();
     assert.ok(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft > 0));
-    if (state === "hold") {
-      assert.ok(before && before.x >= 0 && before.x + before.width <= width);
-      assert.deepEqual(await label.boundingBox(), before);
-    }
     await page.screenshot({ path: path.join(OUT, id + "-right.png") });
     rows.push(...(await contrast(page)));
     await page.locator(".hands button:first-child").click();
     assert.equal(await page.locator(".board-scroll").evaluate((el) => el.scrollLeft), 0);
     await page.mouse.move(0, 0);
   }
+  // The rest of a long panel, a screenful at a time
+  const panel = page.locator(".inspector");
+  while (await panel.evaluate((el) => {
+    const before = el.scrollTop;
+    el.scrollTop += el.clientHeight * 0.85;
+    return el.scrollTop > before + 1;
+  })) rows.push(...(await contrast(page)));
+  await panel.evaluate((el) => (el.scrollTop = 0));
   if (await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)) {
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     rows.push(...(await contrast(page)));
@@ -475,7 +588,7 @@ async function inspect(page, state, legends = 0) {
   const issues = rows.filter((r) => r.ratio < r.threshold);
   const count = new Set(caps.map((r) => r.key)).size;
   const min = (rows) => (rows.length ? +Math.min(...rows.map((r) => r.ratio)).toFixed(2) : null);
-  gate(id + " WCAG AA", !issues.length && rows.length > 10 && count === legends, {
+  gate(id + " WCAG AA", !issues.length && rows.length > 10 && (legends === null || count === legends), {
     lines: rows.length,
     keys: count,
     minimum: min(rows),

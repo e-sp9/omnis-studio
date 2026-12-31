@@ -1,112 +1,74 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { battery, modes, pending, settingsSchema, unitKey } from "@omnis/core";
-import { layerNames } from "@omnis/ui/proof";
+import { battery, onKeyboard, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
+import { Dots, layerKind, layerNames } from "@omnis/ui";
 import { useStudio, type Studio } from "./useStudio";
 import { changeText, unsupported, writeNotice } from "./text";
 import { Stage } from "./Stage";
-import { Dots, Icon } from "./Marks";
-import { Inspector, Toggle } from "./Inspector";
-import { Firmware } from "./Firmware";
-function Device({ st }: { st: Studio }) {
-  const { ui, s, snap, act, linked } = st,
-    d = snap.device;
-  const levels = [battery(d.left, d.type, true), battery(d.right, d.type)];
-  const open = ui.overlay === "device";
-  const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    function close(e: Event) {
-      if (!wrap.current?.contains(e.target as Node)) act.set({ overlay: null });
-    }
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("focusin", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("focusin", close);
-    };
-  }, [open, act]);
+import { Icon } from "./Marks";
+import { ComboPanel, KeyPanel, Moving, Tri } from "./KeyPanel";
+import { PointerPanel } from "./Pointer";
+import { DevicePanel } from "./Device";
+import { TesterPanel } from "./Tester";
+
+// The keyboard as a whole, chosen the same way as a key: its state at a
+// glance, and everything that is not about one key behind it
+function DevicePill({ st }: { st: Studio }) {
+  const { ui, s, snap, act, linked, real } = st,
+    d = snap.device,
+    u = snap.update;
+  const type = s.draft.power.battery;
+  const levels = [battery(d.left, type, true), battery(d.right, type, d.link === "USB")];
+  const pct = u.stage === "left" ? u.progress / 2 : u.stage === "done" ? 100 : u.stage === "check" || u.stage === "usb" ? 0 : 50 + (u.stage === "right" ? u.progress / 2 : 0);
   return (
-    <div className="device" ref={wrap}>
-      <button aria-expanded={open} onClick={() => act.set({ overlay: open ? null : "device", capture: false })}>
+    <button className="device" aria-pressed={ui.sel === "device"} disabled={ui.fwGo} onClick={() => act.open("device")}>
+      <span>
         <i className={linked ? "connected" : "disconnected"} />
-        {linked ? "デモ接続中" : "未接続"}
-        {linked &&
-          levels.map(({ percent, state }, i) => (
+        {st.joining && !linked ? "接続しています" : !linked ? "未接続" : real ? "接続中" : "デモ接続中"}
+      </span>
+      {linked && (
+        <span className="levels">
+          {levels.map(({ percent, state }, i) => (
             <span key={i} className={state === "正常" ? "level" : "level low"}>
-              {i ? "R" : "L"}{" "}
+              {i ? "R" : "L"}
               <i>
                 <b style={{ width: (percent ?? 0) + "%" }} />
-              </i>{" "}
+              </i>
               {percent === null ? "—" : percent + "%"}
             </span>
           ))}
-        <Icon name="down" size={14} />
-      </button>
-      {open && (
-        <section className="popover">
-          <h3>Omnis REV.0</h3>
-          <p>仮想キーボードで操作を試せます。実機には反映されません。</p>
-          {!st.supported && <p>{unsupported}</p>}
-          {linked && (
-            <>
-              <label>
-                電池の種類
-                <select value={d.type} onChange={(e) => act.chem(e.target.value as typeof d.type)}>
-                  <option>NiMH</option>
-                  <option>アルカリ</option>
-                </select>
-              </label>
-              <p>
-                電池残量の目安　左 {levels[0].percent}%　右 {levels[1].percent}%
-              </p>
-            </>
-          )}
-          <Toggle text="打鍵でキーを選択" on={ui.physical} set={act.physical} />
-          <Toggle
-            text="変更をすぐに反映"
-            on={s.mode === "live"}
-            set={(on) => act.syncMode(on ? "live" : "batch")}
-          />
-          <button
-            className="capture"
-            disabled={ui.fwGo || !!s.writing}
-            onClick={linked ? () => void act.disconnect() : act.connect}
-          >
-            {linked ? "デモ機の接続を解除" : "デモ機を接続"}
-          </button>
-          <a href="/licenses/omnis-rev0.txt" target="_blank" rel="noreferrer">
-            3D model © e-sp9 · CC BY-NC-SA 4.0
-          </a>
-        </section>
+        </span>
       )}
-    </div>
+      <span className="mode">{s.draft.mode}</span>
+      <span className="version">
+        v{u.version}
+        {ui.fwGo ? (
+          <em>更新中 {Math.round(pct)}%</em>
+        ) : (
+          u.version !== u.target && (
+            <em>
+              <i className="dot" />
+              更新あり
+            </em>
+          )
+        )}
+      </span>
+    </button>
   );
 }
 function Header({ st }: { st: Studio }) {
-  const { ui, act, snap } = st;
+  const { ui, act } = st;
   return (
     <header>
       <h1>
         <Dots value="OMNIS" />
         <span>Studio</span>
       </h1>
-      <nav aria-label="メイン">
-        {(["keymap", "firmware"] as const).map((v, i) => (
-          <button
-            key={v}
-            aria-current={ui.view === v ? "page" : undefined}
-            disabled={i === 0 && ui.fwGo}
-            onClick={() => act.view(v)}
-          >
-            {i ? "ファームウェア" : "キーマップ"}
-            {i === 1 && snap.update.version !== snap.update.target && (
-              <i className="dot" aria-label="更新あり" title="更新あり" />
-            )}
-          </button>
-        ))}
-      </nav>
+      <DevicePill st={st} />
       <div className="end">
-        <Device st={st} />
+        <button className="test" aria-pressed={ui.sel === "tester"} disabled={ui.fwGo} onClick={() => act.open("tester")}>
+          <Icon name="keyboard" />
+          <span>テスター</span>
+        </button>
         <button className="theme" aria-label="ダークモード" aria-pressed={ui.theme === "dark"} onClick={act.theme}>
           <i />
         </button>
@@ -115,20 +77,16 @@ function Header({ st }: { st: Studio }) {
   );
 }
 function Layers({ st }: { st: Studio }) {
-  const { ui, s, act } = st;
+  const { ui, s, act, tester } = st;
+  const d = s.draft;
+  const testing = ui.sel === "tester";
+  const layer = testing ? tester.play.layer : ui.layer;
   const changes = pending(s);
   return (
-    <section className="layers" aria-label="レイヤーと OS">
-      <div role="group" aria-label="レイヤー">
+    <section className="layers" aria-label="レイヤー">
+      <div className="tabs" role="group" aria-label="レイヤー">
         {layerNames.map((n, i) => (
-          <button
-            key={n}
-            aria-pressed={ui.layer === i}
-            onClick={() => {
-              act.layer(i);
-              act.set({ capture: false });
-            }}
-          >
+          <button key={n} aria-pressed={layer === i} disabled={testing || ui.fwGo} onClick={() => act.layer(i)}>
             <span>0{i + 1}</span>
             {n}
             {changes.some((u) => u.kind === "key" && u.layer === i) && <i className="dot" />}
@@ -151,19 +109,23 @@ function Layers({ st }: { st: Studio }) {
           </button>
         ))}
       </div>
-      <div className="os" role="group" aria-label="OS">
-        {modes.map((m) => (
-          <button key={m} aria-pressed={s.draft.mode === m} onClick={() => act.mode(m)}>
-            {m}
-          </button>
-        ))}
-      </div>
+      <p className="when">
+        {layer === 0 ? (
+          "親指の 02・03・04 を押している間、ほかのレイヤーが開きます"
+        ) : (
+          <>
+            <b>{layerKind(d, layer)}</b>だけ開きます
+          </>
+        )}
+      </p>
     </section>
   );
 }
 function Footer({ st }: { st: Studio }) {
-  const { s, ui, act, linked } = st,
+  const { s, ui, act, linked, real } = st,
     changes = pending(s);
+  // Written as it is made: nothing to press, nothing to count
+  const flowing = writesLive(s) && (!!s.writing || s.queue.length > 0);
   const input = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   async function load(file: File) {
@@ -183,6 +145,7 @@ function Footer({ st }: { st: Studio }) {
       );
       return reject(field ? `「${field.slice(0, 48)}」が不正です。` : "設定の形式が合いません。");
     }
+    act.arm({ guard: null, move: null, link: null, linking: false, sel: ui.sel === "combo" ? null : ui.sel, slot: "tap", capture: false });
     act.dispatch({ type: "edit", draft: result.data, bulk: true });
     act.set({ ioMsg: "設定を読み込みました。", ioError: "" });
   }
@@ -191,15 +154,20 @@ function Footer({ st }: { st: Studio }) {
     const timer = setTimeout(() => act.set({ ioMsg: "", note: "", hint: "" }), 4000);
     return () => clearTimeout(timer);
   }, [ui.ioMsg, ui.note, ui.hint]);
-  const status =
-    writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError) || (!st.supported && unsupported);
+  const status = writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError);
+  // An error stays until it is dealt with, so it does not hide the rest
+  const more = s.failure || ui.ioError ? ui.hint : status;
+  const notes = [status, more || (!st.supported && unsupported)].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
   return (
     <footer>
       <div className="history">
         {(["undo", "redo"] as const).map((a, i) => (
           <button
             key={a}
-            disabled={!s[a].length}
+            // It keeps the focus when it runs out, so that one more Enter
+            // does not go to the other button
+            aria-disabled={!s[a].length || undefined}
+            disabled={ui.fwGo}
             aria-label={i ? "やり直す" : "取り消す"}
             title={i ? "やり直す ⌘⇧Z" : "取り消す ⌘Z"}
             onClick={() => act.history(a)}
@@ -231,7 +199,13 @@ function Footer({ st }: { st: Studio }) {
         />
       </div>
       <div className="notice" role="status">
-        {status}
+        {notes.length > 0 && (
+          <div>
+            {notes.map((n) => (
+              <span key={n}>{n}</span>
+            ))}
+          </div>
+        )}
         {ui.ioError && !s.failure && (
           <button aria-label="エラーを閉じる" onClick={() => act.set({ ioError: "" })}>
             <Icon name="close" size={16} />
@@ -239,7 +213,7 @@ function Footer({ st }: { st: Studio }) {
         )}
       </div>
       <div className="commit">
-        {changes.length ? (
+        {changes.length > 0 && !flowing ? (
           <details
             ref={menu}
             onBlur={(e) => {
@@ -262,16 +236,11 @@ function Footer({ st }: { st: Studio }) {
                 <button
                   key={unitKey(u)}
                   onClick={() => {
-                    if (u.kind === "key") {
-                      act.layer(u.layer);
-                      act.select(u.id);
-                    } else if (u.kind === "mode") {
-                      document.querySelector<HTMLButtonElement>('.os [aria-pressed="true"]')?.focus();
-                    } else act.select(u.kind === "pointer" ? "ball" : "dial");
+                    act.show(u);
                     if (menu.current) menu.current.open = false;
                   }}
                 >
-                  {changeText(u, s.device, s.draft)}
+                  {changeText(u, onKeyboard(s, u), s.draft)}
                 </button>
               ))}
               <button className="revert" onClick={() => act.dispatch({ type: "discard" })}>
@@ -281,7 +250,9 @@ function Footer({ st }: { st: Studio }) {
           </details>
         ) : (
           <span>
-            {linked ? (
+            {flowing ? (
+              `反映しています${s.commit && s.commit.total > 3 ? ` ${s.commit.done}/${s.commit.total}` : ""}`
+            ) : linked ? (
               <>
                 <Icon name="check" />
                 反映済み
@@ -291,70 +262,149 @@ function Footer({ st }: { st: Studio }) {
             )}
           </span>
         )}
-        <button
-          className="primary"
-          disabled={linked && (!changes.length || !!s.writing)}
-          onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}
-        >
-          {!linked ? "デモ機を接続" : s.writing ? "反映中" : "変更を反映"}
-          <Icon name="arrow" size={19} />
-        </button>
+        {(!linked || (changes.length > 0 && !flowing)) && (
+          <button className="primary" disabled={st.joining || (linked && !!s.writing)} onClick={linked ? () => act.dispatch({ type: "commit" }) : act.connect}>
+            {linked ? "変更を反映" : real ? "Omnis をつなぐ" : "デモ機を接続"}
+            <Icon name="arrow" size={19} />
+          </button>
+        )}
       </div>
     </footer>
   );
 }
+// Nothing is selected: what this is, what is new, and where to start
+function Start({ st }: { st: Studio }) {
+  const { ui, s, snap, act, linked } = st;
+  const u = snap.update;
+  const d = s.draft;
+  if (ui.move)
+    return (
+      <div className="start">
+        <Moving st={st} />
+      </div>
+    );
+  if (ui.layer > 0) {
+    const from = d.layers[0].findIndex((b) => b.hold === layerNames[ui.layer] || b.tap === layerNames[ui.layer]);
+    return (
+      <div className="start">
+        <div className="eyebrow">0{ui.layer + 1}</div>
+        <h2>{layerNames[ui.layer]}</h2>
+        <p>{layerKind(d, ui.layer)}だけ開きます。指を離すと Base に戻ります。変えたいキーを図で選んでください。</p>
+        {from >= 0 && (
+          <button className="capture" onClick={() => act.arm({ move: { target: ui.layer, from, change: null } })}>
+            開くキーを変える
+          </button>
+        )}
+        {ui.layer === 3 && <Tri st={st} />}
+      </div>
+    );
+  }
+  return (
+    <div className="start">
+      <h2>変えたいところを、図で選んでください。</h2>
+      <p>キーを選ぶと、次に打ったキーがそのまま割り当てになります。Shift を押しながら 2 つ目を選ぶと、同時押しを作れます。</p>
+      {linked && u.version !== u.target && (
+        <button className="news" onClick={() => act.open("device")}>
+          <span>
+            <i className="dot" />
+            新しいファームウェア v{u.target}
+          </span>
+          {!st.real && <small>{sampleRelease.highlights[0].title}</small>}
+          <Icon name="arrow" size={16} />
+        </button>
+      )}
+      <ul className="entries">
+        {(
+          [
+            ["音声入力のバー", 32],
+            ["マクロバー", 39],
+            ["ドラム", "dial"],
+            ["トラックボール", "ball"],
+          ] as const
+        ).map(([name, id]) => (
+          <li key={name}>
+            <button onClick={() => act.select(id)}>
+              {name}
+              <Icon name="next" size={14} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!st.real && st.supported && (
+        <button className="link own" onClick={() => act.open("device")}>
+          お手元の Omnis をつなぐ
+          <Icon name="next" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+function Panel({ st }: { st: Studio }) {
+  const { sel } = st.ui;
+  const box = useRef<HTMLElement>(null);
+  const subject = String(sel);
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = 0;
+  }, [subject]);
+  return (
+    <aside className="inspector" aria-label="設定" ref={box} data-of={typeof sel === "number" ? "key" : (sel ?? "start")}>
+      {typeof sel === "number" ? (
+        <KeyPanel key={sel} st={st} id={sel} />
+      ) : sel === "combo" ? (
+        <ComboPanel st={st} />
+      ) : sel === "device" ? (
+        <DevicePanel st={st} />
+      ) : sel === "tester" ? (
+        <TesterPanel st={st} />
+      ) : sel !== null ? (
+        <PointerPanel st={st} />
+      ) : (
+        <Start st={st} />
+      )}
+    </aside>
+  );
+}
 export function App() {
-  const st = useStudio(),
-    fw = st.ui.view === "firmware";
-  // Keep the original region as well as the element: a removed button no
-  // longer has ancestors when React has finished committing the new screen.
-  const last = useRef<{ element: HTMLElement; device: boolean } | null>(null);
+  const st = useStudio();
+  // A removed button no longer has ancestors when React has finished
+  // committing the new screen, so where it was is kept with it.
+  const last = useRef<{ element: HTMLElement; region: string } | null>(null);
   useLayoutEffect(() => {
     const prev = last.current;
     if (!prev) return;
-    const { element, device } = prev;
-    const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus();
-    if (element === document.activeElement && element.matches(".firmware h2")) {
-      focus(".firmware .primary:enabled");
-      return;
+    const { element, region } = prev;
+    if (element.isConnected && !element.matches(":disabled") && element.checkVisibility({ visibilityProperty: true })) return;
+    const focus = (selector: string) => document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    const lost = () => document.activeElement === document.body || document.activeElement === element;
+    if (region === "firmware") focus(".firmware .primary:enabled");
+    else if (region === "panel" && !st.ui.fwGo) {
+      focus(".inspector .use[data-open=true] .record");
+      if (lost()) focus(".inspector .identity .bare");
     }
-    if (
-      element.isConnected &&
-      !element.matches(":disabled") &&
-      element.checkVisibility({ visibilityProperty: true })
-    )
-      return;
-    if (device) focus(".device > button");
-    else if (fw) focus(".firmware .primary:enabled");
-    else if (element.matches(".history button")) focus(".history button:enabled");
-    else if (st.ui.sel === null) focus(".empty button");
-    else focus('.board-area [tabindex="0"]');
-    if (document.activeElement === document.body || document.activeElement === element)
-      focus(fw ? ".firmware h2" : "nav [aria-current]");
+    // The panel closed, or it was the drawing: back to the key
+    if (lost() && region !== "firmware" && !st.ui.fwGo) focus('.board-area [tabindex="0"]');
+    if (lost()) focus(st.ui.fwGo ? ".firmware h3" : ".device");
   });
   return (
     <div
       className="studio"
       onFocusCapture={(e) => {
-        last.current = { element: e.target, device: !!e.target.closest(".device") };
+        const at = (selector: string) => !!e.target.closest(selector);
+        last.current = {
+          element: e.target,
+          region: at(".history") ? "history" : at(".firmware") ? "firmware" : at(".inspector") ? "panel" : "board",
+        };
       }}
     >
       <Header st={st} />
       <main>
         <section className="workspace" aria-label="Omnis REV.0">
-          {fw ? (
-            <div className="fw-title">
-              <h2>ファームウェア更新</h2>
-              <span>Omnis &nbsp; REV.0</span>
-            </div>
-          ) : (
-            <Layers st={st} />
-          )}
+          <Layers st={st} />
           <Stage st={st} />
         </section>
-        {fw ? <Firmware st={st} /> : <Inspector st={st} />}
+        <Panel st={st} />
       </main>
-      {!fw && <Footer st={st} />}
+      <Footer st={st} />
     </div>
   );
 }

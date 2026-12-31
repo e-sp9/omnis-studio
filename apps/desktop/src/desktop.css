@@ -1,19 +1,21 @@
-/* Omnis Studio on the desktop: the tray popover and the HUD.
-   Tokens, the status dot, the 40-key drawing and the film plate come from
-   @omnis/ui/proof, as on the Web Studio. This file sizes them for the two
-   windows in src-tauri/tauri.conf.json (tray 400 x 630, HUD 1000 x 440) and
-   draws the tray sheet. Both windows are transparent; everything in them sits
-   on an opaque surface (97 % or solid) with a 1px edge, so text keeps its
-   contrast over any wallpaper from #fff to #000. */
+/* Omnis Studio on the desktop: the tray popover and the HUD, in the look of
+   the Web Studio (tokens.css and board.css of @omnis/ui). This file sizes it
+   for the two windows in src-tauri/tauri.conf.json: tray 400 x 650, HUD
+   1000 x 440. Both windows are transparent. How much of the desktop shows
+   through is set here so that text keeps 4.5:1 over anything from #fff to
+   #000. */
 :root {
-  color-scheme: light;
-  --sheet: rgb(255 255 255 / 0.97);
-  --sheet-edge: #767676;
+  --sheet: color-mix(in srgb, var(--paper) 97%, transparent);
+  --edge: color-mix(in srgb, var(--ink) 26%, transparent);
+  font: 400 13px/1.5 var(--sans);
+  color: var(--ink);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
 }
-[data-theme="dark"] {
-  color-scheme: dark;
-  --sheet: rgb(26 26 26 / 0.97);
-  --sheet-edge: #8c8c8c;
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 html,
 body {
@@ -21,276 +23,240 @@ body {
   overflow: hidden;
 }
 body {
-  color: var(--val);
-  font: 13px/1.5 var(--sans);
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
 }
-#root {
-  width: 100vw;
-  height: 100vh;
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+button,
+label {
+  cursor: pointer;
+}
+button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+:is(button, label):focus-visible,
+label:has(:focus-visible) {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+h1,
+h2,
+b {
+  font-weight: 550;
+}
+small {
+  font-size: 12px;
+  color: var(--muted);
+}
+svg {
+  display: block;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .boot-error {
   margin: 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   background: var(--surface);
-  border: 1px solid var(--val);
-  font-size: 13px;
+  border: 1px solid var(--signal);
+  border-radius: 8px;
 }
 
-/* Tray sheet */
+/* Tray */
 .tray {
   width: 100vw;
   height: 100vh;
   display: flex;
   flex-direction: column;
   background: var(--sheet);
-  border: 1px solid var(--sheet-edge);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.tray > * {
+  padding: 12px 20px;
+}
+.tray > * + * {
+  border-top: 1px solid var(--line);
+}
+.t-head,
+.t-head h1,
+.t-head p {
+  display: flex;
+  align-items: center;
 }
 .t-head {
-  padding: 10px 16px 9px;
-  border-bottom: 1px solid var(--border);
-}
-.t-brand {
-  display: flex;
-  align-items: center;
-  height: 26px;
-  white-space: nowrap;
-}
-.t-brand .name {
-  font: 800 22px/1 var(--display);
-  letter-spacing: -0.038em;
-}
-.t-brand .type {
-  border-left: 1px solid var(--border-hi);
-  font: 13px/1 var(--mono);
-  letter-spacing: 0.1em;
-  color: var(--txt);
-  margin-left: 10px;
-  padding: 3px 0 3px 11px;
-}
-.demo-tag {
-  margin-left: auto;
-  font: 12px/1 var(--mono);
-  letter-spacing: 0.1em;
-  color: var(--val);
-  border: 1px solid var(--val);
-  padding: 5px 7px;
-}
-.t-demo-note {
-  margin-left: 8px;
-  font: 12px/1 var(--sans);
-  color: var(--txt);
-}
-.t-link {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 7px;
 }
-.t-dev {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 13px/1 var(--sans);
-  white-space: nowrap;
+.t-head h1 {
+  gap: 9px;
+  font-size: 15px;
+  letter-spacing: -0.04em;
 }
-.t-sec {
-  padding: 8px 16px 10px;
-  border-bottom: 1px solid var(--border);
+.t-head .wordmark {
+  width: 98px;
 }
-.t-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 26px;
-  margin-bottom: 8px;
-  font: 400 12px/1 var(--mono);
-  letter-spacing: 0.12em;
-  white-space: nowrap;
+.t-head p {
+  gap: 9px;
+  font-size: 12px;
+  color: var(--muted);
 }
-.t-h small {
-  font: 11.5px/1 var(--sans);
-  letter-spacing: 0;
-  color: var(--txt);
-  margin-left: 8px;
+.t-head p b {
+  padding: 3px 9px;
+  border: 1px solid var(--ink);
+  border-radius: 20px;
+  color: var(--ink);
+  line-height: 1.3;
 }
-.stag {
-  font: 11px/1 var(--mono);
-  letter-spacing: 0.1em;
-  background: var(--val);
-  color: var(--surface);
-  padding: 5px 7px;
-}
-.stag.ghost {
-  background: none;
-  color: var(--val);
-  box-shadow: inset 0 0 0 1px var(--val);
-}
-
-/* Segmented choice: the plate's .seg, on the light sheet */
-.seg-d {
-  display: inline-flex;
-  flex: none;
-  border: 1px solid var(--border-hi);
-}
-.seg-d button {
-  font: 12px/1 var(--mono);
-  letter-spacing: 0.06em;
-  color: var(--txt);
-  padding: 0 7px;
-  min-height: 26px;
-  min-width: 26px;
-  white-space: nowrap;
-}
-.seg-d button + button {
-  border-left: 1px solid var(--border-hi);
-}
-.seg-d button:hover {
-  color: var(--val);
-  background: var(--bg);
-}
-.seg-d button[aria-pressed="true"] {
-  background: var(--val);
-  color: var(--surface);
-}
-
-/* Battery cells: inverted when a battery needs replacing */
 .cells {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  margin-bottom: 9px;
 }
 .cell {
-  position: relative;
   display: grid;
-  gap: 5px;
-  padding: 8px 10px 7px;
-  border: 1px solid var(--border-hi);
-  background: var(--surface);
-  color: var(--val);
+  gap: 8px;
+}
+.cell + .cell {
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+}
+.cell:first-child {
+  padding-right: 20px;
 }
 .cell-top {
   display: flex;
   justify-content: space-between;
-  font: 11.5px/1.2 var(--mono);
-  letter-spacing: 0.06em;
-  color: var(--txt);
 }
-.cell-mid {
+.cell-top small {
+  font-family: var(--mono);
+}
+.pct > :last-child {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-end;
+  gap: 5px;
+  height: 28px;
+  font-size: 24px;
+  line-height: 1;
 }
-.pct {
-  font: 800 30px/1 var(--display);
-  letter-spacing: -0.03em;
-  font-variant-numeric: tabular-nums;
-  min-width: 2.5em;
+.pct .digits {
+  height: 100%;
+}
+.pct small {
+  font: 13px/1 var(--mono);
 }
 .bar {
-  flex: 1;
-  height: 9px;
-  border: 1px solid currentColor;
-  position: relative;
-  overflow: hidden;
+  display: block;
+  height: 3px;
+  background: var(--line);
 }
 .bar i {
-  position: absolute;
-  inset: 0;
+  display: block;
+  height: 100%;
   background: currentColor;
-  transform-origin: left;
 }
 .cell-note {
-  font: 700 12px/16px var(--sans);
-  min-height: 16px;
+  font: 12px/16px var(--mono);
+  color: var(--muted);
   white-space: nowrap;
 }
-.cell.is-low {
-  background: var(--val);
-  border-color: var(--val);
-  color: var(--surface);
+.is-low :is(.pct, .pct small, .bar, .cell-note) {
+  color: var(--signal);
 }
-.cell.is-low .cell-top {
-  color: inherit;
+:is(.is-low, .is-absent) .cell-note {
+  font-family: var(--sans);
 }
-/* Hazard stripe, as on the Web Studio's band for unwritten changes */
-.cell.is-low::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 4px;
-  background: repeating-linear-gradient(135deg, var(--surface) 0 3px, var(--val) 3px 7px);
+.is-absent .pct {
+  color: var(--muted);
 }
-.cell.is-absent .pct {
-  color: var(--txt);
+.t-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 35px;
 }
-
-/* Keymap */
+.segments {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.segments button {
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.segments [data-act="case"] {
+  font-family: var(--mono);
+}
+.segments [aria-pressed="true"],
+.segments [aria-pressed="true"]:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+:is(.button, .segments button, .t-key):not(:disabled):hover {
+  background: var(--soft);
+}
 .t-state {
   display: grid;
-  gap: 1px;
 }
-.t-name {
-  font: 700 14px/20px var(--sans);
-  white-space: nowrap;
+.t-state > * {
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
-.t-sub {
-  font: 12px/18px var(--sans);
-  color: var(--txt);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.t-state h2 {
+  font-size: 14px;
 }
-.t-acts {
+.t-acts,
+.tray footer {
   display: flex;
   gap: 8px;
-  margin-top: 9px;
 }
-.btn-d {
+.t-acts {
+  margin: 9px 0 8px;
+}
+.button,
+.primary {
   display: inline-flex;
   align-items: center;
-  font: 700 12.5px/1 var(--sans);
-  padding: 0 12px;
-  min-height: 30px;
-  border: 1px solid var(--val);
-  background: var(--surface);
-  color: var(--val);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.btn-d:hover:not(:disabled) {
-  background: var(--val);
-  color: var(--surface);
-}
-.btn-d:disabled {
-  border-color: var(--border-hi);
-  color: var(--dim);
-  cursor: default;
-}
-.btn-d.file {
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   position: relative;
 }
-.btn-d.file:focus-within {
-  outline: 2px solid var(--val);
-  outline-offset: 2px;
+.button {
+  background: var(--surface);
 }
 /* Three lines are kept for the result, so the sheet never changes height */
 .t-msg {
-  margin-top: 9px;
   height: 54px;
   overflow-y: auto;
-  border-left: 2px solid var(--border-hi);
-  padding-left: 10px;
-  font: 12px/18px var(--sans);
-  color: var(--txt);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
   -webkit-user-select: text;
   user-select: text;
   word-break: auto-phrase;
@@ -298,238 +264,181 @@ body {
   overflow-wrap: anywhere;
 }
 .t-msg.is-error {
-  border-left-color: var(--val);
-  color: var(--val);
-}
-
-/* Settings: two rows, each split between two fields */
-.t-settings {
-  border-bottom: 0;
-}
-.t-grid {
-  display: grid;
-  gap: 10px;
-}
-.t-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: start;
-  gap: 12px;
-}
-.t-field {
-  display: grid;
-  gap: 5px;
-  justify-items: start;
-}
-.t-field + .t-field {
-  justify-items: end;
+  color: var(--signal);
 }
 .t-key {
-  flex: 1;
-  justify-items: stretch;
-}
-.t-lab {
-  font: 11px/1 var(--mono);
-  letter-spacing: 0.12em;
-  color: var(--txt);
-}
-.t-off {
-  font: 700 11px/1 var(--sans);
-  letter-spacing: 0;
-  color: var(--val);
-}
-.t-keyrow {
-  display: flex;
-  gap: 6px;
-}
-.t-key input {
-  flex: 1;
-  min-width: 0;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border-hi);
+  min-height: 28px;
+  min-width: 92px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   background: var(--surface);
-  color: var(--val);
-  font: 12px/1 var(--mono);
-  -webkit-user-select: text;
-  user-select: text;
 }
-.t-key input::placeholder {
-  color: var(--dim);
-  opacity: 1;
-}
-.t-key input:focus-visible {
-  outline-offset: 0;
-}
-.t-switch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  font: 12.5px/1 var(--sans);
-  white-space: nowrap;
+.t-key[aria-pressed="true"],
+.t-key.is-off {
+  border-color: var(--signal);
+  color: var(--signal);
 }
 .t-switch i {
-  width: 30px;
-  height: 16px;
-  border: 1px solid var(--val);
   position: relative;
-  flex: none;
+  width: 35px;
+  height: 20px;
+  border-radius: 20px;
+  background: var(--muted);
 }
 .t-switch i::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  background: var(--val);
-  transition: transform 0.2s var(--ease);
+  left: 3px;
+  top: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.16s;
 }
 .t-switch[aria-checked="true"] i {
-  background: var(--val);
+  background: var(--ink);
 }
 .t-switch[aria-checked="true"] i::after {
-  transform: translateX(14px);
-  background: var(--surface);
+  transform: translateX(15px);
 }
-
-/* The band from the plate, as the tray's two main buttons */
-.t-band {
+.tray footer {
   margin-top: auto;
-  min-height: 48px;
-  padding: 8px 16px;
-  gap: 8px;
 }
-.t-band .bbtn {
+.tray footer > * {
   flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 34px;
+  min-height: 40px;
 }
-.t-band kbd {
-  font: 12.5px/1 var(--mono);
+.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
 }
-/* A shortcut another app holds: struck through, and said in the message */
-.t-band kbd.is-off s {
-  text-decoration-thickness: 1.5px;
+.primary:hover {
+  opacity: 0.8;
+}
+kbd {
+  font: inherit;
+  opacity: 0.75;
 }
 
-/* HUD: the Web Studio's film plate at the size of the HUD window */
-.hud.plate {
+/* HUD: over other work, which shows faintly through */
+.hud {
+  --sheet: color-mix(in srgb, var(--surface) 87%, transparent);
   width: 100vw;
   height: 100vh;
   display: flex;
   flex-direction: column;
-  box-shadow: inset 0 0 0 1px #767676;
+  background: var(--sheet);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
 }
-.hud .edge {
+:root:not([data-theme="dark"]) .hud {
+  --muted: #575755;
+}
+[data-theme="dark"] .hud {
+  --signal: #ff7a7f;
+}
+.h-top,
+.h-foot {
   flex: none;
-  gap: 6px 18px;
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  height: 46px;
+  gap: 18px;
+  font-size: 12px;
+  white-space: nowrap;
 }
-.hud .tabs {
-  flex: 1 1 auto;
-  gap: 16px;
+.h-top .wordmark {
+  width: 82px;
+  margin-right: 8px;
 }
-.h-src {
-  max-width: 230px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #d6d6d6;
+.tabs {
+  display: flex;
+  gap: 20px;
 }
-.h-src b {
-  font-weight: 400;
-  color: #fff;
+.tabs button {
+  min-height: 30px;
+  color: var(--muted);
+  font-size: 13px;
+  border-block: 2px solid transparent;
+}
+.tabs small {
+  font-family: var(--mono);
+  color: inherit;
+  margin-right: 6px;
+}
+.tabs button:hover,
+.tabs [aria-selected="true"] {
+  color: var(--ink);
+}
+.tabs [aria-selected="true"] {
+  font-weight: 550;
+  border-bottom-color: currentColor;
+}
+.h-kind {
+  flex: 1;
+  margin-left: 6px;
+  color: var(--muted);
 }
 .h-batt {
   display: flex;
-  gap: 10px;
-  color: #eee;
+  gap: 12px;
+  font-family: var(--mono);
 }
 .h-batt .low {
-  background: #eee;
-  color: #060606;
-  padding: 2px 5px;
-  margin: -2px 0;
-}
-.h-mode {
-  border: 1px solid #5c5c5c;
-  padding: 5px 7px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #eee;
-}
-.hud .frame-code {
-  margin: 0 18px;
+  color: var(--signal);
 }
 .h-close {
-  font: 12px/1 var(--mono);
-  letter-spacing: 0.1em;
-  color: #eee;
-  border: 1px solid #8a8a8a;
-  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
 }
 .h-close:hover {
-  background: #eee;
-  color: #060606;
+  background: var(--ink);
+  color: var(--surface);
 }
-.hud .photo {
+.h-board {
   flex: 1;
-  height: auto;
+  position: relative;
+  margin: 0 24px;
 }
-.hud .board-area {
-  inset: 8px 18px 46px;
+.h-board .board {
+  position: absolute;
+  left: 0;
+  bottom: 8px;
+  width: 100%;
 }
-.hud .caption {
-  left: 26px;
-  right: 26px;
-  bottom: 12px;
-  width: auto;
-  flex-direction: row;
-  align-items: flex-end;
-  gap: 18px;
-}
-.hud .cap-name {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 14px;
-}
-.hud .cap-label {
-  font-size: 28px;
-}
-.hud .cap-kind {
-  font-size: 13.5px;
-}
-/* The longest values (both dials scrolling, -135°, ×3.00, 2000 ms, all three
-   flips) fit with the band's 12px right margin kept; should a fallback font
-   be wider, the trackball text shortens with an ellipsis (full in its title) */
-.h-band {
-  flex: none;
-  gap: 11px;
-  padding: 8px 12px 8px 6px;
-  white-space: nowrap;
+.h-foot {
+  border-top: 1px solid var(--edge);
+  gap: 26px;
 }
 .h-item {
   display: flex;
-  flex: none;
-  align-items: center;
-  gap: 7px;
+  align-items: baseline;
+  gap: 9px;
 }
-.h-item[data-info="ball"] {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.h-val {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.h-item span:not([data-now="true"], .h-val) {
+  color: var(--muted);
 }
 .h-item small {
-  color: var(--b-dim);
-  font: 12px/1 var(--mono);
-  letter-spacing: 0.06em;
-  margin-left: 3px;
+  font: 11px var(--mono);
+}
+.h-src {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
 }

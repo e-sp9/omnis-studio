@@ -1,5 +1,5 @@
 import type { Chemistry, Device } from "@omnis/core";
-import type { CaseColor } from "@omnis/ui/proof";
+import type { CaseColor } from "@omnis/ui";
 
 // What the Rust side sends to both windows (src-tauri/src/main.rs, Status)
 export type Theme = "light" | "dark" | "system";

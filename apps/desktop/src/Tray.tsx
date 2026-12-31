@@ -1,77 +1,84 @@
-import { useEffect, useReducer, useState, type ReactNode } from "react";
-import { battery, type Chemistry } from "@omnis/core";
-import { Dot, type CaseColor } from "@omnis/ui/proof";
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { battery, packed, type Chemistry } from "@omnis/core";
+import { batteryNames, Dots, type CaseColor } from "@omnis/ui";
 import { backend } from "./backend";
 import { reasonOf } from "./failure";
 import { applied, readSettingsFile, SETTINGS_LIMIT } from "./keymap";
 import { messages, middle, noMsg, shortcutRefused, shownMessage, type Said } from "./message";
-import { prettyShortcut, useStatus, useTheme, when } from "./state";
+import { isMac, prettyShortcut, useStatus, useTheme, when } from "./state";
 import type { Demo, Patch, Status, Theme } from "./types";
 
-function Seg<T extends string>({ label, items, value, onPick, act }: { label: string; items: readonly (readonly [T, string, string?])[]; value: T; onPick: (v: T) => void; act: string }) {
+type Choice<T extends string> = readonly (readonly [T, string])[];
+
+// One of a few, side by side, with its name on the left
+function Row<T extends string>({ label, items, value, onPick, act }: { label: string; items: Choice<T>; value: T; onPick: (v: T) => void; act: string }) {
   return (
-    <div className="seg-d" role="group" aria-label={label}>
-      {items.map(([v, text, long]) => (
-        <button key={v} type="button" aria-pressed={value === v} aria-label={long} title={long} data-act={act} data-v={v} onClick={() => value !== v && onPick(v)}>
-          {text}
-        </button>
-      ))}
+    <div className="t-row">
+      <span>{label}</span>
+      <div className="segments" role="group" aria-label={label}>
+        {items.map(([v, text]) => (
+          <button key={v} type="button" aria-pressed={value === v} data-act={act} data-v={v} onClick={() => value !== v && onPick(v)}>
+            {text}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
-function Cell({ side, mv, type, usb }: { side: "LEFT" | "RIGHT"; mv: number; type: Chemistry; usb: boolean }) {
-  const b = battery(mv, type, usb);
-  const low = b.state === "低残量" || b.state === "停止";
-  const absent = b.percent === null;
-  const name = side === "LEFT" ? "左手" : "右手";
-  const note = absent ? "未装着（USB で動作中）" : low ? (b.state === "停止" ? "停止 · 電池を交換" : "低残量 · 電池を交換") : "";
+function Cell({ side, mv, type, usb }: { side: "左手" | "右手"; mv: number; type: Chemistry; usb: boolean }) {
+  const { percent, state } = battery(mv, type, usb);
+  const low = state === "低残量" || state === "停止";
+  const note = percent === null ? "電池なし · USB で動作中" : low ? `${state === "停止" ? "停止" : "残りわずか"} · 電池を交換` : `${mv} mV`;
   return (
-    <div className={`cell${low ? " is-low" : ""}${absent ? " is-absent" : ""}`} data-side={side} role="group" aria-label={`${name}の電池`}>
+    <div className={`cell${low ? " is-low" : ""}${percent === null ? " is-absent" : ""}`} role="group" aria-label={`${side}の電池`}>
       <div className="cell-top">
-        <span>
-          {side} · {usb ? "USB" : "BLE"}
-        </span>
-        <span>{absent ? "— mV" : `${mv} mV`}</span>
+        <span>{side}</span>
+        <small>{usb ? "USB" : "無線"}</small>
       </div>
-      <div className="cell-mid">
-        <b className="pct">{absent ? "—" : `${b.percent}%`}</b>
-        <span className="bar" aria-hidden="true">
-          <i style={{ transform: `scaleX(${absent ? 0 : (b.percent ?? 0) / 100})` }} />
+      <div className="pct">
+        <span className="sr">{percent === null ? "—" : `${percent}%`}</span>
+        <span aria-hidden="true">
+          {percent === null ? (
+            "—"
+          ) : (
+            <>
+              <Dots value={String(percent)} />
+              <small>%</small>
+            </>
+          )}
         </span>
       </div>
+      <i className="bar">
+        <i style={{ width: `${percent ?? 0}%` }} />
+      </i>
       <div className="cell-note">{note}</div>
     </div>
   );
 }
 
-// The accessible name starts with the visible label, then says what it means
-const chem: readonly (readonly [Chemistry, string, string])[] = [
-  ["NiMH", "NiMH", "NiMH（ニッケル水素、充電式）"],
-  ["アルカリ", "ALKALINE", "ALKALINE（アルカリ）"],
-  ["直線", "UNKNOWN", "UNKNOWN（分からない。直線で換算）"],
+const chemistries = Object.entries(batteryNames) as unknown as Choice<Chemistry>;
+const demos: Choice<Demo> = [
+  ["normal", "十分"],
+  ["low", "残りわずか"],
+  ["absent", "左手なし"],
 ];
-const demos: readonly (readonly [Demo, string, string])[] = [
-  ["normal", "通常", "通常（デモ）"],
-  ["low", "低残量", "低残量（デモ。左右とも）"],
-  ["absent", "未装着", "未装着（デモ。左手の電池を外して USB で動かす）"],
-];
-const cases: readonly (readonly [CaseColor, string])[] = [
+const cases: Choice<CaseColor> = [
   ["offwhite", "OFF-WHITE"],
   ["charcoal", "CHARCOAL"],
 ];
-const themes: readonly (readonly [Theme, string, string])[] = [
-  ["light", "LIGHT", "LIGHT（印画紙）"],
-  ["dark", "DARK", "DARK（暗室）"],
-  ["system", "SYSTEM", "SYSTEM（OS の設定に合わせる）"],
+const themes: Choice<Theme> = [
+  ["light", "ライト"],
+  ["dark", "ダーク"],
+  ["system", "OS に合わせる"],
 ];
 
-// The HUD button names the shortcut only while it works
+// The button names the shortcut only while it works
 export function HudButton({ status: s, onClick }: { status: Pick<Status, "shortcut" | "shortcutError">; onClick?: () => void }) {
   const key = prettyShortcut(s.shortcut);
   return (
-    <button type="button" className="bbtn primary" data-act="hud" title={s.shortcutError ? `ショートカット ${key} は、いまは使えません` : undefined} onClick={onClick}>
-      HUD を表示{" "}
+    <button type="button" className="primary" data-act="hud" title={s.shortcutError ? `ショートカット ${key} は、いまは使えません` : undefined} onClick={onClick}>
+      早見表を表示{" "}
       {s.shortcutError ? (
         <kbd className="is-off">
           <s>{key}</s>
@@ -83,13 +90,55 @@ export function HudButton({ status: s, onClick }: { status: Pick<Status, "shortc
   );
 }
 
+// The keys of a shortcut, by their place on the keyboard, in the form the
+// Rust side registers. null while only modifiers are down.
+export function accelerator(e: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, mac = isMac) {
+  if (!e.code || /^(Meta|Control|Alt|Shift|OS|Fn|CapsLock)/.test(e.code)) return null;
+  const primary = mac ? e.metaKey : e.ctrlKey;
+  const other = mac ? e.ctrlKey && "Control" : e.metaKey && "Super";
+  return [primary && "CommandOrControl", other, e.altKey && "Alt", e.shiftKey && "Shift", e.code.replace(/^(Key|Digit)/, "")].filter(Boolean).join("+");
+}
+
+// Set like a key in the Web Studio: click it, then press the new shortcut
+function ShortcutRow({ status: s, onSet }: { status: Status; onSet: (key: string) => void }) {
+  const [waiting, setWaiting] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const shown = prettyShortcut(s.shortcut);
+  return (
+    <div className="t-row">
+      <span id="shortcut">早見表のショートカット</span>
+      <button
+        ref={button}
+        type="button"
+        className={`t-key${s.shortcutError ? " is-off" : ""}`}
+        data-act="shortcut"
+        aria-labelledby="shortcut shortcut-now"
+        aria-pressed={waiting}
+        title={waiting ? "Esc でやめる" : "押して、新しいキーに変える"}
+        onClick={() => setWaiting(true)}
+        onBlur={() => setWaiting(false)}
+        onKeyDown={(e) => {
+          if (!waiting || e.key === "Tab") return;
+          e.preventDefault();
+          if (e.key === "Escape") return setWaiting(false);
+          const key = accelerator(e);
+          if (!key) return;
+          setWaiting(false);
+          onSet(key);
+        }}
+      >
+        <span id="shortcut-now">{waiting ? "新しいキーを押す…" : s.shortcutError ? <s>{shown}</s> : shown}</span>
+      </button>
+    </div>
+  );
+}
+
 // A file name in a message: shortened in the middle, in full in the title
 const FileName = ({ name }: { name: string }) => <b title={name}>{middle(name)}</b>;
 
 export function Tray() {
   const { status: s, take, error } = useStatus();
   const [{ msg }, dispatch] = useReducer(messages, noMsg);
-  const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   useTheme(s?.theme);
   // Closing the tray and opening it again starts without the old result
@@ -129,11 +178,11 @@ export function Tray() {
           <FileName name={name} /> は読み込めません。{r.reason}
         </>,
       );
-    take(await backend.setKeymap({ name, settings: r.settings }));
+    take(await backend.setKeymap({ name, settings: packed(r.settings) }));
     say(
       "ok",
       <>
-        <FileName name={name} /> を読み込み、HUD の図に反映しました。
+        <FileName name={name} /> を読み込み、早見表に反映しました。
       </>,
     );
   }
@@ -163,52 +212,35 @@ export function Tray() {
   return (
     <main className="tray">
       <header className="t-head">
-        <div className="t-brand">
-          <span className="name">OMNIS</span>
-          <span className="type">STUDIO</span>
-          <span className="demo-tag" title="実機と通信する前の仮想キーボードで動いています">
-            DEMO
-          </span>
-          <span className="t-demo-note">実機とは未接続</span>
-        </div>
-        <div className="t-link">
-          <span className="t-dev">
-            <Dot state="on" />
-            仮想キーボード
-          </span>
-          <Seg label="デモの電池の状態" items={demos} value={s.demo} act="demo" onPick={(demo) => void change({ demo })} />
-        </div>
+        <h1>
+          <Dots value="OMNIS" /> Studio
+        </h1>
+        <p title="お手元のキーボードと通信する前の、仮想のキーボードで動いています">
+          <b>デモ</b>実機とは未接続
+        </p>
       </header>
 
-      <section className="t-sec" aria-labelledby="h-batt">
-        <h2 className="t-h" id="h-batt">
-          <span>
-            BATTERY <small>単3 × 左右 1 本</small>
-          </span>
-          <Seg label="電池の種類" items={chem} value={s.type} act="chem" onPick={(type) => void change({ type })} />
-        </h2>
+      <section aria-label="電池">
         <div className="cells">
-          <Cell side="LEFT" mv={s.left} type={s.type} usb={usb} />
-          <Cell side="RIGHT" mv={s.right} type={s.type} usb={false} />
+          <Cell side="左手" mv={s.left} type={s.type} usb={usb} />
+          <Cell side="右手" mv={s.right} type={s.type} usb={false} />
         </div>
+        <Row label="電池の種類" items={chemistries} value={s.type} act="chem" onPick={(type) => void change({ type })} />
+        <Row label="デモの残量" items={demos} value={s.demo} act="demo" onPick={(demo) => void change({ demo })} />
       </section>
 
-      <section className="t-sec" aria-labelledby="h-keymap">
-        <h2 className="t-h" id="h-keymap">
-          <span>KEYMAP</span>
-          <span className={`stag${k.name ? "" : " ghost"}`}>{k.name ? "IMPORTED" : "DEFAULT"}</span>
-        </h2>
+      <section aria-labelledby="h-keymap">
         <div className="t-state" data-keymap={k.name ?? "default"}>
-          <b className="t-name">{k.name ? `${k.name} を適用中` : "既定の配列（Web Studio の初期値）"}</b>
-          <span className="t-sub">{k.name ? `既定から ${k.changes} か所 · ${when(k.importedAt!)} に読み込み` : `${host} で保存した設定を読み込めます`}</span>
+          <h2 id="h-keymap">{k.name ? `${k.name} を表示中` : "既定の配列"}</h2>
+          <small>{k.name ? `既定から ${k.changes} か所 · ${when(k.importedAt!)} に読み込み` : "Web Studio の初期値と同じです"}</small>
         </div>
         <div className="t-acts">
           {backend.pick ? (
-            <button type="button" className="btn-d" data-act="import" disabled={busy} onClick={() => void pickNative()}>
+            <button type="button" className="button" data-act="import" disabled={busy} onClick={() => void pickNative()}>
               設定ファイルを読み込む
             </button>
           ) : (
-            <label className="btn-d file">
+            <label className="button">
               設定ファイルを読み込む
               <input
                 type="file"
@@ -228,88 +260,39 @@ export function Tray() {
               />
             </label>
           )}
-          <button type="button" className="btn-d" data-act="reset" disabled={!k.name && !notice} onClick={() => void reset()}>
+          <button type="button" className="button" data-act="reset" disabled={!k.name && !notice} onClick={() => void reset()}>
             既定に戻す
           </button>
         </div>
         <p className={`t-msg${shown?.kind === "error" ? " is-error" : ""}`} role={shown?.kind === "error" ? "alert" : "status"}>
-          {shown ? shown.text : "Web Studio の「書き出す」で保存した JSON を読み込むと、配列、ドラム、トラックボールの設定が HUD の図に反映されます。"}
+          {shown ? shown.text : `Web Studio（${host}）の「書き出す」で保存した JSON を読み込むと、配列、同時押し、ドラム、ボールの設定が早見表に出ます。`}
         </p>
       </section>
 
-      <section className="t-sec t-settings" aria-labelledby="h-settings">
-        <h2 className="t-h" id="h-settings">
-          <span>SETTINGS</span>
-        </h2>
-        <div className="t-grid">
-          <div className="t-row">
-            <div className="t-field">
-              <span className="t-lab">CASE</span>
-              <Seg label="図の筐体の色" items={cases} value={s.case} act="case" onPick={(c) => void change({ case: c })} />
-            </div>
-            <div className="t-field">
-              <span className="t-lab">THEME</span>
-              <Seg label="表示の明るさ" items={themes} value={s.theme} act="theme" onPick={(theme) => void change({ theme })} />
-            </div>
-          </div>
-          <div className="t-row">
-            <form
-              className="t-field t-key"
-              onSubmit={(e) => {
-                e.preventDefault();
-                // A shortcut that cannot be registered leaves the one in use
-                if (key)
-                  void change({ shortcut: key }, (e) => shortcutRefused(key, s.shortcut, e)).then((ok) => {
-                    if (!ok) return;
-                    setKey("");
-                    say("ok", `HUD のショートカットを ${prettyShortcut(key)} にしました。`);
-                  });
-              }}
-            >
-              <label className="t-lab" htmlFor="shortcut">
-                HUD SHORTCUT
-                {s.shortcutError && <span className="t-off"> · いまは使えません</span>}
-              </label>
-              <span className="t-keyrow">
-                <input
-                  id="shortcut"
-                  value={key}
-                  placeholder={s.shortcut.replace(/^CommandOrControl\+/i, "CmdOrCtrl+")}
-                  title={s.shortcutError ? `${s.shortcut} は、いまは使えません。例: CmdOrCtrl+Shift+K` : `いまは ${s.shortcut}。例: CmdOrCtrl+Shift+K`}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(e) => setKey(e.target.value)}
-                />
-                <button type="submit" className="btn-d" disabled={!key} data-act="shortcut">
-                  変更
-                </button>
-              </span>
-            </form>
-            <div className="t-field">
-              <span className="t-lab">LOGIN</span>
-              <button
-                type="button"
-                className="t-switch"
-                role="switch"
-                aria-checked={s.autostart}
-                aria-label="ログイン時に自動で起動"
-                data-act="autostart"
-                onClick={() => void change({ autostart: !s.autostart })}
-              >
-                <i />
-                自動で起動
-              </button>
-            </div>
-          </div>
-        </div>
+      <section aria-label="この画面と早見表の設定">
+        <Row label="図の色" items={cases} value={s.case} act="case" onPick={(c) => void change({ case: c })} />
+        <Row label="画面の明るさ" items={themes} value={s.theme} act="theme" onPick={(theme) => void change({ theme })} />
+        <ShortcutRow
+          status={s}
+          onSet={(key) =>
+            // A shortcut that cannot be registered leaves the one in use
+            void change({ shortcut: key }, (e) => shortcutRefused(prettyShortcut(key), s.shortcut, e)).then((ok) => {
+              if (ok) say("ok", `早見表のショートカットを ${prettyShortcut(key)} にしました。`);
+            })
+          }
+        />
+        <button type="button" className="t-row t-switch" role="switch" aria-checked={s.autostart} data-act="autostart" onClick={() => void change({ autostart: !s.autostart })}>
+          ログイン時に自動で起動
+          <i />
+        </button>
       </section>
 
-      <nav className="band t-band" aria-label="開く">
+      <footer>
         <HudButton status={s} onClick={() => void backend.toggleHud().catch(fail)} />
-        <button type="button" className="bbtn" data-act="studio" title={s.studio} onClick={() => void backend.openStudio().catch(fail)}>
+        <button type="button" className="button" data-act="studio" title={s.studio} onClick={() => void backend.openStudio().catch(fail)}>
           Web Studio を開く ↗
         </button>
-      </nav>
+      </footer>
     </main>
   );
 }

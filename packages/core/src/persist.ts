@@ -1,25 +1,31 @@
 import { z } from "./zod";
-import { diff } from "./changes";
-import { settingsSchema, type Settings } from "./settings";
+import { diff, unsent } from "./changes";
+import { packed, settingsSchema, type Settings } from "./settings";
+import type { Cut } from "./sync";
 
-// Unwritten edits kept across a reload. Only the edits and what they were
-// made against are stored; nothing is sent anywhere.
+// Unwritten edits kept across a reload. Only the edits, what they were made
+// against and what a write in between was sending are stored; nothing is sent
+// anywhere.
 const savedSchema = z.strictObject({
   format: z.literal(1),
   savedAt: z.iso.datetime(),
   origin: settingsSchema,
   draft: settingsSchema,
+  tried: settingsSchema.optional(),
+  base: settingsSchema.optional(),
 });
 export type Saved = z.infer<typeof savedSchema>;
 
-export function saveDraft(origin: Settings, draft: Settings, now = new Date()) {
-  if (diff(origin, draft).length === 0) return null;
+export function saveDraft(origin: Settings, draft: Settings, now = new Date(), { tried, base }: Cut = {}) {
+  if (unsent(origin, draft, tried).length === 0) return null;
   return JSON.stringify({
     format: 1,
     savedAt: now.toISOString(),
-    origin,
-    draft,
-  } satisfies Saved);
+    origin: packed(origin),
+    draft: packed(draft),
+    ...(tried && { tried: packed(tried) }),
+    ...(base && { base: packed(base) }),
+  });
 }
 
 export type Restored =
@@ -41,7 +47,7 @@ export function restoreDraft(text: string): Restored {
       reason: `保存データの形式が合いません（${where}）。`,
     };
   }
-  const count = diff(r.data.origin, r.data.draft).length;
+  const count = unsent(r.data.origin, r.data.draft, r.data.tried).length;
   if (count === 0) return { ok: false, reason: "保存データに変更がありません。" };
   return { ok: true, saved: r.data, count };
 }
@@ -49,8 +55,9 @@ export function restoreDraft(text: string): Restored {
 // Whether `text` holds these same edits made against the same origin.
 // Restoring and saving again only changes `savedAt`; another tab compares
 // with this to tell a real change from a tab that just opened.
-export function sameDraft(text: string | null, origin: Settings, draft: Settings) {
-  if (text === null) return diff(origin, draft).length === 0;
+export function sameDraft(text: string | null, origin: Settings, draft: Settings, { tried, base }: Cut = {}) {
+  if (text === null) return unsent(origin, draft, tried).length === 0;
   const r = restoreDraft(text);
-  return r.ok && diff(r.saved.origin, origin).length === 0 && diff(r.saved.draft, draft).length === 0;
+  const same = (a: Settings | undefined, b: Settings | undefined) => (a && b ? diff(a, b).length === 0 : a === b);
+  return r.ok && same(r.saved.origin, origin) && same(r.saved.draft, draft) && same(r.saved.tried, tried) && same(r.saved.base, base);
 }

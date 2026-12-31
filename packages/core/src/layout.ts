@@ -9,6 +9,7 @@ export interface Key {
   col: number;
   u: number;
   v: number;
+  // Width in key units, to the quarter: caps are cut a little under 17 mm
   units: number;
   width: number;
   depth: number;
@@ -49,7 +50,7 @@ export const keys = Array.from({ length: 30 + extras.length }, (_, id): Key => {
     return {
       id, side, row, col, name, u, v, rotation, width, depth, turn,
       plane: side === "L" && row === 3 && (col < 3 || col === 5) ? "corner" : "main",
-      units: name === "space" || name === "enter" ? 1.25 : (width + 0.5) / 17,
+      units: Math.round((4 * (width + 0.5)) / 17) / 4,
     };
   }
   const right = id % 10 >= 5;

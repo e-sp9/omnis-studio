@@ -7,46 +7,91 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import {
-  chemistries,
+  anchors,
+  canOpen,
+  captureKey,
+  chord,
+  comboAt,
+  cut,
   defaults,
   diff,
+  freeMacro,
+  hidUsage,
   initialSync,
+  keepsLayers,
   keys,
-  captureKey,
+  limits,
+  lostLayers,
+  macroAction,
+  macroProblem,
+  macroSlot,
+  macroSteps,
+  moveOpener,
+  notRecording,
+  openers,
+  parseChord,
   pending,
   pickKey,
+  playedSlots,
+  putStep,
   restoreDraft,
   runWrite,
   saveDraft,
   sameDraft,
   settingsFile,
+  stepAt,
   sync,
   transferring,
   updateBlock,
+  unshifted,
+  writing,
+  type Combo,
   type FocusKind,
+  type Mod,
+  type Recording,
   type Settings,
   type SyncEvent,
   type SyncMode,
+  type Unit,
 } from "@omnis/core";
-import { groups, layerNames, type CaseColor, type Selection } from "@omnis/ui/proof";
-import { backend } from "../sources";
+import { keyName, layerNames, type CaseColor, type Selection } from "@omnis/ui";
+import { demo, keyboard, supported as canConnect } from "../sources";
+import { useTester } from "./useTester";
 
 export type Conn = "none" | "trial" | "device";
-export type View = "keymap" | "firmware";
-export type Overlay = null | "device";
+// Everything starts from what is selected on the canvas; the panel follows
+export type Sel = Selection | "combo" | "device" | "tester" | null;
+// What the next key goes into: a use of the selected key, one step of its
+// macro, a replacement, or the result of a combo
+export type Slot = "tap" | "hold" | "double" | "again" | "step" | "swap" | "out";
+type Change = (d: Settings) => void;
 export type UI = {
   theme: "light" | "dark";
   caseColor: CaseColor;
-  view: View;
   conn: Conn;
   layer: number;
-  sel: Selection | null;
-  slot: "tap" | "hold";
+  sel: Sel;
+  slot: Slot;
+  // Position in the macro, or its length to add one
+  step: number;
+  swapMod: Mod;
+  // The keys of the combo shown, and its number, null until it has a result.
+  // (`of`: the keys it still has, while others are chosen for it)
+  link: { keys: number[]; at: number | null; of?: number[] } | null;
+  // Clicks on the canvas choose keys for the combo, or a new way into a layer
+  linking: boolean;
+  // (`from`: the key that opens it now, if one key does)
+  move: { target: number; from: number | null; change: Change | null } | null;
+  // An edit that would close the last way into a layer, waiting for an answer
+  guard: { lost: number[]; from: number | null; change: Change } | null;
   lastKey: number;
   advance: boolean;
   capture: boolean;
-  overlay: Overlay;
+  rec: Recording;
+  // The list of assignments is open
+  list: boolean;
   physical: boolean;
   browser: "auto" | "ok" | "no";
   lampAt: number;
@@ -57,9 +102,12 @@ export type UI = {
   fwGo: boolean;
   // Another tab saved different unwritten changes
   otherTab: boolean;
+  // The preview of the desktop window, while testing
+  hud: boolean;
 };
+// Leaves every mode the canvas can be in
+const calm = { link: null, linking: false, move: null, guard: null, capture: false, rec: notRecording, hint: "" } satisfies Partial<UI>;
 
-const actionSet = new Set(["None", ...groups.flatMap((g) => g[1])]);
 const KEY = "omnis-studio:";
 const store = {
   get(k: string) {
@@ -86,30 +134,31 @@ function initialUI(): UI {
   return {
     theme: (qs.get("theme") ?? store.get("theme")) === "dark" ? "dark" : "light",
     caseColor: (qs.get("case") ?? store.get("case")) === "offwhite" ? "offwhite" : "charcoal",
-    view: qs.get("view") === "firmware" ? "firmware" : "keymap",
+    ...calm,
     conn: "none",
     layer: 0,
-    sel: 13,
+    sel: qs.get("view") === "firmware" ? "device" : null,
+    slot: "tap",
+    step: 0,
+    swapMod: "Shift",
     advance: false,
     lastKey: 13,
-    slot: "tap",
-    capture: false,
-    overlay: null,
+    list: false,
     physical: store.get("physical") !== "off",
     browser: qs.get("demo") === "unsupported" ? "no" : "auto",
     lampAt: 0,
     note: "",
-    hint: "",
     ioMsg: "",
     ioError: "",
     fwGo: false,
     otherTab: false,
+    hud: true,
   };
 }
 
 // Restore unwritten edits saved by an earlier visit
 function initialSyncState() {
-  const mode: SyncMode = store.get("mode") === "live" ? "live" : "batch";
+  const mode: SyncMode = store.get("mode") === "batch" ? "batch" : "live";
   const text = store.get("draft");
   let s = initialSync(defaults(), mode);
   let restored = "";
@@ -117,7 +166,7 @@ function initialSyncState() {
   if (text) {
     const r = restoreDraft(text);
     if (r.ok) {
-      s = sync(s, { type: "restore", origin: r.saved.origin, draft: r.saved.draft });
+      s = sync(s, { type: "restore", ...r.saved });
       restored = `前回の未反映の変更 ${r.count} 件を復元しました。`;
     } else {
       store.set("draft", null);
@@ -132,33 +181,72 @@ function focusKind(): FocusKind {
   if (!a || a === document.body || a === document.documentElement) return "none";
   if (a.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return "text";
   if (a.closest(".board-area [data-part]")) return "board";
-  if (a.matches(":focus-visible")) return "keyboard";
-  return "control";
+  if (!a.matches("button, summary, a")) return "none";
+  return a.matches(":focus-visible") ? "keyboard" : "control";
 }
 
+// The assignment the recorder and the list write to
+export function slotValue(d: Settings, u: Pick<UI, "sel" | "slot" | "layer" | "step" | "swapMod" | "link">): string {
+  if (u.slot === "out") return (u.link?.at != null && d.combos[u.link.at]?.out) || "None";
+  if (typeof u.sel !== "number") return "None";
+  const b = d.layers[u.layer][u.sel];
+  if (u.slot === "swap") return d.swaps.find((w) => w?.key === b.tap && w.mod === u.swapMod)?.out ?? "None";
+  if (u.slot === "step") {
+    const step = macroSteps(d, b.tap)[u.step];
+    return step && "press" in step ? step.press : "None";
+  }
+  return b[u.slot] ?? "None";
+}
+// The screen keeps places in the settings: a step, a combo. An undo, a discard
+// or another keyboard can take away what was there or give its number to
+// something else, so they are looked up in the settings of the moment, a combo
+// by its keys, and a place that is gone is one to add at.
+export function placed(ui: UI, d: Settings): UI {
+  const tap = typeof ui.sel === "number" ? d.layers[ui.layer][ui.sel].tap : "None";
+  const step = ui.slot === "step" ? stepAt(macroSteps(d, tap), ui.step) : ui.step;
+  const found = ui.link ? comboAt(d, { layer: ui.layer, keys: ui.link.of ?? ui.link.keys }) : -1;
+  const at = found < 0 ? null : found;
+  const link = ui.link && ui.link.at !== at ? { ...ui.link, at } : ui.link;
+  return step === ui.step && link === ui.link ? ui : { ...ui, step, link };
+}
+// `next` in place of the combo that `c` says, or in the first free slot
+function putCombo(d: Settings, c: Pick<Combo, "layer" | "keys">, next: Combo | null) {
+  const at = comboAt(d, c);
+  const slot = at < 0 && next ? d.combos.indexOf(null) : at;
+  if (slot >= 0) d.combos[slot] = next;
+}
+// What a macro step can press: one stroke, not a layer or another macro
+export const strokes = (a: string) =>
+  Object.hasOwn(hidUsage, a) || Object.hasOwn(unshifted, a) || !!parseChord(a)?.key || ["Lang", "Toggle", "Left", "Middle", "Right"].includes(a);
+
 export function useStudio() {
-  const t = backend.transport;
+  // The keyboard of the person, instead of the virtual one
+  const [real, setReal] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const t = real ? keyboard : demo;
   const snap = useSyncExternalStore(t.subscribe, t.snapshot);
   const boot = useMemo(initialSyncState, []);
   const [s, dispatch] = useReducer(sync, boot.s);
-  const [ui, setUI] = useReducer(
+  const [kept, setUI] = useReducer(
     (u: UI, p: Partial<UI>) => ({ ...u, ...p, lastKey: typeof p.sel === "number" ? p.sel : u.lastKey }),
     undefined,
     initialUI,
   );
+  const ui = useMemo(() => placed(kept, s.draft), [kept, s.draft]);
   const [reduce, setReduce] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [, tick] = useReducer((n: number) => n + 1, 0);
   const uiRef = useRef(ui);
   uiRef.current = ui;
   const sRef = useRef(s);
   sRef.current = s;
-  // A modifier held down on its own while "press a key to assign" waits
-  const alone = useRef<string | null>(null);
+  // The modifiers of the assignment being recorded, ahead of the next render
+  const rec = useRef(notRecording);
+  const tester = useTester(s.draft, ui.sel === "tester");
 
   const linked = ui.conn === "device" && snap.device.link !== "未接続";
-  const supported = ui.browser === "auto" ? backend.supported() : ui.browser === "ok";
+  const supported = ui.browser === "auto" ? canConnect() : ui.browser === "ok";
 
-  // Restored edits are rebased when the demo keyboard attaches.
+  // Restored edits are rebased when a keyboard attaches.
   useEffect(() => {
     if (boot.restored) setUI({ conn: "trial", note: boot.restored });
     if (boot.ioError) setUI({ ioError: boot.ioError });
@@ -176,34 +264,64 @@ export function useStudio() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ui.theme === "dark" ? "#141414" : "#f7f7f5");
   }, [ui.theme]);
 
+  // Keep unwritten edits across a reload. What is saved already (restored
+  // on opening, or saved by another tab) is not saved again, so opening a
+  // second tab does not look like a change to the first. This comes before the
+  // write is run: the page may go away at any moment of it, and what it takes
+  // along has to be known by then.
   useEffect(() => {
-    document.title = `RYOTA KATADA / OMNIS STUDIO / ${ui.view === "keymap" ? "KEYMAP" : "FIRMWARE"}`;
-  }, [ui.view]);
+    const more = cut(s);
+    if (!sameDraft(store.get("draft"), s.device, s.draft, more)) store.set("draft", saveDraft(s.device, s.draft, new Date(), more));
+    // This tab's changes are the saved ones again
+    if (uiRef.current.otherTab) setUI({ otherTab: false });
+  }, [s.device, s.draft, s.base, s.tried, s.writing]);
 
   // Run the write the reducer asked for, then report the result
   useEffect(() => {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x) => t.write(x), { timeoutMs: 2500 }).then((e) => live && dispatch(e));
+    void runWrite(w, (x, reread) => t.write(x, reread), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
     return () => {
       live = false;
     };
   }, [s.writing, t]);
 
-  // The keyboard went away
+  // The keyboard went away. A real one comes back by itself, in new firmware
+  // or once the cable is in again.
+  const settled = !writing(snap.update.stage);
   useEffect(() => {
-    if (s.attached && !linked) dispatch({ type: "detach" });
+    if (!s.attached || linked) return;
+    dispatch({ type: "detach" });
+    if (real && settled) setUI({ note: "Omnis との接続が切れました。左手をつなぎ直すと、続きから使えます。" });
   }, [s.attached, linked]);
 
-  // Keep unwritten edits across a reload. What is saved already (restored
-  // on opening, or saved by another tab) is not saved again, so opening a
-  // second tab does not look like a change to the first.
+  // It is there, and nothing is replacing its settings: read them. An update
+  // can lose them; then they are offered again as changes not written yet.
   useEffect(() => {
-    if (!sameDraft(store.get("draft"), s.device, s.draft)) store.set("draft", saveDraft(s.device, s.draft));
-    // This tab's changes are the saved ones again
-    if (uiRef.current.otherTab) setUI({ otherTab: false });
-  }, [s.device, s.draft]);
+    if (!linked || s.attached || !settled) return;
+    let live = true;
+    void t.read().then((device) => {
+      if (!live) return;
+      const mine = sRef.current.draft;
+      dispatch({ type: "attach", device });
+      if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
+      setUI({ lampAt: Date.now() });
+    });
+    return () => {
+      live = false;
+    };
+  }, [linked, s.attached, settled, t]);
+
+  // It has no room for what was added here. Nothing was written: let go of
+  // it, and everything on screen stays as it was.
+  useEffect(() => {
+    if (!s.refused) return;
+    store.set("real", null);
+    void t.disconnect();
+    setReal(false);
+    setUI({ conn: "trial", note: "", ioError: s.refused.reason });
+  }, [s.refused]);
 
   // Another tab saved different unwritten edits; the last tab to save wins,
   // so say so instead of letting one tab silently replace the other
@@ -211,7 +329,7 @@ export function useStudio() {
     const on = (e: StorageEvent) => {
       if (e.key !== KEY + "draft") return;
       const st = sRef.current;
-      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft);
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft, cut(st));
       if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
@@ -252,38 +370,117 @@ export function useStudio() {
     setUI({ conn: "trial", note });
   }, []);
 
-  const connect = useCallback(async () => {
-    await t.connect("USB + BLE");
-    const device = await t.read();
-    dispatch({ type: "attach", device });
-    setUI({ conn: "device", overlay: null, lampAt: Date.now() });
-  }, [t]);
+  // Has to come from a click for a real keyboard, unless it may be used
+  // already (`ask`: false). False when it is not there.
+  const connect = useCallback(async (to: "demo" | "real", ask = true) => {
+    const next = to === "real" ? keyboard : demo;
+    setJoining(true);
+    // Opening the page connects by itself, and may have something to say
+    if (ask) setUI({ ioError: "" });
+    try {
+      if (!(await next.connect(ask))) return false;
+    } catch (e) {
+      setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
+      return false;
+    } finally {
+      setJoining(false);
+    }
+    if (to === "real" && demo.snapshot().device.link !== "未接続") {
+      // What was tried in the demo comes along, and waits to be sent
+      const { draft } = sRef.current;
+      dispatch({ type: "restore", origin: defaults(), draft });
+      const n = diff(defaults(), draft).length;
+      setUI({ ...calm, note: n ? `デモで変えた ${n} 件は、まだ Omnis に書き込んでいません。「変更を反映」を押すと書き込みます。` : "Omnis につながりました。" });
+      await demo.disconnect();
+    }
+    store.set("real", to === "real" ? "on" : null);
+    setReal(to === "real");
+    setUI({ conn: "device" });
+    return true;
+  }, []);
 
   // ?demo=trial / ?demo=connected open the page in that state
   useEffect(() => {
     if (qs.get("demo") === "trial" || qs.get("demo") === "unsupported") {
       if (!boot.restored) startTrial();
-    } else if (backend.kind === "mock") void connect();
+      return;
+    }
+    // The keyboard of the last visit, if it is there. When a write to it was
+    // cut off, only that keyboard can say what is missing on it: wait for it,
+    // as after a cable that came out, and do not go on with the demo.
+    const again = store.get("real") && !qs.get("demo") && canConnect();
+    const waits = Object.keys(cut(boot.s)).length > 0;
+    void (async () => {
+      if (again && (await connect("real", false))) return;
+      if (!again || !waits) return connect("demo", false);
+      keyboard.expect();
+      setReal(true);
+      setUI({ conn: "device", note: `${boot.restored}左手をつなぎ直すと、続きから使えます。` });
+    })();
   }, [boot, startTrial, connect]);
+
+  // Every edit made on screen comes through here. Closing the last way into
+  // a layer is asked about first; a macro nothing plays any more goes away.
+  // An answer can take a while, so `change` finds what it is about in the
+  // settings it is given: numbers seen before may belong to something else.
+  function apply(change: Change, then: Partial<UI> = {}, sure = false) {
+    const before = sRef.current.draft;
+    const next = structuredClone(before);
+    change(next);
+    const [used, left] = [playedSlots(before), playedSlots(next)];
+    next.macros = next.macros.map((m, i) => (used.has(i) && !left.has(i) ? null : m));
+    const problem = macroProblem(before, next);
+    if (problem) return setUI({ hint: problem, capture: false });
+    const lost = lostLayers(before, next);
+    if (lost.length && !sure) {
+      const from = anchors(before, lost[0])[0]?.ids[0] ?? null;
+      setUI({ guard: { lost, from, change }, capture: false, hint: "" });
+      return;
+    }
+    if (uiRef.current.conn === "none") startTrial();
+    dispatch({ type: "edit", draft: next });
+    setUI({ guard: null, note: "", hint: "", ...then });
+  }
+  // Keys for a combo on the layer shown, or the combo that has them already
+  function link(ids: number[]) {
+    const u = uiRef.current;
+    const d = sRef.current.draft;
+    const same = comboAt(d, { layer: u.layer, keys: ids });
+    if (same >= 0) return act.combo(same);
+    const at = u.link?.at ?? null;
+    const was = at === null ? null : d.combos[at];
+    if (was && ids.length > 1) apply((n) => putCombo(n, was, { ...was, keys: [...ids].sort((a, b) => a - b) }));
+    arm({ sel: "combo", slot: "out", link: { keys: ids, at, ...(was && ids.length < 2 && { of: was.keys }) }, linking: ids.length < 2, capture: ids.length > 1 && !was });
+  }
+  function arm(p: Partial<UI>) {
+    rec.current = notRecording;
+    setUI({ rec: notRecording, hint: "", ...p });
+  }
 
   const act = {
     dispatch: (e: SyncEvent) => dispatch(e),
     history(type: "undo" | "redo") {
       const state = sRef.current;
-      const next = type === "undo" ? state.undo.at(-1)?.draft : state.redo.at(-1);
+      const next = state[type].at(-1)?.draft;
       if (!next) return;
       const changes = diff(state.draft, next);
-      const key = changes[0];
-      if (changes.length === 1 && key.kind === "key") {
+      const key = changes.length < 4 ? changes.find((u) => u.kind === "key") : undefined;
+      const combo = changes.length === 1 && changes[0].kind === "combo" ? changes[0].slot : null;
+      if (key?.kind === "key") {
         const { layer, id } = key;
-        const tapChanged = state.draft.layers[layer][id].tap !== next.layers[layer][id].tap;
+        const slot = (["tap", "hold", "double", "again"] as const).find((k) => state.draft.layers[layer][id][k] !== next.layers[layer][id][k])!;
         const advance = type === "redo" && uiRef.current.advance && id + 1 < keys.length;
-        setUI({ layer, sel: advance ? id + 1 : id, slot: tapChanged ? "tap" : "hold", hint: "" });
-      }
+        arm({ ...calm, layer, sel: advance ? id + 1 : id, slot });
+      } else if (combo !== null) {
+        const c = next.combos[combo];
+        arm({ ...calm, sel: c ? "combo" : null, slot: "out", ...(c && { layer: c.layer, link: { keys: c.keys, at: combo } }) });
+      } else setUI({ guard: null, capture: false });
       dispatch({ type });
     },
     edit,
+    apply,
     set: setUI,
+    arm,
     theme() {
       const theme = ui.theme === "dark" ? "light" : "dark";
       store.set("theme", theme);
@@ -293,58 +490,191 @@ export function useStudio() {
       store.set("case", c);
       setUI({ caseColor: c });
     },
-    view(v: View) {
-      setUI({ view: v, overlay: null, capture: false });
-    },
-    connect: () => void connect(),
+    connect: () => void connect(real ? "real" : "demo"),
+    connectReal: () => void connect("real"),
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
       const left = pending(sRef.current).length;
+      store.set("real", null);
       await t.disconnect();
       dispatch({ type: "detach", reason: "接続を切りました。" });
       setUI({
         conn: "trial",
-        overlay: null,
         fwGo: false,
         note: left ? `接続を切りました。未反映の変更 ${left} 件は画面に残っています。` : "",
       });
       void t.reset();
+      // Back where it began, with both ways to connect on offer
+      setReal(false);
     },
-    select(id: Selection) {
+    // `ready`: the next key pressed is assigned. Choosing by typing or with
+    // the arrow keys only moves the selection.
+    select(id: Selection, { ready = false, together = false } = {}) {
       const u = uiRef.current;
       if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
-      setUI({ sel: id, slot: "tap", capture: false, hint: "" });
+      if (typeof id === "number" && u.move) {
+        const { target, from, change } = u.move;
+        if (id === from) return setUI({ move: null, sel: id });
+        const d = sRef.current.draft;
+        const open = canOpen(d, target, id);
+        if (!open && (d.layers[0][id].again !== undefined || d.layers.some((row) => row[id].hold !== "None")))
+          return setUI({ hint: `「${keyName(d, id)}」には長押しの割り当てがあります。長押しが空いているキーを選んでください。` });
+        // What the keyboard would do in the end is what counts
+        const moved = moveOpener(d, target, from, id, change);
+        if (!open || !keepsLayers(d, moved, target, id))
+          return setUI({ hint: `「${keyName(d, id)}」に移すと、開けなくなるレイヤーがあります。別のキーを選んでください。` });
+        const once = openers(moved).some((o) => o.target === target && o.how === "next" && o.ids.join() === String(id));
+        return apply(
+          (n) => Object.assign(n, moved),
+          {
+            ...calm,
+            sel: change && from !== null ? from : id,
+            slot: u.slot === "out" ? "tap" : u.slot,
+            note: `${layerNames[target]} を開くキーを「${keyName(d, id)}」に移しました。${once ? "長押しすると、次の 1 打だけ開きます。" : ""}`,
+          },
+          true,
+        );
+      }
+      if (typeof id === "number" && u.linking && u.link) {
+        const has = u.link.keys.includes(id);
+        if (!has && u.link.keys.length >= 3) return setUI({ hint: "同時押しにできるのは 3 キーまでです。" });
+        return link(has ? u.link.keys.filter((k) => k !== id) : [...u.link.keys, id]);
+      }
+      if (together && typeof id === "number" && typeof u.sel === "number" && u.sel !== id) return link([u.sel, id]);
+      arm({ ...calm, sel: id, slot: "tap", step: 0, capture: ready && typeof id === "number" });
+    },
+    clear: () => arm({ ...calm, sel: null }),
+    // A panel of its own: the keyboard as a whole, or the tester
+    open(sel: "device" | "tester") {
+      arm({ ...calm, sel: uiRef.current.sel === sel ? null : sel });
+    },
+    slot(slot: Slot, p: Partial<UI> = {}) {
+      arm({ slot, capture: true, ...p });
+    },
+    linkFrom(id: number) {
+      if (sRef.current.draft.combos.every(Boolean)) return setUI({ hint: `同時押しは ${limits.combos} 個までです。使わないものを消してください。` });
+      arm({ ...calm, sel: "combo", slot: "out", link: { keys: [id], at: null }, linking: true });
+    },
+    combo(at: number) {
+      const c = sRef.current.draft.combos[at];
+      if (c) arm({ ...calm, sel: "combo", slot: "out", layer: c.layer, link: { keys: c.keys, at } });
+    },
+    removeCombo(at: number) {
+      const c = sRef.current.draft.combos[at];
+      if (c) apply((d) => putCombo(d, c, null), { ...calm, sel: null, note: "同時押しを消しました。" });
+    },
+    // Go to where an unwritten change was made
+    show(u: Unit) {
+      const slot = "slot" in u && typeof u.slot === "number" ? u.slot : -1;
+      const { draft } = sRef.current;
+      const uses = u.kind === "macro" ? macroAction(slot) : u.kind === "swap" ? draft.swaps[slot]?.key : null;
+      if (u.kind === "key") arm({ ...calm, layer: u.layer, sel: u.id, slot: "tap" });
+      else if (u.kind === "combo") draft.combos[slot] ? act.combo(slot) : act.clear();
+      else if (uses) {
+        const layer = draft.layers.findIndex((row) => row.some((b) => b.tap === uses));
+        if (layer >= 0) arm({ ...calm, layer, sel: draft.layers[layer].findIndex((b) => b.tap === uses), slot: u.kind === "macro" ? "step" : "tap" });
+      } else if (u.kind === "tri") arm({ ...calm, layer: 3, sel: null });
+      else if (u.kind === "feel") {
+        if (u.field === "comboMs" && draft.combos[0]) act.combo(0);
+        else arm({ ...calm, layer: 0, sel: 34, slot: "hold" });
+      } else if (u.kind === "mode" || u.kind === "power") arm({ ...calm, sel: "device" });
+      else arm({ ...calm, sel: u.kind === "dial" || u.kind === "drum" ? "dial" : "ball" });
     },
     layer(i: number) {
-      setUI({ layer: i, hint: "" });
+      const u = uiRef.current;
+      arm({ ...calm, layer: i, sel: u.sel === "combo" || u.sel === "tester" ? null : u.sel });
     },
     mode(m: Settings["mode"]) {
-      if (uiRef.current.conn === "none") startTrial();
-      edit((d) => {
-        d.mode = m;
-      });
+      apply((d) => (d.mode = m));
     },
+    // Give `v` to the slot that is active
     assign(v: string) {
       const u = uiRef.current;
+      const d = sRef.current.draft;
+      const done = { ...calm, link: u.link };
+      if (u.slot === "out") {
+        if (!u.link || u.link.keys.length < 2) return;
+        const { at } = u.link;
+        if (v === "None") return at === null ? undefined : act.removeCombo(at);
+        if (at === null && d.combos.every(Boolean)) return setUI({ hint: `同時押しは ${limits.combos} 個までです。`, capture: false });
+        const c = { layer: u.layer, keys: [...u.link.keys].sort((a, b) => a - b), out: v };
+        return apply((n) => putCombo(n, c, c), { ...done, link: { keys: c.keys, at } });
+      }
       if (typeof u.sel !== "number") return;
       const id = u.sel;
-      edit((d) => {
-        d.layers[u.layer][id][u.slot] = v;
-      });
-      setUI({
-        capture: u.advance && u.capture && id + 1 < keys.length,
-        sel: u.advance && id + 1 < keys.length ? id + 1 : id, note: "", hint: "",
-      });
+      const { tap } = d.layers[u.layer][id];
+      if (u.slot === "swap") {
+        const found = d.swaps.findIndex((w) => w?.key === tap && w.mod === u.swapMod);
+        const at = found < 0 ? d.swaps.findIndex((w) => !w) : found;
+        if (at < 0) return setUI({ hint: `キーの置き換えは ${limits.swaps} 個までです。`, capture: false });
+        return apply((n) => (n.swaps[at] = v === "None" ? null : { mod: u.swapMod, key: tap, out: v }), done);
+      }
+      if (u.slot === "step") {
+        if (!strokes(v)) return setUI({ hint: "手順には、文字・記号・ショートカットだけを入れられます。", capture: false });
+        if (macroSlot(tap) === null && freeMacro(d) < 0) return setUI({ hint: `手順を登録できるのは ${limits.macros} 個までです。`, capture: false });
+        const steps = macroSteps(d, tap);
+        const more = stepAt(steps, u.step) === steps.length;
+        return apply(
+          (n) => {
+            const b = n.layers[u.layer][id];
+            const at = macroSlot(b.tap) ?? freeMacro(n);
+            if (at < 0) return;
+            n.macros[at] = { steps: putStep(macroSteps(n, b.tap), u.step, v) };
+            b.tap = macroAction(at);
+          },
+          // Adding goes on until Esc; changing one step is a single key
+          { ...done, step: more ? steps.length + 1 : u.step, capture: more && u.capture },
+        );
+      }
+      const slot = u.slot;
+      const next = u.advance && id + 1 < keys.length;
+      apply(
+        (n) => {
+          const b = n.layers[u.layer][id];
+          if (v === "None" && (slot === "double" || slot === "again")) delete b[slot];
+          else b[slot] = v;
+        },
+        { ...done, capture: next && u.capture, sel: next ? id + 1 : id },
+      );
     },
-    revertDial() {
-      edit((d) => {
-        d.dial = { ...sRef.current.device.dial };
-      });
+    // Several strokes from one key. What it does now becomes the first step.
+    startSteps() {
+      const u = uiRef.current;
+      if (typeof u.sel !== "number") return;
+      arm({ slot: "step", step: 0, list: false });
+      const { tap } = sRef.current.draft.layers[u.layer][u.sel];
+      uiRef.current = { ...u, slot: "step", step: 0 };
+      if (strokes(tap)) act.assign(tap);
+      setUI({ capture: true });
     },
-    revertBall() {
-      edit((d) => {
-        d.pointer = { ...sRef.current.device.pointer };
-      });
+    // Choosing from the list keeps the modifiers that are switched on
+    pick(v: string) {
+      const kept = rec.current.kept;
+      const key = Object.hasOwn(hidUsage, v) ? v : unshifted[v];
+      act.assign(kept.length && key ? chord(key === v ? kept : [...kept, "Shift"], key) : v);
+    },
+    keepMod(m: Mod) {
+      const kept = rec.current.kept;
+      rec.current = { ...notRecording, kept: kept.includes(m) ? kept.filter((k) => k !== m) : [...kept, m] };
+      setUI({ rec: rec.current, capture: true });
+    },
+    modsOnly() {
+      const kept = rec.current.kept;
+      if (kept.length) act.assign(kept.length > 1 ? chord(kept, null) : kept[0]);
+    },
+    async profile(what: "selectProfile" | "pairProfile" | "clearProfile", i: number) {
+      try {
+        await t[what](i);
+        // Another computer answers the virtual keyboard after a moment
+        if (!real && t.snapshot().device.profiles[i].state === "ペアリング待ち")
+          setTimeout(() => demo.simulatePaired(["MacBook", "デスクトップ PC", "iPad"][i]), 2200 / speed);
+      } catch (e) {
+        setUI({ ioError: e instanceof Error ? e.message : "接続先を変更できませんでした。" });
+      }
+    },
+    reset(what: "dial" | "ball") {
+      const { dial, drum, pointer, scroll } = defaults();
+      edit((d) => Object.assign(d, what === "dial" ? { dial, drum } : { pointer, scroll }));
     },
     syncMode(mode: SyncMode) {
       store.set("mode", mode);
@@ -354,9 +684,13 @@ export function useStudio() {
       store.set("physical", on ? null : "off");
       setUI({ physical: on, hint: "" });
     },
-    fwStart() {
-      if (stage === "rollback" || stage === "done") void t.reset();
-      setUI({ fwGo: true });
+    async fwStart() {
+      try {
+        if (stage === "rollback" || stage === "done") await t.reset();
+        if (await t.prepare()) setUI({ fwGo: true });
+      } catch (e) {
+        setUI({ ioError: e instanceof Error ? e.message : "更新を始められませんでした。" });
+      }
     },
     fwCancel() {
       setUI({ fwGo: false });
@@ -364,9 +698,6 @@ export function useStudio() {
     },
     fwManual() {
       void t.advance();
-    },
-    chem(type: (typeof chemistries)[number]) {
-      backend.mock.simulate({ type });
     },
     exportFile() {
       const a = document.createElement("a");
@@ -378,20 +709,21 @@ export function useStudio() {
     },
   };
 
-  // Keyboard: capture, shortcuts, and choosing the key to edit by pressing it
+  // Keyboard: recording an assignment, the tester, shortcuts, and choosing
+  // the key to edit by pressing it
   useEffect(() => {
-    // Shortcuts must still pass through captureKey to clear a pending lone modifier.
-    function capture(e: KeyboardEvent | null) {
+    function capture(e: KeyboardEvent | null): "off" | "wait" | "taken" {
       const u = uiRef.current;
-      if (!u.capture || typeof u.sel !== "number") {
-        alone.current = null;
-        return false;
+      if (!u.capture) {
+        rec.current = { ...notRecording, kept: rec.current.kept };
+        return "off";
       }
       const c = captureKey(
         e
           ? {
               type: e.type === "keyup" ? "keyup" : "keydown",
               key: e.key,
+              code: e.code,
               keyCode: e.keyCode,
               isComposing: e.isComposing,
               repeat: e.repeat,
@@ -401,36 +733,53 @@ export function useStudio() {
               shiftKey: e.shiftKey,
             }
           : { type: "blur", key: "" },
-        alone.current,
+        rec.current,
+        sRef.current.draft.mode,
       );
-      alone.current = c.alone;
+      if (c.rec !== rec.current) setUI({ rec: c.rec });
+      rec.current = c.rec;
       if (c.kind === "cancel") {
         e?.preventDefault();
         setUI({ capture: false, hint: "" });
-      } else if (c.kind === "assign") {
-        e?.preventDefault();
-        if (actionSet.has(c.action)) act.assign(c.action);
-        else setUI({ hint: `「${c.action}」は割り当てられません。別のキーを押してください。` });
+        return "taken";
       }
+      if (c.kind === "assign") {
+        e?.preventDefault();
+        act.assign(c.action);
+        return "taken";
+      }
+      // Alt on its own would open the menu of a Windows browser
+      if (e?.key === "Alt") e.preventDefault();
+      if (e?.key === "Tab" && e.type === "keydown") setUI({ capture: false });
+      return "wait";
+    }
+    // The tester takes the keys Omnis has. Shortcuts stay with the browser.
+    function test(e: KeyboardEvent) {
+      if (uiRef.current.sel !== "tester") return false;
+      const pressing = focusKind() === "keyboard" && (e.key === " " || e.key === "Enter");
+      if (!tester.type(e, pressing || focusKind() === "text")) return false;
+      e.preventDefault();
       return true;
     }
     function onKeyUp(e: KeyboardEvent) {
-      capture(e);
+      if (!test(e)) capture(e);
     }
     // Switching windows (Cmd+Tab, Alt+Tab) releases the modifier elsewhere
     function onBlur() {
       capture(null);
+      tester.reset();
     }
     function onKey(e: KeyboardEvent) {
       const u = uiRef.current,
         st = sRef.current;
       if (e.defaultPrevented) return;
-      const capturing = capture(e);
-      if (e.isComposing || e.keyCode === 229) return;
+      if (test(e)) return;
+      const recording = capture(e);
+      if (recording === "taken" || e.isComposing || e.keyCode === 229) return;
       const mod = e.metaKey || e.ctrlKey;
       const typing = focusKind() === "text";
       const key = e.key.toLowerCase();
-      if (u.view === "keymap" && mod && !e.altKey) {
+      if (mod && !e.altKey) {
         if (key === "s" && !e.shiftKey) {
           e.preventDefault();
           if (st.attached && pending(st).length && !st.writing) dispatch({ type: "commit" });
@@ -439,50 +788,50 @@ export function useStudio() {
         if (key === "z" || (key === "y" && e.ctrlKey && !e.shiftKey)) {
           if (e.target instanceof HTMLInputElement && e.target.type === "text" && e.target.value) return;
           e.preventDefault();
-          act.history(e.shiftKey || key === "y" ? "redo" : "undo");
+          if (!u.fwGo) act.history(e.shiftKey || key === "y" ? "redo" : "undo");
           return;
         }
       }
-      if (capturing) return;
-      if (u.view === "keymap" && !u.overlay && ((mod && e.key.toLowerCase() === "k") || (!typing && e.key === "/"))) {
+      if (recording === "wait") return;
+      if (!u.fwGo && ((mod && key === "k") || (!typing && !mod && e.key === "/"))) {
         e.preventDefault();
-        const field = document.querySelector<HTMLInputElement>("#search");
-        if (field) field.select();
-        else {
-          setUI({ sel: u.lastKey, slot: "tap" });
-          requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#search")?.select());
-        }
+        // On the screen at once, so that the next key typed is part of the search
+        flushSync(() => {
+          if (typeof u.sel !== "number" && u.sel !== "combo") arm({ ...calm, sel: u.lastKey, slot: "tap", list: true });
+          else setUI({ list: true });
+        });
+        document.querySelector<HTMLInputElement>("#search")?.select();
         return;
       }
       if (e.key === "Escape") {
-        if (u.view === "firmware" && !u.overlay) return;
-        if (u.overlay) {
-          document.querySelector<HTMLButtonElement>(".device > button")?.focus();
-          setUI({ overlay: null });
-        } else setUI({ sel: null, hint: "", note: "", ioMsg: "" });
+        // One step back: a question, choosing on the canvas, the selection
+        if (u.guard) setUI({ guard: null });
+        else if (u.move) setUI({ move: null, hint: "" });
+        else if (u.linking && u.link?.at != null) setUI({ linking: false });
+        else if (!u.fwGo) arm({ ...calm, sel: null, note: "", ioMsg: "" });
         return;
       }
       const pick = pickKey(st.draft, e, {
-        enabled: u.physical && u.view === "keymap",
-        blocked: u.overlay !== null || u.capture,
+        enabled: u.physical && !u.fwGo,
+        blocked: u.guard !== null || u.linking || u.move !== null || u.sel === "tester",
         focus: focusKind(),
         layer: u.layer,
-        selected: u.sel,
+        selected: typeof u.sel === "number" ? u.sel : null,
       });
       if (pick.kind === "select") {
         e.preventDefault();
         if (u.conn === "none") startTrial("試用モードで開きました。実機には何も書き込みません。");
         const n = pick.matches.length;
-        setUI({
+        arm({
+          ...calm,
           sel: pick.id,
           slot: pick.side,
-          capture: false,
           hint: n > 1 ? `同じ割り当てが ${n} か所にあります（${pick.index + 1}/${n}）。もう一度押すと次へ移ります。` : "",
         });
       } else if (pick.kind === "missing") {
         setUI({
           hint: pick.elsewhere
-            ? `「${pick.action}」は 0${pick.elsewhere.layer + 1} ${layerNames[pick.elsewhere.layer].toUpperCase()} にあります。`
+            ? `「${pick.action}」は 0${pick.elsewhere.layer + 1} ${layerNames[pick.elsewhere.layer]} にあります。`
             : `「${pick.action}」はどのレイヤーにもありません。`,
         });
       }
@@ -497,7 +846,7 @@ export function useStudio() {
     };
   });
 
-  return { ui, s, snap, linked, supported, reduce, act };
+  return { ui, s, snap, real, joining, linked, supported, reduce, act, tester };
 }
 
 export type Studio = ReturnType<typeof useStudio>;
