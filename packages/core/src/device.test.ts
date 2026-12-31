@@ -408,6 +408,26 @@ describe("the Omnis interface after a silence (PR #24 review, Minor 3)", () => {
 });
 
 describe("losing the keyboard", () => {
+  it("connects by itself to one that was not there yet, when it is waited for", async () => {
+    const board = new FakeKeyboard();
+    board.permitted = true;
+    board.plugged = false;
+    const t = new WebOmnisTransport({ hid: board.hid }, { timeoutMs: 60 });
+    expect(await t.connect(false)).toBe(false);
+    board.plug();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.snapshot().device.link).toBe("未接続");
+    board.unplug();
+    t.expect();
+    board.plug();
+    await vi.waitFor(() => expect(t.snapshot().device.link).not.toBe("未接続"));
+    // Let go of, it is not opened again
+    await t.disconnect();
+    board.unplug();
+    board.plug();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(t.snapshot().device.link).toBe("未接続");
+  });
   it("ends the write that was running and connects again when it returns", async () => {
     const { board, t } = await open();
     board.fault = (r) => {

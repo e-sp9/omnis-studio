@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { defaults, initial, initialSync, sync, writesLive, type Snapshot, type SyncState } from "@omnis/core";
+import { defaults, initial, initialSync, pending, sync, writesLive, type Snapshot, type SyncState } from "@omnis/core";
 import { randomRun } from "../../../../packages/core/src/sync-random";
 import { Firmware } from "./Firmware";
 import { rollbackText, writeNotice } from "./text";
@@ -9,7 +9,7 @@ import type { Studio } from "./useStudio";
 vi.mock("../sources", () => ({ demo: {}, keyboard: {}, supported: () => true }));
 
 describe("pending edits in the footer", () => {
-  it("keeps the failure visible until the failed key is restored", () => {
+  it("keeps the failure visible until the failed key is restored on the keyboard", () => {
     let s = sync(initialSync(defaults()), { type: "attach", device: defaults() });
     const assign = (state: SyncState, id: number, tap: string) => {
       const draft = structuredClone(state.draft);
@@ -21,9 +21,14 @@ describe("pending edits in the footer", () => {
     expect(writeNotice(s, "saved")).toBe("timeout");
     expect(writeNotice(s, "saved", true)).toBe("timeout");
     s = assign(s, 2, "Del");
+    // Back on screen, but the keyboard may have Tab
     s = assign(s, 1, "W");
-    expect(writeNotice(s, "")).toContain("変更を反映");
-    expect(writeNotice(sync(s, { type: "discard" }), "")).toBe("");
+    expect(writeNotice(s, "")).toBe("timeout");
+    s = sync(s, { type: "discard" });
+    expect(writeNotice(s, "")).toBe("");
+    expect(writeNotice(sync(s, { type: "failed", id: s.writing!.id, reason: "timeout" }), "")).toBe("timeout");
+    s = sync(s, { type: "written", id: s.writing!.id, at: 1 });
+    expect([writeNotice(s, ""), pending(s)]).toEqual(["", []]);
   });
   it("matches live writing across 4,000 sequences", () => {
     for (let seed = 1; seed <= 4000; seed++) {

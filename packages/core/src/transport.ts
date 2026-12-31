@@ -128,7 +128,9 @@ export interface OmnisTransport {
   subscribe(cb: () => void): () => void;
   snapshot(): Snapshot;
   read(): Promise<Settings>;
-  write(s: Settings): Promise<void>;
+  // `reread`: a write before this one did not end well, so what the keyboard
+  // holds has to be read first
+  write(s: Settings, reread?: boolean): Promise<void>;
   // Bluetooth destinations, 0 to 2
   selectProfile(i: number): Promise<void>;
   pairProfile(i: number): Promise<void>;

@@ -214,7 +214,9 @@ export class Keyboard {
     return via === 9 && vial === 6;
   }
 
-  async load(hint?: Settings): Promise<Held> {
+  // `cut`: a write was cut off, so RMK's settings are read as well. The ones
+  // behind the guard can be half changed while its own record is not.
+  async load(hint?: Settings, cut = false): Promise<Held> {
     const keymap = await this.keymap();
     const morse: number[][] = [];
     for (let i = 0; i < limits.multi; i++) morse.push(await this.entry(0x01, i));
@@ -225,11 +227,15 @@ export class Keyboard {
     const records = {} as Record<BlockName, Uint8Array>;
     for (const [name, data] of Object.entries(encodeBlocks(defaults())) as [BlockName, Uint8Array][])
       records[name] = await this.record(blocks[name], data.length);
+    let settings: Settings;
     try {
-      return { settings: decompile({ keymap, morse, combos, macros, comboMs, holdMs }, decodeBlocks(records), hint), morse };
+      settings = decompile({ keymap, morse, combos, macros, comboMs, holdMs }, decodeBlocks(records), hint);
     } catch {
       throw Error(UNREADABLE);
     }
+    const behavior: Compiled["behavior"] = [];
+    if (cut) for (const [id] of compile(settings).behavior) behavior.push([id, await this.behavior(id)]);
+    return { settings, morse, keymap, ...(cut && { behavior }) };
   }
 
   // Sends what differs, in an order that never leaves a key pointing at
@@ -240,6 +246,16 @@ export class Keyboard {
     const next = compile(settings, from.morse);
     if (next.problems.length) throw Error(next.problems[0]);
     const now = compile(from.settings, from.morse);
+    // The Morse slots its keys really have: after a write that was cut off
+    // they cannot be told from the entries
+    const { keymap } = from;
+    if (keymap) {
+      now.keymap = now.keymap.map((row, layer) => row.map((code, id) => (code >> 8 === 0x57 ? keymap[layer][id] : code)));
+      now.combos = now.combos.map((entry, i) => entry.map((code, n) => {
+        const c = from.settings.combos[i];
+        return c && n < c.keys.length ? now.keymap[c.layer][c.keys[n]] : code;
+      }));
+    }
     if (!equal(now.macros, next.macros)) await this.setMacros(next.macros);
     const morse = [...from.morse];
     for (const [i, entry] of next.morse.entries())
@@ -254,7 +270,7 @@ export class Keyboard {
     for (const [layer, row] of next.keymap.entries())
       for (const [id, code] of row.entries()) if (code !== now.keymap[layer][id]) await this.setKey(layer, id, code);
     for (const [i, entry] of next.combos.entries()) if (!equal(entry, combos[i])) await this.setEntry(0x03, i, entry);
-    await this.setBehavior(now.behavior, next.behavior);
+    await this.setBehavior(from.behavior ?? now.behavior, next.behavior);
     const [before, after] = [encodeBlocks(from.settings), encodeBlocks(settings)];
     for (const name of Object.keys(after) as BlockName[]) if (!equal(before[name], after[name])) await this.setBlock(name, after[name]);
     return { settings, morse };
@@ -266,5 +282,6 @@ export class Keyboard {
     for (const [id, v] of changed) same([v], [await this.behavior(id)]);
   }
 }
-// The settings a keyboard holds, and its Morse entries slot by slot
-export type Held = { settings: Settings; morse: number[][] };
+// The settings a keyboard holds, and its Morse entries slot by slot. Straight
+// from reading it, also the keycodes and RMK's settings as they are there.
+export type Held = { settings: Settings; morse: number[][] } & Partial<Pick<Compiled, "keymap" | "behavior">>;

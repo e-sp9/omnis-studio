@@ -10,10 +10,11 @@ import {
 import { flushSync } from "react-dom";
 import {
   anchors,
-  basis,
   canOpen,
   captureKey,
   chord,
+  comboAt,
+  cut,
   defaults,
   diff,
   freeMacro,
@@ -46,6 +47,7 @@ import {
   updateBlock,
   unshifted,
   writing,
+  type Combo,
   type FocusKind,
   type Mod,
   type Recording,
@@ -75,8 +77,9 @@ export type UI = {
   // Position in the macro, or its length to add one
   step: number;
   swapMod: Mod;
-  // The keys of the combo shown; `at` is null until it has a result
-  link: { keys: number[]; at: number | null } | null;
+  // The keys of the combo shown, and its number, null until it has a result.
+  // (`of`: the keys it still has, while others are chosen for it)
+  link: { keys: number[]; at: number | null; of?: number[] } | null;
   // Clicks on the canvas choose keys for the combo, or a new way into a layer
   linking: boolean;
   // (`from`: the key that opens it now, if one key does)
@@ -163,7 +166,7 @@ function initialSyncState() {
   if (text) {
     const r = restoreDraft(text);
     if (r.ok) {
-      s = sync(s, { type: "restore", origin: r.saved.origin, draft: r.saved.draft });
+      s = sync(s, { type: "restore", ...r.saved });
       restored = `前回の未反映の変更 ${r.count} 件を復元しました。`;
     } else {
       store.set("draft", null);
@@ -195,13 +198,22 @@ export function slotValue(d: Settings, u: Pick<UI, "sel" | "slot" | "layer" | "s
   return b[u.slot] ?? "None";
 }
 // The screen keeps places in the settings: a step, a combo. An undo, a discard
-// or another keyboard can take away what was there, so they are looked up in
-// the settings of the moment, and a place that is gone is one to add at.
+// or another keyboard can take away what was there or give its number to
+// something else, so they are looked up in the settings of the moment, a combo
+// by its keys, and a place that is gone is one to add at.
 export function placed(ui: UI, d: Settings): UI {
   const tap = typeof ui.sel === "number" ? d.layers[ui.layer][ui.sel].tap : "None";
   const step = ui.slot === "step" ? stepAt(macroSteps(d, tap), ui.step) : ui.step;
-  const link = ui.link && ui.link.at !== null && !d.combos[ui.link.at] ? { ...ui.link, at: null } : ui.link;
+  const found = ui.link ? comboAt(d, { layer: ui.layer, keys: ui.link.of ?? ui.link.keys }) : -1;
+  const at = found < 0 ? null : found;
+  const link = ui.link && ui.link.at !== at ? { ...ui.link, at } : ui.link;
   return step === ui.step && link === ui.link ? ui : { ...ui, step, link };
+}
+// `next` in place of the combo that `c` says, or in the first free slot
+function putCombo(d: Settings, c: Pick<Combo, "layer" | "keys">, next: Combo | null) {
+  const at = comboAt(d, c);
+  const slot = at < 0 && next ? d.combos.indexOf(null) : at;
+  if (slot >= 0) d.combos[slot] = next;
 }
 // What a macro step can press: one stroke, not a layer or another macro
 export const strokes = (a: string) =>
@@ -252,12 +264,24 @@ export function useStudio() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ui.theme === "dark" ? "#141414" : "#f7f7f5");
   }, [ui.theme]);
 
+  // Keep unwritten edits across a reload. What is saved already (restored
+  // on opening, or saved by another tab) is not saved again, so opening a
+  // second tab does not look like a change to the first. This comes before the
+  // write is run: the page may go away at any moment of it, and what it takes
+  // along has to be known by then.
+  useEffect(() => {
+    const more = cut(s);
+    if (!sameDraft(store.get("draft"), s.device, s.draft, more)) store.set("draft", saveDraft(s.device, s.draft, new Date(), more));
+    // This tab's changes are the saved ones again
+    if (uiRef.current.otherTab) setUI({ otherTab: false });
+  }, [s.device, s.draft, s.base, s.tried, s.writing]);
+
   // Run the write the reducer asked for, then report the result
   useEffect(() => {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x) => t.write(x), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
+    void runWrite(w, (x, reread) => t.write(x, reread), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
     return () => {
       live = false;
     };
@@ -299,23 +323,13 @@ export function useStudio() {
     setUI({ conn: "trial", note: "", ioError: s.refused.reason });
   }, [s.refused]);
 
-  // Keep unwritten edits across a reload. What is saved already (restored
-  // on opening, or saved by another tab) is not saved again, so opening a
-  // second tab does not look like a change to the first.
-  useEffect(() => {
-    const from = basis(s);
-    if (!sameDraft(store.get("draft"), from, s.draft)) store.set("draft", saveDraft(from, s.draft));
-    // This tab's changes are the saved ones again
-    if (uiRef.current.otherTab) setUI({ otherTab: false });
-  }, [s.device, s.draft, s.shaken]);
-
   // Another tab saved different unwritten edits; the last tab to save wins,
   // so say so instead of letting one tab silently replace the other
   useEffect(() => {
     const on = (e: StorageEvent) => {
       if (e.key !== KEY + "draft") return;
       const st = sRef.current;
-      const differs = pending(st).length > 0 && !sameDraft(e.newValue, basis(st), st.draft);
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft, cut(st));
       if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
@@ -391,13 +405,24 @@ export function useStudio() {
       if (!boot.restored) startTrial();
       return;
     }
-    // The keyboard of the last visit, if it is there
+    // The keyboard of the last visit, if it is there. When a write to it was
+    // cut off, only that keyboard can say what is missing on it: wait for it,
+    // as after a cable that came out, and do not go on with the demo.
     const again = store.get("real") && !qs.get("demo") && canConnect();
-    void (async () => (again && (await connect("real", false))) || connect("demo", false))();
+    const waits = Object.keys(cut(boot.s)).length > 0;
+    void (async () => {
+      if (again && (await connect("real", false))) return;
+      if (!again || !waits) return connect("demo", false);
+      keyboard.expect();
+      setReal(true);
+      setUI({ conn: "device", note: `${boot.restored}左手をつなぎ直すと、続きから使えます。` });
+    })();
   }, [boot, startTrial, connect]);
 
   // Every edit made on screen comes through here. Closing the last way into
   // a layer is asked about first; a macro nothing plays any more goes away.
+  // An answer can take a while, so `change` finds what it is about in the
+  // settings it is given: numbers seen before may belong to something else.
   function apply(change: Change, then: Partial<UI> = {}, sure = false) {
     const before = sRef.current.draft;
     const next = structuredClone(before);
@@ -420,11 +445,12 @@ export function useStudio() {
   function link(ids: number[]) {
     const u = uiRef.current;
     const d = sRef.current.draft;
-    const same = d.combos.findIndex((c) => c && c.layer === u.layer && c.keys.length === ids.length && ids.every((id) => c.keys.includes(id)));
+    const same = comboAt(d, { layer: u.layer, keys: ids });
     if (same >= 0) return act.combo(same);
     const at = u.link?.at ?? null;
-    if (at !== null && ids.length > 1) apply((n) => (n.combos[at]!.keys = [...ids].sort((a, b) => a - b)));
-    arm({ sel: "combo", slot: "out", link: { keys: ids, at }, linking: ids.length < 2, capture: ids.length > 1 && at === null });
+    const was = at === null ? null : d.combos[at];
+    if (was && ids.length > 1) apply((n) => putCombo(n, was, { ...was, keys: [...ids].sort((a, b) => a - b) }));
+    arm({ sel: "combo", slot: "out", link: { keys: ids, at, ...(was && ids.length < 2 && { of: was.keys }) }, linking: ids.length < 2, capture: ids.length > 1 && !was });
   }
   function arm(p: Partial<UI>) {
     rec.current = notRecording;
@@ -534,7 +560,8 @@ export function useStudio() {
       if (c) arm({ ...calm, sel: "combo", slot: "out", layer: c.layer, link: { keys: c.keys, at } });
     },
     removeCombo(at: number) {
-      apply((d) => (d.combos[at] = null), { ...calm, sel: null, note: "同時押しを消しました。" });
+      const c = sRef.current.draft.combos[at];
+      if (c) apply((d) => putCombo(d, c, null), { ...calm, sel: null, note: "同時押しを消しました。" });
     },
     // Go to where an unwritten change was made
     show(u: Unit) {
@@ -567,11 +594,11 @@ export function useStudio() {
       const done = { ...calm, link: u.link };
       if (u.slot === "out") {
         if (!u.link || u.link.keys.length < 2) return;
-        const at = u.link.at ?? d.combos.findIndex((c) => !c);
-        if (v === "None") return u.link.at === null ? undefined : act.removeCombo(at);
-        if (at < 0) return setUI({ hint: `同時押しは ${limits.combos} 個までです。`, capture: false });
-        const keys = [...u.link.keys].sort((a, b) => a - b);
-        return apply((n) => (n.combos[at] = { layer: u.layer, keys, out: v }), { ...done, link: { keys, at } });
+        const { at } = u.link;
+        if (v === "None") return at === null ? undefined : act.removeCombo(at);
+        if (at === null && d.combos.every(Boolean)) return setUI({ hint: `同時押しは ${limits.combos} 個までです。`, capture: false });
+        const c = { layer: u.layer, keys: [...u.link.keys].sort((a, b) => a - b), out: v };
+        return apply((n) => putCombo(n, c, c), { ...done, link: { keys: c.keys, at } });
       }
       if (typeof u.sel !== "number") return;
       const id = u.sel;
@@ -584,14 +611,16 @@ export function useStudio() {
       }
       if (u.slot === "step") {
         if (!strokes(v)) return setUI({ hint: "手順には、文字・記号・ショートカットだけを入れられます。", capture: false });
-        const at = macroSlot(tap) ?? freeMacro(d);
-        if (at < 0) return setUI({ hint: `手順を登録できるのは ${limits.macros} 個までです。`, capture: false });
+        if (macroSlot(tap) === null && freeMacro(d) < 0) return setUI({ hint: `手順を登録できるのは ${limits.macros} 個までです。`, capture: false });
         const steps = macroSteps(d, tap);
         const more = stepAt(steps, u.step) === steps.length;
         return apply(
           (n) => {
-            n.macros[at] = { steps: putStep(steps, u.step, v) };
-            n.layers[u.layer][id].tap = macroAction(at);
+            const b = n.layers[u.layer][id];
+            const at = macroSlot(b.tap) ?? freeMacro(n);
+            if (at < 0) return;
+            n.macros[at] = { steps: putStep(macroSteps(n, b.tap), u.step, v) };
+            b.tap = macroAction(at);
           },
           // Adding goes on until Esc; changing one step is a single key
           { ...done, step: more ? steps.length + 1 : u.step, capture: more && u.capture },

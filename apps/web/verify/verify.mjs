@@ -23,7 +23,7 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { closeUp, connections, cornerPicking, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
+import { closeUp, comboRenumbered, connections, cornerPicking, discardAfterTimeout, edit, fileErrors, firmware, importSettings, liveRules, longest, macroSteps, oldFiles, onceOpener, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester } from "./scenarios.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -343,6 +343,16 @@ try {
       await open(page, "3d");
       await sharedPlaces(page, core);
     });
+    for (const [name, scenario] of Object.entries({
+      "an open combo whose number changed when it was connected again": comboRenumbered,
+      "the page loaded again in the middle of a write": reloadedMidWrite,
+      "all taken back after a write that timed out": discardAfterTimeout,
+    }))
+      await check(`a real keyboard: ${name}`, {}, async (page) => {
+        await page.addInitScript({ content: board });
+        await open(page, "3d");
+        await scenario(page, core);
+      });
     await check("macro steps after an undo and up to the limit", {}, async (page) => {
       await open(page, "3d", "?fast=1&demo=trial");
       await macroSteps(page);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { defaults, initial, initialSync, macroAction, macroSteps, notRecording, putStep, type Settings, type Step } from "@omnis/core";
+import { defaults, initial, initialSync, macroAction, macroSteps, notRecording, putStep, sync, type Settings, type Step } from "@omnis/core";
 import { ComboPanel, KeyPanel } from "./KeyPanel";
 import type { Studio, UI } from "./useStudio";
 
@@ -54,6 +54,41 @@ describe("the step being edited, after an undo (PR #24 review, Major 1)", () => 
     const u = placed(ui({ sel: "combo", slot: "out", link }), s);
     expect(u.link).toEqual({ keys: [13, 16], at: null });
     expect(() => renderToStaticMarkup(<ComboPanel st={studio(s, u)} />)).not.toThrow();
+  });
+});
+
+describe("the combo being edited, after its number changed (PR #24 review, round 3, Major 1)", () => {
+  const [W, E, S, D] = [1, 2, 11, 12];
+  const combo = (keys: number[], out: string, layer = 0) => ({ layer, keys, out });
+  const shown = (s: Settings, p: Partial<UI>) => placed(ui({ sel: "combo", slot: "out", ...p }), s).link;
+  it("is the one with these keys, whatever the keyboard has in its old place", () => {
+    // W + E, made while the cable was out. The keyboard comes back with S + D
+    // in the same place.
+    const [draft, device] = [defaults(), defaults()];
+    draft.combos[1] = combo([W, E], "Esc");
+    device.combos[1] = combo([S, D], "Tab");
+    let s = sync(initialSync(defaults()), { type: "edit", draft });
+    const link = { keys: [W, E], at: 1 };
+    expect(shown(s.draft, { link })).toBe(link);
+    s = sync(s, { type: "attach", device });
+    expect(s.draft.combos.slice(1, 3)).toEqual([device.combos[1], draft.combos[1]]);
+    expect(shown(s.draft, { link })).toEqual({ keys: [W, E], at: 2 });
+    // It is not there at all: not the other one, but one to make
+    expect(shown(device, { link })).toEqual({ keys: [W, E], at: null });
+    const html = renderToStaticMarkup(<ComboPanel st={studio(device, placed(ui({ sel: "combo", slot: "out", link }), device))} />);
+    expect(html).not.toContain("この同時押しを消す");
+    // The same keys on another layer are another combo
+    device.combos[1] = combo([W, E], "Tab", 1);
+    expect(shown(device, { link })?.at).toBeNull();
+    // One that was still to be made, and is on the keyboard already
+    expect(shown(device, { layer: 1, link: { keys: [E, W], at: null } })?.at).toBe(1);
+  });
+  it("is the one whose keys are being chosen anew", () => {
+    const s = defaults();
+    s.combos[2] = combo([W, E], "Esc");
+    // E was taken out on the drawing, and nothing has taken its place yet
+    expect(shown(s, { link: { keys: [W], at: 1, of: [W, E] } })?.at).toBe(2);
+    expect(shown(defaults(), { link: { keys: [W], at: 1, of: [W, E] } })?.at).toBeNull();
   });
 });
 

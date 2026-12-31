@@ -552,6 +552,152 @@ export async function sharedPlaces(page, core) {
   await holds(page, core, want);
 }
 
+// The demo gives way to `window.board`, which holds `s`
+const real = (page) => page.locator(".device").filter({ hasText: "接続中" }).filter({ hasNotText: "デモ" }).waitFor();
+async function joinWith(page, s) {
+  await page.evaluate((x) => window.board.load(x), s);
+  await page.locator(".device").click();
+  await joinBoard(page);
+  await real(page);
+  await saved(page);
+}
+const write = (page) => page.locator(".commit .primary").click();
+const like = (s, f) => {
+  const next = structuredClone(s);
+  f(next);
+  return next;
+};
+// F becomes X, which takes F + J off the keyboard for a moment
+const forX = (core) => like(core.defaults(), (s) => (s.layers[0][13].tap = "X"));
+
+// PR #24 review, round 3, Major 1: W + E, made while the cable was out, stays
+// open; the keyboard comes back with S + D in the same place, so W + E gets
+// another number. The one on screen is the one that is changed and deleted.
+export async function comboRenumbered(page, core) {
+  await joinWith(page, core.defaults());
+  await page.evaluate(() => window.board.unplug());
+  await status(page, "Omnis との接続が切れました");
+  await key(page, 1).click();
+  await key(page, 2).click({ modifiers: ["Shift"] });
+  await list(page);
+  await palette(page, "Esc").click();
+  const theirs = like(core.defaults(), (s) => (s.combos[1] = { layer: 0, keys: [11, 12], out: "Tab" }));
+  await page.evaluate((s) => {
+    window.board.load(s);
+    window.board.plug();
+  }, theirs);
+  await real(page);
+  await pending(page, 1);
+  await write(page);
+  await saved(page);
+  const both = (out) => like(theirs, (s) => (s.combos[2] = { layer: 0, keys: [1, 2], out }));
+  await holds(page, core, both("Esc"));
+  await page.locator(".pair[aria-label='W ＋ E を同時に押す']").waitFor();
+  await list(page);
+  await palette(page, "Backspace").click();
+  await saved(page);
+  await holds(page, core, both("Bksp"));
+  await button(page, "この同時押しを消す").click();
+  await saved(page);
+  await holds(page, core, theirs);
+}
+
+// Major 2: the page is loaded again while a report is on its way, before the
+// write has timed out. What the write took along comes back with the next one.
+export async function reloadedMidWrite(page, core) {
+  const cutOff = async (want, op, after, out = false) => {
+    await upload(page, core.settingsFile(want));
+    await page.locator(".commit .primary").waitFor();
+    await page.evaluate(
+      ({ op, after, out }) => {
+        let seen = 0;
+        sessionStorage.setItem("permitted", "yes");
+        if (out) sessionStorage.setItem("unplugged", "yes");
+        window.board.fault = (r) => {
+          if (r[0] !== op || seen++ < after) return;
+          sessionStorage.setItem("shown", document.querySelector(".commit").textContent);
+          location.reload();
+          return "lost";
+        };
+      },
+      { op, after, out },
+    );
+    const again = page.waitForEvent("load");
+    await write(page);
+    await again;
+    assert.match(await page.evaluate(() => sessionStorage.getItem("shown")), /反映しています/);
+    if (out) return;
+    // Found again without asking, as the cut left it
+    await real(page);
+    await page.locator(".commit .primary").waitFor();
+    return page.evaluate(() => ({ combo: window.board.combos[0], macros: [...window.board.macros] }));
+  };
+  const want = forX(core);
+  await joinWith(page, core.defaults());
+  assert.deepEqual((await cutOff(want, 0x05, 0)).combo, [0, 0, 0, 0, 0]);
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+
+  // 34 bytes of steps in front of another macro, cut after the first 26
+  const other = like(want, (s) => {
+    s.macros[1] = { steps: [{ press: "X" }] };
+    s.layers[0][31].tap = core.macroAction(1);
+  });
+  await upload(page, core.settingsFile(other));
+  await write(page);
+  await saved(page);
+  const long = like(other, (s) => {
+    s.macros[0] = { steps: [...[..."ABCDE"].map((k) => ({ press: `Primary+${k}` })), { press: "F" }, { press: "G" }, { wait: 100 }, { press: "H" }] };
+    s.layers[0][39].tap = core.macroAction(0);
+  });
+  assert.equal((await cutOff(long, 0x0f, 1)).macros.slice(26).some(Boolean), false);
+  await write(page);
+  await saved(page);
+  await holds(page, core, long);
+
+  // F back again, with the cable out as well: it waits for the keyboard, not
+  // for the demo's, which has never lost F + J
+  const back = like(long, (s) => (s.layers[0][13].tap = "F"));
+  await cutOff(back, 0x05, 0, true);
+  await page.locator(".device").filter({ hasText: "未接続" }).waitFor();
+  await status(page, "左手をつなぎ直すと、続きから使えます");
+  await legendIs(page, 13, "F");
+  await page.evaluate(() => window.board.plug());
+  await real(page);
+  await pending(page, 2);
+  await write(page);
+  await saved(page);
+  await holds(page, core, back);
+}
+
+// Major 3: a write timed out, and all is taken back. That is done only when
+// the keyboard has it, and can be tried again until then.
+export async function discardAfterTimeout(page, core) {
+  const back = async () => {
+    await page.locator(".commit summary").click();
+    await page.locator(".commit .revert").click();
+  };
+  await joinWith(page, core.defaults());
+  await upload(page, core.settingsFile(forX(core)));
+  await page.evaluate(() => (window.board.fault = (r) => (r[0] === 0x05 ? "lost" : undefined)));
+  await write(page);
+  await status(page, "時間切れ");
+  assert.deepEqual(await page.evaluate(() => window.board.combos[0]), [0, 0, 0, 0, 0]);
+  // Not a word from the keyboard: nothing is claimed
+  await page.evaluate(() => (window.board.fault = () => "lost"));
+  await back();
+  await page.locator(".commit").getByText("反映しています").waitFor();
+  await status(page, "時間切れ");
+  await pending(page, 1);
+  await legendIs(page, 13, "F");
+  assert.equal(await page.locator(".commit").getByText("反映済み").count(), 0);
+  await page.evaluate(() => (window.board.fault = null));
+  await back();
+  await saved(page);
+  await holds(page, core, core.defaults());
+}
+
 // Steps of the macro bar after an undo, and as many as there can be
 export async function macroSteps(page) {
   const steps = async () => JSON.parse(await download(page)).macros?.[0]?.steps ?? null;

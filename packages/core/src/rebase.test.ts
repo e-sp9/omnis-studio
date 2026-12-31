@@ -174,7 +174,7 @@ describe("what a write that was cut off takes along", () => {
   });
   it("is nothing but the change itself for any other key", () => {
     const s = change((d) => (d.layers[0][5].tap = "Esc"), device);
-    expect(diff(atRisk(device, s, [{ kind: "key", layer: 0, id: 5 }]), device)).toEqual([]);
+    expect(diff(atRisk(device, s, s), device)).toEqual([]);
     expect(compile(s).problems).toEqual([]);
   });
 });

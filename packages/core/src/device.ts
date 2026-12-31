@@ -37,6 +37,8 @@ export class WebOmnisTransport implements OmnisTransport {
   private listeners = new Set<() => void>();
   private link: Link | null = null;
   private chosen: HidPort | null = null;
+  // Any this page may use is opened once it is plugged in (see `expect`)
+  private expected = false;
   // What the keyboard is known to hold; null after a write that did not end well
   private held: Held | null = null;
   private last: Promise<unknown> = Promise.resolve();
@@ -59,7 +61,7 @@ export class WebOmnisTransport implements OmnisTransport {
     api.hid?.addEventListener("disconnect", ({ device }) => this.link?.ports.includes(device) && this.lost());
     api.hid?.addEventListener("connect", ({ device }) => {
       // Plugged in again, or back after an update
-      if (this.chosen && !this.link && sameDevice(device, this.chosen)) void this.again();
+      if (!this.link && (this.expected || (this.chosen && sameDevice(device, this.chosen)))) void this.again();
     });
   }
   snapshot = () => this.state;
@@ -90,6 +92,10 @@ export class WebOmnisTransport implements OmnisTransport {
     await this.queue(() => this.open(found));
     return true;
   }
+  // It was not there: open it by itself when it is, like one that went away
+  expect() {
+    this.expected = true;
+  }
   private known = async () => ((await this.api.hid?.getDevices()) ?? []).filter(isOmnis);
   // The two interfaces of one keyboard arrive one after the other
   private async again() {
@@ -115,6 +121,7 @@ export class WebOmnisTransport implements OmnisTransport {
       });
       this.link = link;
       this.chosen = vial;
+      this.expected = false;
       if (!(await keyboard.greets())) throw Error(text.unready);
       const info = await keyboard.info();
       if (info.protocol !== PROTOCOL || info.layers !== LAYERS || info.rows !== ROWS || info.cols !== COLS) throw Error(text.unready);
@@ -172,6 +179,7 @@ export class WebOmnisTransport implements OmnisTransport {
   }
   async disconnect() {
     this.chosen = null;
+    this.expected = false;
     if (this.link) this.lost();
   }
 
@@ -186,15 +194,16 @@ export class WebOmnisTransport implements OmnisTransport {
     this.online();
     return structuredClone(this.state.settings);
   }
-  write(settings: Settings) {
+  write(settings: Settings, reread = false) {
     return this.queue(() => {
       this.idle();
+      if (reread) this.held = null;
       return this.store(settings);
     });
   }
   private async store(settings: Settings) {
     const keyboard = this.online();
-    const from = this.held ?? (await keyboard.load(this.state.settings));
+    const from = this.held ?? (await keyboard.load(this.state.settings, true));
     // Until it ends well nobody knows how far it got
     this.held = null;
     this.held = await keyboard.save(from, settings);

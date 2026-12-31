@@ -139,11 +139,9 @@ export function DevicePanel({ st }: { st: Studio }) {
           </summary>
           <Toggle text="変更をすぐに反映する" on={s.mode === "live"} set={(on) => act.syncMode(on ? "live" : "batch")} />
           <Toggle text="打ったキーを図で選ぶ" on={ui.physical} set={act.physical} />
-          {(linked || !real) && (
-            <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked ? () => void act.disconnect() : act.connect}>
-              {!linked ? "デモ機を接続" : real ? "Omnis との接続を解除" : "デモ機の接続を解除"}
-            </button>
-          )}
+          <button className="capture" disabled={ui.fwGo || !!s.writing} onClick={linked || real ? () => void act.disconnect() : act.connect}>
+            {real ? "Omnis との接続を解除" : linked ? "デモ機の接続を解除" : "デモ機を接続"}
+          </button>
           <a href="/licenses/omnis-rev0.txt" target="_blank" rel="noreferrer">
             3D model © e-sp9 · CC BY-NC-SA 4.0
           </a>

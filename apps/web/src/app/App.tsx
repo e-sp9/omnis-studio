@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { battery, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
+import { battery, onKeyboard, pending, sampleRelease, settingsSchema, unitKey, writesLive } from "@omnis/core";
 import { Dots, layerKind, layerNames } from "@omnis/ui";
 import { useStudio, type Studio } from "./useStudio";
 import { changeText, unsupported, writeNotice } from "./text";
@@ -240,7 +240,7 @@ function Footer({ st }: { st: Studio }) {
                     if (menu.current) menu.current.open = false;
                   }}
                 >
-                  {changeText(u, s.device, s.draft)}
+                  {changeText(u, onKeyboard(s, u), s.draft)}
                 </button>
               ))}
               <button className="revert" onClick={() => act.dispatch({ type: "discard" })}>

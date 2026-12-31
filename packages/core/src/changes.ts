@@ -1,7 +1,8 @@
 import { macroAction, macroSlot } from "./actions";
 import { keys } from "./layout";
 import { mapActions, playedSlots, slotsIn } from "./macros";
-import { limits, type Binding, type Combo, type Settings, type Swap } from "./settings";
+import { limits, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
+import { compile } from "./vial";
 
 // The smallest pieces a write is made of. Everything one key does travels
 // together, and so does the way the trackball faces (its angle and which axes
@@ -106,6 +107,16 @@ export function differs(a: Settings, b: Settings, u: Unit): boolean {
 export const diff = (a: Settings, b: Settings) =>
   a === b ? [] : allUnits.filter((u) => differs(a, b, u));
 
+// What is still to be sent: units that differ on screen, and those of `tried`,
+// what a write that did not end well was sending. The keyboard may hold either.
+export const unsent = (device: Settings, draft: Settings, tried?: Settings | null) =>
+  allUnits.filter((u) => differs(device, draft, u) || (!!tried && differs(device, tried, u)));
+
+// A combo by its layer and keys: its number changes when edits meet another
+// keyboard. -1 when there is none.
+const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
+export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && pressed(x) === pressed(c));
+
 // `to` with one unit taken from `from`. Settings are never changed in place,
 // so everything else can be shared.
 export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
@@ -199,14 +210,16 @@ export function rebase(origin: Settings, draft: Settings, onto: Settings): Setti
         return own(b);
       }),
     ),
-    combos: listed("combo", origin.combos, draft.combos, onto.combos, (c) => `${c.layer}:${[...c.keys].sort()}`, "同時押し"),
+    combos: listed("combo", origin.combos, draft.combos, onto.combos, pressed, "同時押し"),
     swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, (w) => `${w.mod}:${w.key}`, "キーの置き換え"),
   };
   // Played by what was not changed
   const kept = playedSlots(next);
   const macros = [...onto.macros];
+  // Taken away here: also there, or the beginning a write that was cut off left
+  const begins = (m: Macro, whole: Macro | null) => m.steps.every((step, i) => same(step, whole?.steps[i]));
   for (const [i, m] of draft.macros.entries())
-    if (!m && moved(i) && !kept.has(i) && same(onto.macros[i], origin.macros[i])) macros[i] = null;
+    if (!m && moved(i) && !kept.has(i) && onto.macros[i] && begins(onto.macros[i], origin.macros[i])) macros[i] = null;
   const place = new Map<number, number>();
   for (const i of wanted) if (!kept.has(i) || (!moved(i) && same(onto.macros[i], draft.macros[i]))) place.set(i, i);
   for (const i of wanted) {
@@ -230,20 +243,32 @@ export function rebase(origin: Settings, draft: Settings, onto: Settings): Setti
   };
 }
 
-// What a write of these units also rewrites on the keyboard, and may leave
-// missing when it is cut off: all macros are one buffer, a combo is kept by
-// the keycodes of its keys, and the mode is in every keycode. `from` without
-// what `draft` still has of that, so that it counts as an edit to bring back.
-export function atRisk(from: Settings, draft: Settings, units: readonly Unit[]): Settings {
-  if (!units.length) return from;
-  const all = units.some((u) => u.kind === "mode");
-  const typed = (c: Combo) => units.some((u) => u.kind === "key" && u.layer === c.layer && c.keys.includes(u.id));
-  const without = <T>(was: (T | null)[], now: (T | null)[], gone: (v: T) => boolean) =>
-    was.map((v, i) => (v && gone(v) && same(v, now[i]) ? null : v));
-  const steps = all || units.some((u) => u.kind === "macro");
+// What a key is on the keyboard, wherever its Morse entry is
+const codes = (s: Settings) => {
+  const { keymap, morse } = compile(s);
+  return keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? morse[code & 255].join() : String(code))));
+};
+// `from`, what the keyboard held, once a write to `tried` was cut off: without
+// what `draft` has that the write may have taken along, so that it counts as
+// an edit to bring back. All macros are one buffer, a combo is kept by the
+// keycodes of its keys and is taken out while they change, and a new mode or
+// long press time gives other keys new codes as well. What was sent and set
+// back on screen since counts too.
+export function atRisk(from: Settings, draft: Settings, tried: Settings | null): Settings {
+  const sent = tried ? diff(from, tried) : [];
+  if (!tried || !sent.length) return from;
+  const next = sent.filter((u) => !differs(from, draft, u)).reduce((s, u) => applyUnit(s, tried, u), from);
+  const all = from.mode !== tried.mode;
+  const steps = all || sent.some((u) => u.kind === "macro");
+  const [was, now] = [codes(from), codes(tried)];
+  const moved = (layer: number, id: number) => was[layer][id] !== now[layer][id] || differs(from, tried, { kind: "key", layer, id });
+  const without = <T>(list: T[], shown: T[], empty: T, gone: (v: T, i: number) => boolean) =>
+    list.map((v, i) => (gone(v, i) && same(v, shown[i]) ? empty : v));
   return {
-    ...from,
-    macros: without(from.macros, draft.macros, () => steps),
-    combos: without(from.combos, draft.combos, (c) => all || typed(c)),
+    ...next,
+    layers: next.layers.map((row, layer) => without(row, draft.layers[layer], { tap: "None", hold: "None" }, (_, id) => moved(layer, id))),
+    macros: without(next.macros, draft.macros, null, () => steps),
+    combos: without(next.combos, draft.combos, null, (c) => all || !!c?.keys.some((id) => moved(c.layer, id))),
+    swaps: without(next.swaps, draft.swaps, null, () => all),
   };
 }
