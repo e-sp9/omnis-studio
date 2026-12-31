@@ -14,5 +14,5 @@ export const detail = (right: boolean): Pose => ({
 export const TIGHT = 860;
 // Below this, one hand at a time (the same width as in studio.css)
 export const PHONE = 684;
-export const tightOverview: Pose = { ...overview, pitch: 34, spread: 4 };
+export const tightOverview: Pose = { ...overview, pitch: 36, spread: 3 };
 export const tightProfile: Pose = { ...profile, pitch: 39, spread: 0 };
