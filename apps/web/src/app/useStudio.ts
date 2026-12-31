@@ -61,6 +61,7 @@ import {
 import { keyName, layerNames, legend, type CaseColor, type Selection } from "@omnis/ui";
 import { demo, keyboards, supported as ways, type Way } from "../sources";
 import { focusKind, presses, watchFocus } from "./focus";
+import { stillPassed } from "./holds";
 import { follow, position, useTester } from "./useTester";
 
 export type Conn = "none" | "trial" | "device";
@@ -222,6 +223,8 @@ export const strokes = (a: string) =>
   Object.hasOwn(hidUsage, a) || Object.hasOwn(unshifted, a) || !!parseChord(a)?.key || ["Lang", "Toggle", "Left", "Middle", "Right"].includes(a);
 
 const registered = "この組み合わせは登録済みです。";
+// The combo a layer has already of the keys chosen for a new one, or -1
+export const registeredAt = (d: Settings, layer: number, keys: readonly number[]) => (keys.length > 1 ? comboAt(d, { layer, keys: [...keys] }) : -1);
 // The way the keyboard was connected on an earlier visit
 const lastWay = (): Way | null => {
   const way = store.get("real");
@@ -285,13 +288,12 @@ export function useStudio() {
     if (!real) demo.simulatePress(testing ? { layer: 0, down: [] } : { layer: play.layer, down: play.down });
   }, [real, testing, play]);
   const held = !busy && !testing && focusKind() !== "text" ? live : null;
-  // A layer that is chosen while keys are held stays, until the next press.
-  // (The keys that were down then, and still are)
+  // The keys that were down when a layer was chosen, and still are
   const [passed, setPassed] = useState<readonly number[] | null>(null);
   useEffect(() => {
     const stop = t.subscribeLive(() => {
-      const { layer, down } = t.live();
-      setPassed((was) => (!was || !layer || down.some((id) => !was.includes(id)) ? null : down));
+      const now = t.live();
+      setPassed((was) => stillPassed(was, now));
     });
     return () => {
       stop();
@@ -751,7 +753,7 @@ export function useStudio() {
       // The keys chosen for a new combo may be meant for another layer, unless
       // that one has a combo of them
       if (u.sel === "combo" && u.link?.at === null) {
-        const same = u.link.keys.length > 1 ? comboAt(sRef.current.draft, { layer: i, keys: u.link.keys }) : -1;
+        const same = registeredAt(sRef.current.draft, i, u.link.keys);
         if (same < 0) return arm({ layer: i, peek: null });
         act.combo(same);
         return setUI({ hint: registered });

@@ -6,6 +6,7 @@ import type { Params, Target } from "../model/renderer";
 import type { Studio } from "./useStudio";
 import { Icon } from "./Marks";
 import { SEEN } from "./bridges";
+import { holding } from "./holds";
 import { Overlay } from "./Overlay";
 import { Hud } from "./Tester";
 const views = [
@@ -171,9 +172,9 @@ export function Stage({ st }: { st: Studio }) {
     setBack(null);
     select(id, options);
   };
-  // Keys that open a layer, held down here as they would be on the keyboard,
-  // each by the pointer that holds it
-  const presses = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; target: number; open: boolean }>());
+  // Keys that open a layer, held down here
+  const fingers = useRef<ReturnType<typeof holding>>(null!);
+  fingers.current ??= holding((peek) => act.set({ peek }));
   // The last one was held: then the click that follows chooses nothing
   const long = useRef(false);
   // The layer on screen is the one something is being chosen for
@@ -184,27 +185,16 @@ export function Stage({ st }: { st: Studio }) {
     const b = d.layers[0][id];
     const target = layerOf(b.hold) || layerOf(b.tap);
     letGo(pointer);
-    if (!target || layer !== 0 || stays) return;
-    const open = () => {
-      if (staying.current) return;
-      press.open = true;
-      act.set({ peek: target });
-    };
-    const press = { timer: setTimeout(open, d.feel.holdMs), target, open: false };
-    presses.current.set(pointer, press);
+    if (target && layer === 0 && !stays) fingers.current.down(pointer, target, d.feel.holdMs, () => !staying.current);
   };
   const letGo = (pointer: number) => {
-    const press = presses.current.get(pointer);
-    if (!press) return;
-    clearTimeout(press.timer);
-    presses.current.delete(pointer);
-    if (!press.open) return;
-    long.current = true;
-    act.set({ peek: [...presses.current.values()].find((p) => p.open)?.target ?? null });
+    if (fingers.current.up(pointer)) long.current = true;
   };
   // Its end is not always told: not when the window loses the focus or is
   // hidden, and not to a drawing that is gone
-  const letGoAll = () => [...presses.current.keys()].forEach(letGo);
+  const letGoAll = () => {
+    if (fingers.current.none()) long.current = true;
+  };
   useEffect(() => {
     const hidden = () => document.hidden && letGoAll();
     window.addEventListener("blur", letGoAll);

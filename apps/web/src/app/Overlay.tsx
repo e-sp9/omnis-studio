@@ -3,6 +3,7 @@ import { anchors, canOpen, keys, openers } from "@omnis/core";
 import { capLines, comboText, cut, keyName, layerNames, legend, triLink } from "@omnis/ui";
 import { bridges, close, readDrawing, type Box, type Spots } from "./bridges";
 import { profileKeys } from "./Device";
+import { whileHeld } from "./holds";
 import type { Studio } from "./useStudio";
 
 type Link = {
@@ -109,19 +110,15 @@ export function Overlay({ st, area, follow, pressed }: { st: Studio; area: RefOb
     letGo.current?.();
     // While a key is recorded or chosen, the layer it is for stays
     if (!stays) act.set({ peek: target });
-    const types = ["pointerup", "pointercancel", "blur", "visibilitychange"];
-    const up = (e: Event) => {
-      // Another finger
-      if (e instanceof PointerEvent && e.pointerId !== pointer) return;
+    const stop = whileHeld(window, pointer, (e) => {
       off();
       if (e.type === "pointerup" && e.timeStamp - since < PAUSE) act.layer(target);
-    };
+    });
     const off = () => {
-      for (const type of types) window.removeEventListener(type, up);
+      stop();
       letGo.current = null;
       act.set({ peek: null });
     };
-    for (const type of types) window.addEventListener(type, up);
     letGo.current = off;
   };
   return (

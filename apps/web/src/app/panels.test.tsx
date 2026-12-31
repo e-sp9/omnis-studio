@@ -14,6 +14,7 @@ import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
 vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
+const { registeredAt } = await import("./useStudio");
 
 function studio(draft: Settings, ui: Partial<Studio["ui"]> = {}): Studio {
   return {
@@ -184,6 +185,19 @@ describe("choosing other keys for a combo", () => {
       expect(html).toMatch(/<button aria-pressed="true">選び終わる<\/button>/);
       expect(html).not.toContain("やめる</button>");
     }
+  });
+});
+
+describe("keys chosen for a new combo, on another layer", () => {
+  it("lead to the combo that layer has of them, in any order, and to no other", () => {
+    const d = defaults();
+    d.combos[2] = { layer: 1, keys: [16, 17], out: "Esc" };
+    expect(registeredAt(d, 1, [17, 16])).toBe(2);
+    // Free on the other layers, and with other keys
+    expect(registeredAt(d, 0, [16, 17])).toBe(-1);
+    expect(registeredAt(d, 1, [16, 17, 18])).toBe(-1);
+    // One key is no combo yet
+    expect(registeredAt(d, 1, [16])).toBe(-1);
   });
 });
 
