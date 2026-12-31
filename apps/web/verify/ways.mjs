@@ -1,5 +1,5 @@
 // The ways to a keyboard, and what was cut off on one of them (the review of
-// PR #26, round 1). `window.board` is the keyboard of keyboard.mjs, and
+// PR #26, rounds 1 and 2). `window.board` is the keyboard of keyboard.mjs, and
 // `window.other` a second one that looks the same.
 import assert from "node:assert/strict";
 import { button, forX, holds, key, layer, legendIs, like, more, pending, press, real, saved, shows, status, upload, write } from "./scenarios.mjs";
@@ -44,6 +44,15 @@ async function cutOff(page, core) {
   await away(page);
   assert.deepEqual(await board(page, () => ((window.board.fault = null), window.board.combos[0])), [0, 0, 0, 0, 0]);
 }
+// The other one was asked for all it holds, and let go of again.
+// (`waitForFunction` takes a promise for a yes, whatever comes of it.)
+async function lookedAt(page) {
+  const done = () => board(page, async () => window.other.log.length > 40 && !(await window.other.hid.getDevices()).some((p) => p.opened));
+  for (let left = 200; !(await done()); left--) {
+    assert.ok(left, "the other keyboard is still being looked at");
+    await page.waitForTimeout(50);
+  }
+}
 // The page is loaded again, and finds the keyboard as `starts` says
 async function visit(page, starts, without = "") {
   await board(page, ({ starts, without }) => {
@@ -76,8 +85,7 @@ export async function anotherKeyboard(page, core, way) {
   }, theirs);
   await joinOver(page, way);
   await board(page, () => window.other.plug());
-  // It is looked at, and let go of again
-  await page.waitForFunction(async () => window.other.log.length > 40 && !(await window.other.hid.getDevices()).some((p) => p.opened));
+  await lookedAt(page);
   await page.waitForTimeout(300);
   await badge(page, "無線");
   const mine = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
@@ -99,6 +107,208 @@ export async function anotherKeyboard(page, core, way) {
   await saved(page);
   await holds(page, core, like(theirs, (s) => (s.layers[0][3].tap = "Y")), "other");
   await holds(page, core, mine);
+}
+
+// W and E are other ones on the second keyboard, or on the first one by now
+const changed = (core) => like(core.defaults(), (s) => ([s.layers[0][1].tap, s.layers[0][2].tap] = ["Kana", "Eisu"]));
+const kept = (page) => board(page, () => localStorage.getItem("omnis-studio:draft"));
+
+// Round 2, Blocker 1: what the keyboard on the air holds was changed over
+// another connection. The one that is plugged in holds what the first one held
+// before that, so only asking both of them again tells them apart.
+export async function changedMeanwhile(page, core, way) {
+  await joinOver(page, way);
+  await saved(page);
+  // (With WebHID, the way over the air is looked at for a cable first)
+  await page.waitForTimeout(300);
+  await board(page, (s) => {
+    window.board.load(s);
+    window.board.log = [];
+    window.other.permitted = true;
+    window.other.plug();
+  }, changed(core));
+  await lookedAt(page);
+  await page.waitForTimeout(300);
+  await badge(page, "無線");
+  assert.ok(await board(page, () => window.board.log.some((r) => r[0] === 0x12)));
+  await key(page, 0).click();
+  await press(page, "x");
+  await saved(page);
+  const mine = like(changed(core), (s) => (s.layers[0][0].tap = "X"));
+  await holds(page, core, mine);
+  await holds(page, core, core.defaults(), "other");
+  // Its own cable takes over, and the screen shows what it holds by now
+  await board(page, () => window.board.plug());
+  await badge(page, "USB");
+  await legendIs(page, 1, "かな");
+  await saved(page);
+  await holds(page, core, mine);
+}
+
+// Round 2, Major 1: a write is cut off, and another keyboard is there before the
+// first one is back. It is let go of, and what is left stays for the first one:
+// on the air again or on its cable, also after the page was loaded again.
+export async function anotherMeanwhile(page, core, way) {
+  const starts = { paired: false, plugged: false, hidden: way === "bluetooth" };
+  const second = { holds: changed(core), permitted: true, plugged: true };
+  const waits = async (left) => {
+    await lookedAt(page);
+    await page.waitForTimeout(300);
+    await away(page);
+    await legendIs(page, 1, "W");
+    await legendIs(page, 13, "X");
+    assert.equal(await kept(page), left);
+  };
+  await joinOver(page, way);
+  await cutOff(page, core);
+  const left = await kept(page);
+  assert.deepEqual(Object.keys(JSON.parse(left)).sort(), ["draft", "format", "origin", "savedAt", "tried"]);
+  await board(page, (s) => {
+    window.other.load(s);
+    window.other.permitted = true;
+    window.other.plug();
+  }, changed(core));
+  await waits(left);
+  await board(page, () => {
+    window.other.unplug();
+    window.board.comeBack();
+  });
+  await real(page);
+  await badge(page, "無線");
+  await complete(page, core);
+  await holds(page, core, changed(core), "other");
+
+  // The page is loaded again, and the other one is there from the start
+  await upload(page, core.settingsFile(core.defaults()));
+  await write(page);
+  await saved(page);
+  await cutOff(page, core);
+  await board(page, (x) => sessionStorage.setItem("other", JSON.stringify(x)), second);
+  await visit(page, starts);
+  await waits(await kept(page));
+  assert.ok("tried" in JSON.parse(await kept(page)));
+  // On its cable this time, with the other one still in
+  await board(page, () => window.board.plug());
+  await real(page);
+  await badge(page, "USB");
+  await complete(page, core);
+  await holds(page, core, changed(core), "other");
+}
+
+// Round 2, Major 1: the other one is chosen from the list. Nothing is given up
+// before that was agreed to.
+export async function anotherChosen(page, core, look) {
+  const asks = async () => {
+    await join(page, "hid");
+    await page.locator(".joining").getByText("別の Omnis のようです").waitFor();
+    await page.locator(".joining").getByText("書き込みの残り 1 件は、この画面に残しています").waitFor();
+    assert.equal(await board(page, async () => (await window.other.hid.getDevices()).some((p) => p.opened)), false);
+    assert.ok("tried" in JSON.parse(await kept(page)));
+  };
+  await joinOver(page, "hid");
+  await cutOff(page, core);
+  await board(page, (s) => {
+    window.board.chooser = "cancel";
+    window.other.load(s);
+    window.other.plugged = true;
+    window.other.chooser = "omnis";
+  }, changed(core));
+  await asks();
+  await look("another");
+  await button(page, "つながずに戻る").click();
+  await page.locator(".joining").getByText("接続が切れています").waitFor();
+  await away(page);
+  // The first one, changed on another screen meanwhile: only the person can say
+  // that it is the same
+  const mine = like(core.defaults(), (s) => (s.layers[0][3].tap = "Y"));
+  await board(page, (s) => {
+    window.other.unplug();
+    window.other.permitted = false;
+    window.other.chooser = "cancel";
+    window.board.chooser = "omnis";
+    const combo = window.board.combos[0];
+    window.board.load(s);
+    window.board.combos[0] = combo;
+    window.board.comeBack();
+  }, mine);
+  await page.waitForTimeout(600);
+  await away(page);
+  await join(page, "hid");
+  await button(page, "同じ Omnis として続ける").click();
+  await real(page);
+  await legendIs(page, 3, "Y");
+  await pending(page, 2);
+  await write(page);
+  await saved(page);
+  await holds(page, core, like(mine, (s) => (s.layers[0][13].tap = "X")));
+
+  // And the other one after all
+  await board(page, () => {
+    window.board.chooser = "cancel";
+    window.other.plugged = true;
+    window.other.chooser = "omnis";
+  });
+  await upload(page, core.settingsFile(core.defaults()));
+  await write(page);
+  await saved(page);
+  await cutOff(page, core);
+  await asks();
+  await button(page, "残りを消してつなぐ").click();
+  await real(page);
+  await badge(page, "USB");
+  await legendIs(page, 1, "かな");
+  await legendIs(page, 13, "F");
+  await saved(page);
+  assert.equal(await kept(page), null);
+  await holds(page, core, changed(core), "other");
+  assert.deepEqual(await board(page, () => window.board.combos[0]), [0, 0, 0, 0, 0]);
+}
+
+// Round 2, Major 2: let go of while the browser has not yet said which keyboards
+// there are. When it says so in the end, nothing is connected any more.
+export async function listComesLate(page, core) {
+  const gatt = () => board(page, async () => [(await window.list())[0].gatt.connected, window.board.tries]);
+  await joinOver(page, "bluetooth");
+  await cutOff(page, core);
+  for (const wait of [500, null]) {
+    // Looked for, as after opening the page
+    await board(page, () => localStorage.setItem("omnis-studio:real", "bluetooth"));
+    await visit(page, { paired: false, plugged: false, hidden: true });
+    await status(page, "左手をそばに戻すと、続きから使えます");
+    await opened(page);
+    await page.locator(".inspector .more", { hasText: "この画面の設定" }).locator("summary").click();
+    // It is back, and the question that follows the connection gets its answer
+    // half a second later, or (`null`) only when it was let go of
+    await board(page, (wait) => {
+      const { bluetooth } = window.board;
+      window.list = bluetooth.getDevices;
+      const said = new Promise((done) => (window.answer = done));
+      bluetooth.getDevices = async () => {
+        const list = await window.list();
+        if (!list[0].gatt.connected) return list;
+        window.asked = true;
+        await (wait ? new Promise((done) => setTimeout(done, wait)) : said);
+        window.answered = true;
+        return list;
+      };
+      window.board.comeBack();
+    }, wait);
+    await page.waitForFunction(() => window.asked);
+    await button(page, "Omnis との接続を解除").click();
+    await page.locator(".joining").getByText("書き込みの続きがあります").waitFor();
+    const [connected, tries] = await gatt();
+    assert.equal(connected, false);
+    await board(page, () => window.answer());
+    await page.waitForFunction(() => window.answered);
+    await page.waitForTimeout(2500);
+    assert.deepEqual(await gatt(), [false, tries]);
+    await away(page);
+  }
+  // Asked for, it is there again with all that is left
+  await board(page, () => (window.board.bluetooth.getDevices = window.list));
+  await join(page, "bluetooth");
+  await real(page);
+  await complete(page, core);
 }
 
 // The same keyboard gets its cable in the middle of several changes: those

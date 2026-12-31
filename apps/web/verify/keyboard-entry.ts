@@ -12,6 +12,9 @@ board.plugged = sessionStorage.getItem("unplugged") === null;
 Object.assign(board, JSON.parse(sessionStorage.getItem("starts") ?? "{}"));
 // A second one that looks the same, in a drawer until a check takes it out
 const other = Object.assign(new FakeKeyboard(), { plugged: false, chooser: "cancel" });
+const { holds, ...second } = JSON.parse(sessionStorage.getItem("other") ?? "{}");
+if (holds) other.load(holds);
+Object.assign(other, second);
 const kept = sessionStorage.getItem("board");
 if (kept) {
   const { macros, behavior, records, ...tables } = JSON.parse(kept);

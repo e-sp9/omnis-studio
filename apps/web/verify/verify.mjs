@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { anotherKeyboard, backInReach, cableAsked, cableInTheMiddle, failsLate, givesUp, heldOnTheKeyboard, letsGo, recovers } from "./ways.mjs";
+import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -310,6 +310,12 @@ try {
     "the cable is asked for, over Web Bluetooth": (page) => cableAsked(page, core, "bluetooth"),
     "keys held while it is connected and a layer is chosen": (page) => heldOnTheKeyboard(page),
     "a write that fails after it was given up on": (page) => failsLate(page, core),
+    "another one on a cable that holds what it held before, over WebHID": (page) => changedMeanwhile(page, core, "hid"),
+    "another one on a cable that holds what it held before, over Web Bluetooth": (page) => changedMeanwhile(page, core, "bluetooth"),
+    "another one is there while a write is cut off, over WebHID": (page) => anotherMeanwhile(page, core, "hid"),
+    "another one is there while a write is cut off, over Web Bluetooth": (page) => anotherMeanwhile(page, core, "bluetooth"),
+    "another one is chosen while a write is cut off": (page) => anotherChosen(page, core, (state) => inspect(page, state, 40)),
+    "let go of while the list of keyboards comes late": (page) => listComesLate(page, core),
   }))
     await check(`a real keyboard: ${name}`, {}, async (page) => {
       await page.addInitScript({ content: await fakeKeyboard() });
