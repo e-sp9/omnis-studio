@@ -82,6 +82,7 @@ export class Talk {
     this.number = collection(port, channel)?.outputReports?.[0]?.reportId ?? 0;
   }
   async open() {
+    if (this.gone) throw Error(GONE);
     if (!this.port.opened) await this.port.open();
     // Let go of while it was being opened
     if (this.gone) {
@@ -273,7 +274,8 @@ export class Keyboard {
     });
     const behavior: Compiled["behavior"] = [];
     if (cut) for (const [id] of compile(settings).behavior) behavior.push([id, await this.behavior(id)]);
-    return { settings, morse, keymap, twice, ...(cut && { behavior }) };
+    const print = JSON.stringify([keymap, morse, combos, [...macros], comboMs, holdMs, behavior, Object.entries(records).map(([name, d]) => [name, ...d])]);
+    return { settings, morse, keymap, twice, print, ...(cut && { behavior }) };
   }
 
   // Sends what differs, in an order that never leaves a key pointing at
@@ -323,5 +325,6 @@ export class Keyboard {
 }
 // The settings a keyboard holds, and its Morse entries slot by slot. Straight
 // from reading it, also the keycodes and RMK's settings as they are there, and
-// the combos it has a second time.
-export type Held = { settings: Settings; morse: number[][]; twice?: (number[] | null)[] } & Partial<Pick<Compiled, "keymap" | "behavior">>;
+// the combos it has a second time. `print`: all that was read, to the last byte,
+// also what Studio has no word for.
+export type Held = { settings: Settings; morse: number[][]; twice?: (number[] | null)[]; print?: string } & Partial<Pick<Compiled, "keymap" | "behavior">>;

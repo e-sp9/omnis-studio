@@ -1,11 +1,13 @@
 // Writes that were cut off, and what they took along on the keyboard (PR #24
 // review, round 3): the page goes away before it knows (Major 2), and the
-// change is taken back afterwards (Major 3).
+// change is taken back afterwards (Major 3). Wherever a write ends, the keyboard
+// it was for has to be known again, and no other one (PR #26 review, round 2).
 import { describe, expect, it } from "vitest";
 import {
-  basis, compile, cut, defaults, diff, initialSync, macroAction, onKeyboard, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, unitKey, WebOmnisTransport,
+  allUnits, applyUnit, basis, compile, cut, defaults, diff, differs, initialSync, isOwed, macroAction, onKeyboard, owed, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, unitKey, WebOmnisTransport,
   type Settings, type Step, type SyncState,
 } from "./index";
+import { everything } from "./everything";
 import { FakeKeyboard } from "./fake-keyboard";
 
 const [F, J] = [13, 16];
@@ -26,6 +28,8 @@ class Page {
     const page = new Page(new WebOmnisTransport({ hid: board.hid }, { timeoutMs: 150 }));
     const r = saved === null ? null : restoreDraft(saved);
     if (r) page.s = sync(page.s, { type: "restore", ...(r as { saved: { origin: Settings; draft: Settings } }).saved });
+    // Turned down if it is not taken for the one that was written to
+    page.t.owed = () => owed(page.s);
     await page.t.connect();
     page.do({ type: "attach", device: await page.t.read() });
     return page;
@@ -248,5 +252,53 @@ describe("a write cut off after any report", () => {
       going = done.every(Boolean);
     }
     expect(cuts).toBeGreaterThanOrEqual(ways.length * 4);
+  });
+});
+
+describe("the keyboard a write was cut off on (PR #26 review, round 2, Major 1)", () => {
+  // Everything about it is different from the defaults
+  const far = change((s) => {
+    s.mode = "Windows";
+    for (const row of s.layers) for (const b of row) Object.assign(b, b.tap === "F1" ? { tap: "F2", hold: "None" } : { tap: "F1", hold: "None" });
+    s.macros = s.macros.map(() => ({ steps: [{ press: "Esc" }] }));
+    s.combos = s.combos.map((_, i) => ({ layer: 3, keys: [i, i + 10], out: "Del" }));
+    s.swaps = s.swaps.map(() => ({ mod: "Alt", key: "Tab", out: "Del" }));
+    s.dial = { normal: s.dial.shift, shift: s.dial.nav, nav: s.dial.normal };
+    s.pointer = { ...s.pointer, cos: 0, gain: s.pointer.gain + 1, autoClickMs: s.pointer.autoClickMs + 100 };
+  }, everything());
+  // What it may hold other than before, for a write from `from` to `to`
+  const loose = (from: Settings, to: Settings | null) =>
+    allUnits.filter((u) => differs(from, far, u) && isOwed({ device: from, tried: to }, applyUnit(from, far, u))).map(unitKey);
+  it("is told apart from any other by a single thing the write was not at", () => {
+    const base = defaults();
+    expect(allUnits.filter((u) => !differs(base, far, u)).map(unitKey)).toEqual([]);
+    // Nothing was on its way: it holds what it held
+    expect(loose(base, null)).toEqual([]);
+    expect(isOwed({ device: base, tried: null }, defaults())).toBe(true);
+    expect(loose(base, X)).toEqual([`key:0:${F}`, "combo:0"]);
+    expect(loose(base, change((s) => (s.layers[0][0].tap = "X")))).toEqual(["key:0:0"]);
+    expect(loose(base, change((s) => (s.drum.glideMs = 700)))).toEqual(["drum:glideMs"]);
+    // All macros are one buffer, and a mode changes what is under many keys
+    expect(loose(other, long).filter((k) => !k.startsWith("macro:"))).toEqual(["key:0:39"]);
+    expect(loose(other, long).filter((k) => k.startsWith("macro:"))).toHaveLength(base.macros.length);
+    const mode = loose(base, change((s) => (s.mode = "Windows")));
+    expect(mode).toEqual(expect.arrayContaining(["mode", "combo:0", "swap:0"]));
+    for (const k of ["key:0:0", "tri", "drum:glideMs", "pointer:gain", "feel:holdMs", "power:sleepMin", "dial:nav"]) expect(mode).not.toContain(k);
+  });
+  it("is known by what is under a key, whatever that is called in another mode", () => {
+    // 0xE0 is Ctrl on a Mac, and Primary on Windows. The mode arrived, its key was not at stake.
+    const from = change((s) => (s.layers[0][0].tap = "Ctrl"));
+    const tried = change((s) => (s.mode = "Windows"), from);
+    const read = change((s) => (s.layers[0][0].tap = "Primary"), tried);
+    expect(isOwed({ device: from, tried }, read)).toBe(true);
+  });
+  it("is another one when a combo that was read as missing is there", () => {
+    const page = sync(initialSync(defaults()), { type: "restore", origin: change((s) => (s.combos[0] = null)), draft: X, base: defaults() });
+    expect(owed(page)).toEqual({ device: page.device, tried: null });
+    expect(isOwed(owed(page)!, defaults())).toBe(false);
+    expect(isOwed(owed(page)!, page.device)).toBe(true);
+    // Nothing left to bring back, nobody to wait for
+    expect(owed(initialSync(defaults()))).toBeNull();
+    expect(owed(sync(initialSync(defaults()), { type: "restore", origin: defaults(), draft: X }))).toBeNull();
   });
 });

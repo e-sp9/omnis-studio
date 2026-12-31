@@ -126,7 +126,8 @@ export interface OmnisTransport {
   // Has to come from a click: the browser asks which keyboard to use. False
   // when nothing was chosen. Without `ask`, only a keyboard this page was
   // allowed to use before. With `cable`, only one that answers over a cable.
-  connect(ask?: boolean, cable?: boolean): Promise<boolean>;
+  // With `any`, also another one than a write was cut off on (see device.ts).
+  connect(ask?: boolean, cable?: boolean, any?: boolean): Promise<boolean>;
   // Nothing brings it back but another `connect`
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;

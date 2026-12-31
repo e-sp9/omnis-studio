@@ -20,6 +20,7 @@ import {
   freeMacro,
   hidUsage,
   initialSync,
+  isOwed,
   keepsLayers,
   keys,
   layerOf,
@@ -32,6 +33,8 @@ import {
   moveOpener,
   notRecording,
   openers,
+  OtherKeyboard,
+  owed as owedBy,
   parseChord,
   pending,
   pickKey,
@@ -114,9 +117,12 @@ export type UI = {
   peek: number | null;
   // Keys to point out on the drawing
   mark: readonly number[];
+  // A write was cut off, and this way led to another keyboard. Which of them is
+  // meant, the person says.
+  other: { way: Way; cable: boolean } | null;
 };
 // Leaves every mode the canvas can be in
-const calm = { link: null, linking: false, move: null, guard: null, capture: false, rec: notRecording, hint: "", peek: null, mark: [] } satisfies Partial<UI>;
+const calm = { link: null, linking: false, move: null, guard: null, capture: false, rec: notRecording, hint: "", peek: null, mark: [], other: null } satisfies Partial<UI>;
 
 const KEY = "omnis-studio:";
 const store = {
@@ -272,6 +278,12 @@ export function useStudio() {
   // known only here, so the demo must not take its place.
   const virtual = useRef(store.get("virtual") !== null);
   const owes = () => !virtual.current && isCutOff(sRef.current);
+  // No other one takes its place without a word (see device.ts). Once the person
+  // has said so, what is left is given up as soon as another one is there.
+  useEffect(() => {
+    for (const k of Object.values(keyboards)) k.owed = () => (owes() ? owedBy(sRef.current) : null);
+  }, []);
+  const givenUp = useRef(false);
   const owed = !real && !s.attached && !virtual.current && isCutOff(s);
   const supported = ui.browser === "auto" ? ways : { hid: ui.browser === "ok", bluetooth: ui.browser === "ok" };
 
@@ -368,7 +380,7 @@ export function useStudio() {
   // its way, that is read first, and what is not written yet waits on top of it.
   useEffect(() => {
     if (!linked || !s.attached || joined.current === snap.session) return;
-    if (!s.writing && !s.tried && !diff(s.device, snap.settings).length) joined.current = snap.session;
+    if (!givenUp.current && !s.writing && !s.tried && !diff(s.device, snap.settings).length) joined.current = snap.session;
     else {
       moved.current = true;
       dispatch({ type: "detach" });
@@ -385,12 +397,16 @@ export function useStudio() {
       if (!live) return;
       joined.current = session;
       const mine = sRef.current.draft;
-      const left = moved.current ? pending(sync(sRef.current, { type: "attach", device })).length : 0;
+      const rest = givenUp.current && owes() ? owedBy(sRef.current) : null;
+      const anew = rest !== null && !isOwed(rest, device);
+      givenUp.current = false;
+      const left = moved.current && !anew ? pending(sync(sRef.current, { type: "attach", device })).length : 0;
       moved.current = false;
+      if (anew) dispatch({ type: "reset", settings: device });
       dispatch({ type: "attach", device });
       if (left) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
       if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
-      setUI({ lampAt: Date.now() });
+      setUI({ lampAt: Date.now(), other: null });
     });
     return () => {
       live = false;
@@ -458,9 +474,10 @@ export function useStudio() {
   }, []);
 
   // Has to come from a click for a real keyboard, unless it may be used
-  // already (`ask`: false). `cable`: over the cable and no other way. False
-  // when it is not there.
-  const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false) => {
+  // already (`ask`: false). `cable`: over the cable and no other way. `any`:
+  // also another keyboard than the one a write was cut off on. False when it is
+  // not there.
+  const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false, any = false) => {
     if (to === "demo" && owes()) {
       setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、書き込みの続きから使えます。` });
       return false;
@@ -470,9 +487,11 @@ export function useStudio() {
     // Opening the page connects by itself, and may have something to say
     if (ask) setUI({ ioError: "" });
     try {
-      if (!(await next.connect(ask, cable))) return false;
+      if (!(await next.connect(ask, cable, any))) return false;
     } catch (e) {
-      setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
+      if (to === "demo" || !(e instanceof OtherKeyboard)) setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
+      // What is left stays as it is until the person has said what to do
+      else if (ask) arm({ ...calm, sel: "device", other: { way: to, cable } });
       return false;
     } finally {
       setJoining(false);
@@ -622,6 +641,16 @@ export function useStudio() {
       else void connect(real ?? "demo");
     },
     connectReal: (way: Way, cable = false) => void connect(way, true, cable),
+    // The one that was not the one waited for, after all. `same`: it is that
+    // one, with settings that were changed elsewhere, so what is left is for it.
+    // Otherwise that is given up, but not before the other one is connected.
+    async takeOther(same: boolean) {
+      const { other } = uiRef.current;
+      if (!other) return;
+      givenUp.current = !same;
+      setUI({ other: null });
+      if (!(await connect(other.way, true, other.cable, true))) givenUp.current = false;
+    },
     // The demo in place of a keyboard that a write was cut off for. Nobody can
     // say afterwards what is missing on it, so this is asked for twice.
     giveUp() {

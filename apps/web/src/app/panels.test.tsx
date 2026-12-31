@@ -131,6 +131,16 @@ describe("the way to the keyboard on the desk", () => {
     expect(none).toContain("パソコンの Chrome か Edge で開いてください");
     expect(none).not.toContain("デモはこのまま使えます");
   });
+  it("asks which keyboard is meant when it is not the one a write was cut off on, and says what each answer costs", () => {
+    const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false } }), joining: false, owed: true, ...gone } as Studio;
+    const html = renderToStaticMarkup(<DevicePanel st={st} />);
+    expect(html).toContain("別の Omnis のようです");
+    expect(html).toContain("この Omnis には何も書き込んでいません。書き込みの残り 0 件は、この画面に残しています");
+    // In this order: nothing happens, nothing is lost, the rest is lost
+    expect(html).toMatch(/>つながずに戻る<\/button>.*>同じ Omnis として続ける<\/button>.*残りをこの画面から消します.*>残りを消してつなぐ<\/button>/);
+    expect(html).not.toMatch(/お手元の Omnis をつなぐ<\/button>|いまはデモです/);
+    expect(words(html)).not.toMatch(inside);
+  });
   it("shows nothing of the demo with a real keyboard, and makes up no level for a hand out of reach", () => {
     const html = panel({ real: "hid", snap: { ...latest, device: { ...latest.device, right: 0 } } });
     expect(html).not.toMatch(/デモ|仮想/);

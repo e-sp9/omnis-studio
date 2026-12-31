@@ -46,8 +46,9 @@ type Changed = Parameters<HidApi["addEventListener"]>[1];
 // What a browser may do on its own with the keyboard over Bluetooth
 export type Air = HidApi & {
   // Looks for it until `rest`, when it is in use, or `stop`. WebHID says by
-  // itself when a device is there; here somebody has to go and see.
-  seek(): Promise<void>;
+  // itself when a device is there; here somebody has to go and see. One that
+  // `skip` says of is left alone.
+  seek(skip?: (port: HidPort) => boolean): Promise<void>;
   rest(): void;
   // Whether it can be found without the list of the browser
   finds(): boolean;
@@ -65,7 +66,18 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
   const attempts = new Map<GattDevice, Promise<void>>();
   // The one in use, or in use until it went out of reach: no other is looked for
   let used: GattDevice | null = null;
-  let search: object | null = null;
+  // One more each time it is let go of. Whatever waits for the browser takes
+  // the number along, and asks for it first when it goes on: in another one it
+  // connects nothing, listens to nothing and calls nobody.
+  let epoch = 0;
+  const gone = () => Error("The keyboard was let go of.");
+  const still = (ticket: number) => {
+    if (ticket !== epoch) throw gone();
+  };
+  // Whether one is looked for now, and the number of that search: one that was
+  // ended does not go on when the next one starts
+  let seeking = false;
+  let searches = 0;
 
   const open = (device: GattDevice) => !!known.get(device)?.some((p) => p.opened);
   // The computer keeps its own connection, for typing
@@ -75,16 +87,18 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
   }
   // The browser may wait for a device that is not there for as long as it
   // likes, and is there after all when nobody waits any more
-  function reach(device: GattDevice): Promise<void> {
+  function reach(device: GattDevice, ticket: number): Promise<void> {
+    if (ticket !== epoch) return Promise.reject(gone());
     wanted.add(device);
     if (device.gatt!.connected) return Promise.resolve();
     const going = attempts.get(device);
     if (going) return going;
     let timer: ReturnType<typeof setTimeout>;
     const made = device.gatt!.connect().then(() => {
-      if (wanted.has(device)) return;
-      device.gatt!.disconnect();
-      throw Error("The keyboard was let go of.");
+      // (Unless it is asked for again since: then this is that connection, too)
+      if (!wanted.has(device)) device.gatt!.disconnect();
+      still(ticket);
+      if (!wanted.has(device)) throw gone();
     });
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(Error("The keyboard is out of reach.")), reachMs);
@@ -141,19 +155,29 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
       opened: false,
       collections: [filter],
       async open() {
+        const ticket = epoch;
+        let own: GattCharacteristic | null = null;
         try {
           await turn(async () => {
-            await reach(device);
+            await reach(device, ticket);
+            still(ticket);
             quiet();
-            characteristic = await (await device.gatt!.getPrimaryService(TUNNEL.service)).getCharacteristic(uuid);
-            characteristic.addEventListener("characteristicvaluechanged", arrived);
-            await characteristic.startNotifications();
+            const service = await device.gatt!.getPrimaryService(TUNNEL.service);
+            still(ticket);
+            const found = await service.getCharacteristic(uuid);
+            still(ticket);
+            characteristic = own = found;
+            found.addEventListener("characteristicvaluechanged", arrived);
+            await found.startNotifications();
           });
-          if (!wanted.has(device)) throw Error("The keyboard was let go of.");
+          still(ticket);
+          if (!wanted.has(device)) throw gone();
           Object.assign(this, { opened: true });
         } catch (e) {
-          quiet();
-          if (!open(device)) release(device);
+          // `stop` has closed the device already, which may be in use again
+          const late = ticket !== epoch;
+          if (!late || characteristic === own) quiet();
+          if (!late && !open(device)) release(device);
           throw e;
         }
       },
@@ -173,17 +197,20 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
   }
 
   const allowed = async () => (used ? [used] : [...new Set([...known.keys(), ...((await bluetooth.getDevices?.()) ?? [])])]);
-  const near = (device: GattDevice) => reach(device).then(() => true, () => false);
+  const near = (device: GattDevice, ticket: number) => reach(device, ticket).then(() => ticket === epoch, () => false);
   return {
     async getDevices() {
+      const ticket = epoch;
       const all = await allowed();
+      if (ticket !== epoch) return [];
       // With one at hand there is no need to wait for those that are not
       const here = all.filter((d) => d.gatt!.connected);
       if (here.length) return here.flatMap(meet);
-      const there = await Promise.all(all.map(near));
-      return all.filter((_, i) => there[i]).flatMap(meet);
+      const there = await Promise.all(all.map((d) => near(d, ticket)));
+      return ticket === epoch ? all.filter((_, i) => there[i]).flatMap(meet) : [];
     },
     async requestDevice() {
+      const ticket = epoch;
       let device: GattDevice;
       try {
         device = await bluetooth.requestDevice({ filters: [{ services: [TUNNEL.service] }] });
@@ -192,32 +219,38 @@ export function tunnel(bluetooth: BluetoothApi, { retryMs = 1000, reachMs = 8000
         if (e instanceof Error && e.name === "NotFoundError") return [];
         throw e;
       }
-      await reach(device);
-      return meet(device);
+      await reach(device, ticket).catch((e: unknown) => {
+        if (ticket === epoch) throw e;
+      });
+      return ticket === epoch ? meet(device) : [];
     },
     addEventListener: (type, cb) => void events[type].add(cb),
-    async seek() {
-      if (search) return;
-      const mine = (search = {});
+    async seek(skip = () => false) {
+      if (seeking) return;
+      seeking = true;
+      const [mine, ticket] = [++searches, epoch];
+      const on = () => seeking && mine === searches && ticket === epoch;
       const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      for (let ms = retryMs; search === mine; ms = Math.min(ms * 2, retryMs * 8)) {
+      for (let ms = retryMs; on(); ms = Math.min(ms * 2, retryMs * 8)) {
         const all = await allowed().catch(() => []);
+        if (!on()) return;
         // (`open`: it was found, and is being asked what it holds)
-        await Promise.all(all.filter((device) => search === mine && !open(device)).map(async (device) => {
-          if (!(await near(device)) || search !== mine) return;
+        await Promise.all(all.filter((device) => !open(device) && !known.get(device)?.some(skip)).map(async (device) => {
+          if (!(await near(device, ticket)) || !on()) return;
           for (const p of meet(device)) events.connect.forEach((cb) => cb({ device: p }));
         }));
-        if (search === mine) await pause(ms);
+        if (on()) await pause(ms);
       }
     },
     rest() {
-      search = null;
+      seeking = false;
       used = [...known.keys()].find(open) ?? null;
       for (const device of [...wanted]) if (!open(device)) release(device);
     },
     finds: () => !!bluetooth.getDevices || known.size > 0,
     stop() {
-      search = null;
+      epoch++;
+      seeking = false;
       used = null;
       const all = new Set([...wanted, ...attempts.keys()]);
       wanted.clear();
@@ -241,7 +274,7 @@ export class WebBluetoothTransport extends WebOmnisTransport {
     return !!this.air?.finds();
   }
   protected override look() {
-    void this.air?.seek();
+    void this.air?.seek((port) => this.others.has(port));
   }
   protected override found() {
     this.air?.rest();

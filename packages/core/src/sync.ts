@@ -4,6 +4,7 @@ import {
   atRisk,
   diff,
   differs,
+  leftBy,
   rebase,
   unitKey,
   unsent,
@@ -171,6 +172,16 @@ export const cut = (s: SyncState): Cut => {
   const tried = attempt(s);
   return { ...(tried && { tried }), ...(diff(s.base, s.device).length && { base: s.base }) };
 };
+
+// What is known of the keyboard that a write was cut off on, and may be without
+// a combo or a macro since: what it held (`device`), and what was on its way
+// there (`tried`), unless that has been read since. Null when nothing is left
+// to bring back.
+export type Owed = { device: Settings; tried: Settings | null };
+export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s) } : null);
+// Whether a keyboard that holds `now` can be that one. Any other one must not
+// use up what is left for it.
+export const isOwed = ({ device, tried }: Owed, now: Settings) => leftBy(device, tried, now);
 
 // What edits, those on screen or `to`, were made against, for the next time a
 // keyboard is attached
