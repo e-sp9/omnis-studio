@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
+import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -315,6 +315,10 @@ try {
     "another one is there while a write is cut off, over WebHID": (page) => anotherMeanwhile(page, core, "hid"),
     "another one is there while a write is cut off, over Web Bluetooth": (page) => anotherMeanwhile(page, core, "bluetooth"),
     "another one is chosen while a write is cut off": (page) => anotherChosen(page, core, (state) => inspect(page, state, 40)),
+    "chosen on the air while another one is on a cable, and a write is cut off": (page) => chosenAmongTwo(page, core, "air"),
+    "chosen on a cable while another one is listed first, and a write is cut off": (page) => chosenAmongTwo(page, core, "cable"),
+    "chosen on the air and gone again, while another one is on a cable": (page) => chosenAndNotUsed(page, core, "air", (state) => inspect(page, state, 40)),
+    "chosen on a cable and gone again, while another one is listed first": (page) => chosenAndNotUsed(page, core, "cable", (state) => inspect(page, state, 40)),
     "let go of while the list of keyboards comes late": (page) => listComesLate(page, core),
   }))
     await check(`a real keyboard: ${name}`, {}, async (page) => {

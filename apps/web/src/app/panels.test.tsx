@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actions, defaults, diff, initial, initialSync, keys, limits, notRecording, type Settings } from "@omnis/core";
+import { actions, defaults, diff, initial, initialSync, keys, limits, notRecording, OtherKeyboard, type Settings } from "@omnis/core";
 import { everything } from "../../../../packages/core/src/everything";
 import { ComboPanel, CombosPanel } from "./Combos";
 import { KeyPanel } from "./KeyPanel";
@@ -132,7 +132,7 @@ describe("the way to the keyboard on the desk", () => {
     expect(none).not.toContain("デモはこのまま使えます");
   });
   it("asks which keyboard is meant when it is not the one a write was cut off on, and says what each answer costs", () => {
-    const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false } }), joining: false, owed: true, ...gone } as Studio;
+    const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false, chosen: new OtherKeyboard("", []) } }), joining: false, owed: true, ...gone } as Studio;
     const html = renderToStaticMarkup(<DevicePanel st={st} />);
     expect(html).toContain("別の Omnis のようです");
     expect(html).toContain("この Omnis には何も書き込んでいません。書き込みの残り 0 件は、この画面に残しています");

@@ -118,8 +118,8 @@ export type UI = {
   // Keys to point out on the drawing
   mark: readonly number[];
   // A write was cut off, and this way led to another keyboard. Which of them is
-  // meant, the person says.
-  other: { way: Way; cable: boolean } | null;
+  // meant, the person says. `chosen`: the one that is asked about, not open.
+  other: { way: Way; cable: boolean; chosen: OtherKeyboard } | null;
 };
 // Leaves every mode the canvas can be in
 const calm = { link: null, linking: false, move: null, guard: null, capture: false, rec: notRecording, hint: "", peek: null, mark: [], other: null } satisfies Partial<UI>;
@@ -474,10 +474,10 @@ export function useStudio() {
   }, []);
 
   // Has to come from a click for a real keyboard, unless it may be used
-  // already (`ask`: false). `cable`: over the cable and no other way. `any`:
-  // also another keyboard than the one a write was cut off on. False when it is
-  // not there.
-  const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false, any = false) => {
+  // already (`ask`: false). `cable`: over the cable and no other way. `chosen`:
+  // this one and no other, although a write was cut off on another one. False
+  // when it is not there.
+  const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false, chosen: OtherKeyboard | null = null) => {
     if (to === "demo" && owes()) {
       setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、書き込みの続きから使えます。` });
       return false;
@@ -487,11 +487,11 @@ export function useStudio() {
     // Opening the page connects by itself, and may have something to say
     if (ask) setUI({ ioError: "" });
     try {
-      if (!(await next.connect(ask, cable, any))) return false;
+      if (!(await next.connect(ask, cable, chosen))) return false;
     } catch (e) {
       if (to === "demo" || !(e instanceof OtherKeyboard)) setUI({ ioError: e instanceof Error ? e.message : "キーボードにつなげませんでした。" });
       // What is left stays as it is until the person has said what to do
-      else if (ask) arm({ ...calm, sel: "device", other: { way: to, cable } });
+      else if (ask) arm({ ...calm, sel: "device", other: { way: to, cable, chosen: e } });
       return false;
     } finally {
       setJoining(false);
@@ -649,7 +649,7 @@ export function useStudio() {
       if (!other) return;
       givenUp.current = !same;
       setUI({ other: null });
-      if (!(await connect(other.way, true, other.cable, true))) givenUp.current = false;
+      if (!(await connect(other.way, true, other.cable, other.chosen))) givenUp.current = false;
     },
     // The demo in place of a keyboard that a write was cut off for. Nobody can
     // say afterwards what is missing on it, so this is asked for twice.

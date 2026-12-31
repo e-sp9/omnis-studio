@@ -1,5 +1,5 @@
 // The ways to a keyboard, and what was cut off on one of them (the review of
-// PR #26, rounds 1 and 2). `window.board` is the keyboard of keyboard.mjs, and
+// PR #26, rounds 1, 2 and 4). `window.board` is the keyboard of keyboard.mjs, and
 // `window.other` a second one that looks the same.
 import assert from "node:assert/strict";
 import { button, forX, holds, key, layer, legendIs, like, more, pending, press, real, saved, shows, status, upload, write } from "./scenarios.mjs";
@@ -29,17 +29,17 @@ const letGo = async (page) => {
   await button(page, "Omnis との接続を解除").click();
 };
 // F is to be X. That takes F + J off the keyboard for a moment, and the
-// keyboard goes out of reach right then.
-async function cutOff(page, core) {
+// keyboard goes out of reach right then, or its cable comes out (`unplug`).
+async function cutOff(page, core, goes = "walkOff") {
   await upload(page, core.settingsFile(forX(core)));
   await page.locator(".commit .primary", { hasText: "変更を反映" }).waitFor();
-  await board(page, () => {
+  await board(page, (goes) => {
     window.board.fault = (r) => {
       if (r[0] !== 0x05) return;
-      setTimeout(() => window.board.walkOff());
+      setTimeout(() => window.board[goes]());
       return "lost";
     };
-  });
+  }, goes);
   await write(page);
   await away(page);
   assert.deepEqual(await board(page, () => ((window.board.fault = null), window.board.combos[0])), [0, 0, 0, 0, 0]);
@@ -262,6 +262,118 @@ export async function anotherChosen(page, core, look) {
   assert.equal(await kept(page), null);
   await holds(page, core, changed(core), "other");
   assert.deepEqual(await board(page, () => window.board.combos[0]), [0, 0, 0, 0, 0]);
+}
+
+// Round 4: both are there, and neither is known, since the first one was changed
+// on another screen. It is chosen from the list. Whatever is answered then is
+// about that one, on the air (`way`: "air") or on a cable and listed last.
+async function twoThere(page, core, way) {
+  const [goes, comes, wire] = way === "air" ? ["walkOff", "comeBack", "無線"] : ["unplug", "plug", "USB"];
+  const theirs = changed(core);
+  const go = (what) => board(page, (what) => window.board[what](), what);
+  const elsewhere = async (tap) => {
+    const mine = like(core.defaults(), (s) => (s.layers[0][3].tap = tap));
+    await board(page, (s) => {
+      const combo = window.board.combos[0];
+      window.board.load(s);
+      window.board.combos[0] = combo;
+    }, mine);
+    await go(comes);
+    await page.waitForTimeout(600);
+    await away(page);
+    return mine;
+  };
+  const none = async () => {
+    await away(page);
+    assert.equal(await board(page, async () => (await navigator.hid.getDevices()).some((p) => p.opened)), false);
+  };
+  const asks = async () => {
+    await join(page, "hid");
+    await page.locator(".joining").getByText("別の Omnis のようです").waitFor();
+    await none();
+    await board(page, () => void (window.other.log = []));
+  };
+  const untouched = async () => {
+    assert.equal(await board(page, () => window.other.log.length), 0);
+    await holds(page, core, theirs, "other");
+  };
+  await joinOver(page, "hid");
+  await cutOff(page, core);
+  await board(page, (s) => {
+    // The other one comes first in what the browser knows
+    const lists = [window.other, window.board].map((b) => b.hid);
+    navigator.hid.getDevices = async () => (await Promise.all(lists.map((hid) => hid.getDevices()))).flat();
+    window.other.load(s);
+    window.other.permitted = true;
+    window.other.chooser = "cancel";
+    window.other.plug();
+  }, theirs);
+  await lookedAt(page);
+  const mine = await elsewhere("Y");
+  const left = await kept(page);
+  assert.ok("tried" in JSON.parse(left));
+  return { mine, left, wire, goes, comes, go, elsewhere, none, asks, untouched };
+}
+export async function chosenAndNotUsed(page, core, way, look) {
+  const { left, goes, comes, go, none, asks, untouched } = await twoThere(page, core, way);
+  // Not at all: both are closed, and nothing is given up
+  await asks();
+  await button(page, "つながずに戻る").click();
+  await page.locator(".joining").getByText("接続が切れています").waitFor();
+  await page.waitForTimeout(300);
+  await none();
+  await untouched();
+  assert.equal(await kept(page), left);
+
+  // It is gone by the time of the answer: the other one does not stand in
+  for (const answer of ["同じ Omnis として続ける", "残りを消してつなぐ"]) {
+    await asks();
+    await go(goes);
+    await button(page, answer).click();
+    await status(page, "選んだ Omnis につなげませんでした");
+    await page.waitForTimeout(300);
+    await none();
+    await untouched();
+    assert.equal(await kept(page), left);
+    await legendIs(page, 13, "X");
+    if (answer.startsWith("同じ")) await look("gone");
+    await go(comes);
+    await page.waitForTimeout(600);
+    await none();
+  }
+}
+export async function chosenAmongTwo(page, core, way) {
+  const { mine, wire, goes, elsewhere, asks, untouched } = await twoThere(page, core, way);
+  // The same one after all: it gets what is left
+  await asks();
+  await button(page, "同じ Omnis として続ける").click();
+  await real(page);
+  await badge(page, wire);
+  await legendIs(page, 3, "Y");
+  await legendIs(page, 1, "W");
+  await pending(page, 2);
+  await write(page);
+  await saved(page);
+  await holds(page, core, like(mine, (s) => (s.layers[0][13].tap = "X")));
+  await untouched();
+
+  // Another one: what is left is given up, and it is used as it is
+  await upload(page, core.settingsFile(core.defaults()));
+  await write(page);
+  await saved(page);
+  await cutOff(page, core, goes);
+  await elsewhere("Z");
+  await asks();
+  await button(page, "残りを消してつなぐ").click();
+  await real(page);
+  await badge(page, wire);
+  await legendIs(page, 3, "Z");
+  await legendIs(page, 13, "F");
+  await legendIs(page, 1, "W");
+  await saved(page);
+  assert.equal(await kept(page), null);
+  assert.deepEqual(await board(page, () => window.board.combos[0]), [0, 0, 0, 0, 0]);
+  await untouched();
 }
 
 // Round 2, Major 2: let go of while the browser has not yet said which keyboards

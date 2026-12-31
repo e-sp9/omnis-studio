@@ -2,6 +2,7 @@ import { battery, type Chemistry } from "./battery";
 import { decodeBlocks, encodeBlocks, fromReports, still, toReports, type BlockName, type Live } from "./custom";
 import { decode, defaults, encode, type Settings } from "./settings";
 import { compile } from "./vial";
+import type { OtherKeyboard } from "./device";
 // The computer's link to the left hand and the left hand's to the right.
 // "BLE": both links are wireless. "USB" alone: the right hand does not answer
 // (its voltage is 0, also when the computer's link is wireless).
@@ -126,8 +127,9 @@ export interface OmnisTransport {
   // Has to come from a click: the browser asks which keyboard to use. False
   // when nothing was chosen. Without `ask`, only a keyboard this page was
   // allowed to use before. With `cable`, only one that answers over a cable.
-  // With `any`, also another one than a write was cut off on (see device.ts).
-  connect(ask?: boolean, cable?: boolean, any?: boolean): Promise<boolean>;
+  // With `chosen`, that one and no other, although a write was cut off on
+  // another one (see device.ts).
+  connect(ask?: boolean, cable?: boolean, chosen?: OtherKeyboard | null): Promise<boolean>;
   // Nothing brings it back but another `connect`
   disconnect(): Promise<void>;
   subscribe(cb: () => void): () => void;

@@ -164,8 +164,9 @@ function Footer({ st }: { st: Studio }) {
     return () => clearTimeout(timer);
   }, [ui.ioMsg, ui.note, ui.hint]);
   const status = writeNotice(s, ui.hint || ui.ioMsg || ui.note, ui.otherTab, ui.ioError);
-  // An error stays until it is dealt with, so it does not hide the rest
-  const more = s.failure || ui.ioError ? ui.hint : status;
+  // An error stays until it is dealt with, so it does not hide the rest. After
+  // a write that failed, there can be one more: the way back did not work.
+  const more = s.failure ? ui.hint || ui.ioError : ui.ioError ? ui.hint : status;
   const notes = [status, more || (!st.supported.hid && !st.supported.bluetooth && (st.owed ? noWay : unsupported))].filter((n, i, all): n is string => !!n && all.indexOf(n) === i);
   return (
     <footer>
@@ -215,7 +216,7 @@ function Footer({ st }: { st: Studio }) {
             ))}
           </div>
         )}
-        {ui.ioError && !s.failure && (
+        {ui.ioError && (
           <button aria-label="エラーを閉じる" onClick={() => act.set({ ioError: "" })}>
             <Icon name="close" size={16} />
           </button>
