@@ -242,6 +242,9 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
     for (const p of dots) sum += Math.max(0, 5 - outside(p, b)) * 60;
     return sum;
   }
+  // The drawing ends where the keys do
+  const ends = [...spots.keys.values()];
+  const [left, right] = [Math.min(...ends.map((k) => k.x - k.w / 2)), Math.max(...ends.map((k) => k.x + k.w / 2))];
   // How far a name is from the line it belongs to
   const off = (b: Box, line: readonly Point[]) => {
     let least = line.length ? Infinity : 0;
@@ -277,6 +280,7 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
       for (let dy = -reach; dy <= reach; dy += 2)
         for (let dx = -reach; dx <= reach; dx += 2) {
           const box = { ...size, x: Math.round(at.x + dx), y: Math.round(at.y + dy) };
+          if (box.x - size.w / 2 < left || box.x + size.w / 2 > right) continue;
           places.push({ box, cost: cost(box, home, ends, names, beneath) + off(box, line) * 20 });
         }
     places.sort((a, b) => a.cost - b.cost);
@@ -286,15 +290,40 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
       if (!free.has(at)) free.set(at, clear(box) && presses(box));
       return free.get(at);
     });
-    if (button) return { ...button, label: false };
+    if (button) return { ...button, label: false, free: true };
     const low = places.map((p) => ({ ...p, box: { ...p.box, h: SEEN } }));
-    const { box, cost: least } = low.find((p) => clear(p.box)) ?? low[0];
-    return { box, cost: least + 1000, label: true };
+    const found = low.find((p) => clear(p.box));
+    // (None at all: it would be off the drawing)
+    const { box, cost: least } = found ?? low[0] ?? { box: { ...size, ...home, h: SEEN }, cost: 10000 };
+    return { box, cost: least + 1000, label: true, free: !!found };
   }
   const take = (box: Box, label: boolean) => {
     badges.push(box);
     if (!label) buttons.push(box);
   };
+
+  // The free place nearest to `home` in its lane, or else in another one. What
+  // shows of the drawing can be too narrow for all of them where they belong.
+  function lie(home: Box, within: (x: number) => number, down = 6) {
+    const at = (h: number, fits: (b: Box) => boolean) => {
+      for (let far = 0; far <= 1200; far += 4)
+        for (let dy = 0; dy <= 160 && dy * down <= far; dy += 4)
+          for (const x of new Set([within(home.x - far + dy * down), within(home.x + far - dy * down)]))
+            for (const y of dy ? [home.y - dy, home.y + dy] : [home.y]) {
+              const box = { ...home, x, y, h };
+              if (y >= 14 && fits(box)) return box;
+            }
+      return null;
+    };
+    const button = at(home.h, (b) => clear(b) && presses(b));
+    return { box: button ?? at(SEEN, clear) ?? home, label: !button };
+  }
+  // Close to where it belongs, or else wherever there is room
+  function name(size: Box, home: Point, ways: readonly Point[], reach: number) {
+    const best = look(size, home, ways, reach);
+    const inside = (x: number) => Math.round(clamp(x, left + size.w / 2, right - size.w / 2));
+    return best.free ? best : lie({ ...size, x: Math.round(home.x), y: Math.round(home.y) }, inside, 1);
+  }
 
   // A dot too close to another one, or under a name
   const crowded = (p: Point, own: Box | null = null) =>
@@ -308,7 +337,9 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
     dotted(a, b).reduce((sum, p) => {
       for (const n of letters) sum += Math.max(0, 6 - outside(p, n)) ** 2 * 12;
       for (const n of bars) sum += Math.max(0, 3 - outside(p, n)) * 4;
-      sum += drawn.reduce((most, q) => Math.max(most, 9 - Math.hypot(p.x - q.x, p.y - q.y)), 0) * 2;
+      let most = 0;
+      for (const q of drawn) if (Math.abs(p.x - q.x) < 9 && Math.abs(p.y - q.y) < 9) most = Math.max(most, 9 - Math.hypot(p.x - q.x, p.y - q.y));
+      sum += most * 2;
       return sum;
     }, 0);
   const put = (id: string, bridge: Bridge) => {
@@ -349,7 +380,7 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
     }
     const centres = own.map((k) => spot(k, 0, 0));
     const home = { x: centres.reduce((sum, p) => sum + p.x, 0) / own.length, y: centres.reduce((sum, p) => sum + p.y, 0) / own.length };
-    const { box: badge, label } = look(size(j)!, home, [home], 18);
+    const { box: badge, label } = name(size(j)!, home, [home], 18);
     take(badge, label);
     const ends = own.map((k) => {
       const [w, h] = [k.width / 2 - 2.6, k.depth / 2 - 2.6];
@@ -368,13 +399,15 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
 
   // Further apart: along the gaps between the rows, never over another key.
   // Lines that share a gap run side by side.
-  const used: { side: string; g: number; from: number; to: number; track: number }[] = [];
-  function track(side: string, g: number, from: number, to: number) {
-    const others = used.filter((o) => o.side === side && o.g === g && o.from < to && from < o.to).map((o) => o.track);
-    const free = [0, 1, -1, 2, -2].find((n) => !others.includes(n)) ?? 0;
-    used.push({ side, g, from, to, track: free });
-    return free * 0.9;
+  type Run = { side: string; g: number; from: number; to: number };
+  const used: (Run & { track: number })[] = [];
+  function track(r: Run) {
+    const [low, high] = [Math.min(r.from, r.to), Math.max(r.from, r.to)];
+    const others = used.filter((o) => o.side === r.side && o.g === r.g && o.from < high && low < o.to).map((o) => o.track);
+    return [0, 1, -1, 2, -2].find((n) => !others.includes(n)) ?? 0;
   }
+  const shiftOf = (r: Run) => track(r) * 0.9;
+  const keep = (r: Run) => void used.push({ ...r, from: Math.min(r.from, r.to), to: Math.max(r.from, r.to), track: track(r) });
   // Along gap `g` from the middle of one column to `to`, in mm
   function along(p: Plane, g: number, from: number, to: number, shift: number) {
     const points: Point[] = [];
@@ -391,40 +424,85 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
     }
   }
   const gapOf = (k: Key, up: boolean) => (thumb(k) ? 3 : 2 - k.row + (up ? 0 : 1));
+  // Where a line can leave a key: into the gap over or under it, or into the
+  // seam beside it. A long name takes most of its width, and a short key most
+  // of its height, so what is printed on it says which of them will do.
+  type Exit = { dot: Point; u: number; g: number | null; seam: number };
+  const over = (k: Key, up: boolean, du = 0): Exit => ({ dot: spot(k, du, up || thumb(k) ? 5.4 : -5.4), u: k.u + du, g: gapOf(k, up), seam: 0 });
+  const beside = (k: Key, right: boolean): Exit => ({ dot: spot(k, right ? 5.8 : -5.8, 0), u: k.u, g: null, seam: column(k) + (right ? 1 : 0) });
+  const seamAt = (n: number) => 17 * n - 8.5;
+  // From one exit to the other: along a gap, or down a seam in between
+  function route(k: Key, a: Exit & { g: number }, b: Exit, seam: number) {
+    const p = plane(k)!;
+    const side = k.side;
+    if (a.g === b.g) {
+      const run = { side, g: a.g, from: a.u, to: b.u };
+      return { runs: [run], points: [a.dot, ...along(p, a.g, a.u, b.u, shiftOf(run)), b.dot] };
+    }
+    const at = seamAt(seam);
+    const first = { side, g: a.g, from: a.u, to: at };
+    const points = [a.dot, ...along(p, a.g, a.u, at, shiftOf(first))];
+    if (b.g === null) return { runs: [first], points: [...points, p(at, k.v), b.dot] };
+    const second = { side, g: b.g, from: at + (b.u > at ? 0.1 : -0.1), to: b.u };
+    return { runs: [first, second], points: [...points, ...along(p, b.g, second.from, b.u, shiftOf(second)), b.dot] };
+  }
+  // Whether the letters stay clear of it: of its lines, and of its dots
+  const legible = (points: readonly Point[]) =>
+    ![points[0], points.at(-1)!].some((p) => letters.some((n) => outside(p, n) < 4)) && !points.some((p, i) => i > 0 && dotted(points[i - 1], p).some((q) => letters.some((n) => outside(q, n) < 1.5)));
+  const long = (points: readonly Point[]) => points.reduce((sum, p, i) => sum + (i ? Math.hypot(p.x - points[i - 1].x, p.y - points[i - 1].y) : 0), 0);
+  // Every way there is from the first key to the others, and the best of them
+  function around(first: Key, rest: readonly Key[]) {
+    const exits = (k: Key) => (thumb(k) ? [0, -5, 5].map((du) => over(k, true, du)) : [over(k, true), over(k, false)]);
+    let best: { ways: ReturnType<typeof route>[]; cost: number } | null = null;
+    for (const a of exits(first)) {
+      let sum = crowded(a.dot);
+      const ways = rest.map((k) => {
+        const [low, high] = [Math.min(column(first), column(k)), Math.max(column(first), column(k)) + 1];
+        const seams = Array.from({ length: high - low + 1 }, (_, i) => low + i);
+        const to = (b: Exit, seam: number) => route(k, a as Exit & { g: number }, b, seam);
+        const tries = [
+          ...exits(k).flatMap((b) => (b.g === a.g ? [to(b, 0)] : seams.map((n) => to(b, n)))),
+          ...(thumb(k) ? [] : [beside(k, false), beside(k, true)].map((b) => to(b, b.seam))),
+        ]
+          .map((way) => ({ way, cost: long(way.points) * 0.5 + way.points.length + crowded(way.points.at(-1)!) + (legible(way.points) ? 0 : 100000) }))
+          .sort((a, b) => a.cost - b.cost);
+        // The cheap part first: the rest only adds to it
+        let [way, least] = [tries[0].way, Infinity];
+        for (const t of tries) {
+          let cost = t.cost;
+          for (let i = 1; i < t.way.points.length && cost < least; i++) cost += through(t.way.points[i - 1], t.way.points[i]);
+          if (cost < least) [way, least] = [t.way, cost];
+        }
+        sum += least;
+        return way;
+      });
+      if (!best || sum < best.cost) best = { ways, cost: sum };
+    }
+    return best!.ways;
+  }
   const hands: { j: Joint; ways: Way[]; want: number }[] = [];
   for (const j of all.filter((j) => !near.includes(j))) {
     const own = j.ids.map((id) => keys[id]).sort((a, b) => a.u - b.u);
     const one = own.every((k) => main(k) && k.side === own[0].side);
     if (one) {
       // On one hand: from the first key along its gap to the seam beside the
-      // last one, and over to that
+      // last one, and over to that. Where something printed is in the way,
+      // the shortest way around it.
       const [first, ...rest] = own;
-      const p = plane(first)!;
       const up = !thumb(first) && (first.row === 2 ? rest.every((k) => k.row === 2 && !thumb(k)) : rest.some((k) => !thumb(k) && k.row > first.row));
-      const g = gapOf(first, up);
-      const far = rest.at(-1)!;
-      const shift = track(first.side, g, first.u, far.u);
-      const from = spot(first, 0, thumb(first) || up ? 5.4 : -5.4);
-      const ends = [from];
-      const lines: string[] = [];
-      let longest: Point[] = [];
-      for (const k of rest) {
-        const level = gapOf(k, up) === g || (thumb(k) && g === 3);
-        const seam = 17 * column(k) - 8.5;
-        const dot = level ? spot(k, 0, thumb(k) || up ? 5.4 : -5.4) : spot(k, -5.8, 0);
-        const run = along(p, g, first.u, level ? k.u : seam, shift);
-        const points = level ? [from, ...run, dot] : [from, ...run, p(seam, k.v), dot];
-        ends.push(dot);
-        lines.push(rounded(points));
-        if (k === far) longest = points;
-      }
-      const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-      const total = longest.slice(1).reduce((sum, b, i) => sum + length(longest[i], b), 0);
+      const usual = rest.map((k) => {
+        const level = gapOf(k, up) === gapOf(first, up);
+        return route(k, over(first, up) as Exit & { g: number }, level ? over(k, up) : beside(k, false), column(k));
+      });
+      const ways = usual.every((w) => legible(w.points)) ? usual : around(first, rest);
+      const lines = ways.map((w) => rounded(w.points));
+      const longest = ways.at(-1)!.points;
+      const total = long(longest);
       const on: Point[] = [];
       let middle = longest[0];
       for (let i = 1, past = 0; i < longest.length; i++) {
         const [a, b] = [longest[i - 1], longest[i]];
-        const l = length(a, b);
+        const l = Math.hypot(a.x - b.x, a.y - b.y);
         for (let t = 0; t < l; t += 6) {
           const at = { x: a.x + ((b.x - a.x) * t) / l, y: a.y + ((b.y - a.y) * t) / l };
           if (past + t > total * 0.2 && past + t < total * 0.8) on.push(at);
@@ -432,9 +510,13 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
         }
         past += l;
       }
-      const { box: badge, label } = look(size(j)!, middle, on, 6);
+      const { box: badge, label } = name(size(j)!, middle, on, 6);
       take(badge, label);
-      put(j.id, { badge, dots: ends, lines, far: true, label });
+      for (const { runs, points } of ways) {
+        runs.forEach(keep);
+        drawn.push(...points.slice(1).flatMap((p, i) => dotted(points[i], p)));
+      }
+      put(j.id, { badge, dots: [longest[0], ...ways.map((w) => w.points.at(-1)!)], lines, far: true, label });
       continue;
     }
     // Over the open case between the hands
@@ -442,14 +524,16 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
     // on both hands. Over the top row and the thumb keys the case is free.
     const level = own.filter((k) => main(k) && !thumb(k) && k.row < 2);
     const at = (up: boolean) => level.reduce((sum, k) => sum + crowded(spot(k, 0, up ? 5.4 : -5.4)), 0);
-    const over = at(true) + 6 < at(false);
+    const above = at(true) + 6 < at(false);
     const ways = own.map((k): Way => {
       if (main(k)) {
         const p = plane(k)!;
-        const up = over || !level.includes(k);
+        const up = above || !level.includes(k);
         const g = gapOf(k, up);
         const dot = spot(k, 0, up ? 5.4 : -5.4);
-        const points = along(p, g, k.u, EDGE, track(k.side, g, k.u, EDGE));
+        const run = { side: k.side, g, from: k.u, to: EDGE };
+        const points = along(p, g, k.u, EDGE, shiftOf(run));
+        keep(run);
         return { id: k.id, dot, points, end: points.at(-1)! };
       }
       const [du, dv] = k.name === "voice" ? [0, 1] : k.name === "macro" ? [-1, 0] : [1, 0];
@@ -465,28 +549,33 @@ export function bridges(joints: readonly Joint[], spots: Spots, { pressed = [], 
   const floor = Math.min(...corner.map((b) => b.y - b.h / 2)) - 28;
   const top = 17;
   hands.sort((a, b) => b.want - a.want);
-  const lanes = Math.max(14, Math.min(28, (floor - top) / Math.max(1, hands.length - 1)));
-  let last = Infinity;
+  const lanes = clamp((floor - top) / Math.max(1, hands.length - 1), 10, 28);
+  const levels = hands.map(() => 0);
+  hands.forEach(({ want }, i) => (levels[i] = Math.min(want, floor, i ? levels[i - 1] - lanes : Infinity)));
+  // Those that would end up over the top move the ones below them down
+  for (let i = hands.length - 1; i >= 0; i--) levels[i] = Math.max(levels[i], i === hands.length - 1 ? top : levels[i + 1] + lanes);
   const inner = (on.L(EDGE, 0).x + on.R(EDGE, 0).x) / 2;
-  hands.forEach(({ j, ways, want }, i) => {
-    const y = Math.round(Math.max(top, Math.min(want, floor, last - lanes)));
-    last = y;
+  const { from, to } = spots.pane;
+  hands.forEach(({ j, ways }, i) => {
     const own = size(j)!;
     const both = new Set(j.ids.map((id) => keys[id].side)).size > 1;
     let x = both ? inner : ways.reduce((sum, w) => sum + w.end.x, 0) / ways.length;
     // Too many for one below the other: by turns to the left and to the right
     if (lanes < 26) x += (i % 2 ? 0.5 : -0.5) * (own.w + 8);
     const half = own.w / 2 + 8;
-    x = Math.round(clamp(x, spots.pane.from + half, Math.max(spots.pane.from + half, spots.pane.to - half)));
-    const badge = { x, y };
-    badges.push({ ...own, ...badge });
+    const within = (x: number) => Math.round(clamp(x, from + half, Math.max(from + half, to - half)));
+    const home = { ...own, x: within(x), y: Math.round(levels[i]) };
+    const { box, label } = lie(home, within);
+    const { y } = box;
+    const badge = { x: box.x, y };
+    take(box, label);
     // The lowest way goes up furthest from the keys, so that none cross
     const aside = (hands.length - 1 - i) * 5;
     const lines = ways.map((w) => {
       const turn = main(keys[w.id]) ? w.end.x + (keys[w.id].side === "L" ? 1 : -1) * aside : w.end.x;
       return rounded([w.dot, ...w.points, { x: turn, y: w.end.y }, { x: turn, y }, badge]);
     });
-    put(j.id, { badge, dots: ways.map((w) => w.dot), lines, far: true, label: false });
+    put(j.id, { badge, dots: ways.map((w) => w.dot), lines, far: true, label });
   });
   return placed;
 }

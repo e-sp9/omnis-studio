@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { keys, project } from "@omnis/core";
-import { bridges, close, roomIn, shape, TARGET, type Box, type Joint, type Room, type Spots } from "./bridges";
+import { bridges, close, roomIn, SEEN, shape, TARGET, type Box, type Joint, type Room, type Spots } from "./bridges";
 
 // The two views at 1440 px, as the browser would measure them: the drawing
 // laid flat, and the key planes at a slant, one the mirror image of the other.
@@ -143,6 +143,44 @@ describe("combos on the drawing", () => {
     // Over the top row and between the hands there is room for one all the same
     expect(owners.map((j) => on.get(j.id)!.label)).toEqual([true, false, true, false]);
     for (const j of owners) for (const n of letters(spots)) expect(apart({ w: 30, h: 17, ...on.get(j.id)!.badge }, n)).toBe(true);
+  });
+  // One key of every row and column with one that has a long name (Major 6 of
+  // the review of PR #26)
+  it("go around what is printed on a key, however wide it is, for every key of a hand with Space or Enter", () => {
+    for (const view of ["2D", "3D", "small", "tiny"] as const)
+      for (const [far, thumb] of [...Array.from({ length: 15 }, (_, i) => [10 * Math.floor(i / 5) + (i % 5), SPACE]), ...Array.from({ length: 15 }, (_, i) => [10 * Math.floor(i / 5) + (i % 5) + 5, ENTER])]) {
+        const j = joint(far, thumb);
+        const spots = drawing(view, [j]);
+        const wide = { ...spots.names.get(thumb)!, w: caps[view] * 0.66 };
+        (spots.names as Map<number, Box>).set(thumb, wide);
+        const { dots, lines, badge, label } = bridges([j], spots).get(j.id)!;
+        expect(dots.map((p) => keyAt(p, spots)).sort(), `${view}, ${j.id}`).toEqual([...j.ids].sort());
+        const over = (p: { x: number; y: number }, room: number) => letters(spots).some((n) => inside(p, { ...n, w: n.w + room, h: n.h + room }));
+        expect(lines.some((line) => along(line).some((p) => over(p, 2))), `line, ${view}, ${j.id}`).toBe(false);
+        expect(dots.some((p) => over(p, 4)), `dot, ${view}, ${j.id}`).toBe(false);
+        expect(letters(spots).every((n) => apart({ w: 30, h: label ? SEEN : 17, ...badge }, n)), `name, ${view}, ${j.id}`).toBe(true);
+      }
+  });
+  // Eight from one hand to the other, in a window that shows a part of the
+  // drawing (Major 5 of the review of PR #26)
+  const across = [[0, 9], [1, 8], [2, 7], [3, 6], [4, 5], [10, 19], [11, 18], [12, 17]].map((ids) => joint(...ids));
+  it.each([4, 5, 6, 7, 8])("lie on no other name and no letter when %i of them lead to the other hand, however little is in view", (count) => {
+    for (const view of ["2D", "3D", "small", "tiny"] as const)
+      for (const pane of [{ from: 0, to: 1044 }, { from: 0, to: 390 }, { from: 250, to: 640 }, { from: 60, to: 380 }])
+        for (const w of [30, 64]) {
+          const joints = across.slice(0, count);
+          const spots = { ...drawing(view, joints), pane };
+          for (const j of joints) (spots.sizes as Map<string, Box>).set(j.id, { x: 0, y: 0, w, h: 24 });
+          const on = bridges(joints, spots);
+          const boxes = joints.map((j) => ({ w, h: on.get(j.id)!.label ? SEEN : 24, ...on.get(j.id)!.badge }));
+          const at = `${view}, ${pane.from} to ${pane.to}, ${w} px`;
+          boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => expect(apart(a, b), at).toBe(true)));
+          for (const b of boxes) {
+            expect(letters(spots).every((n) => apart(b, n)), at).toBe(true);
+            expect(b.x - w / 2, at).toBeGreaterThanOrEqual(pane.from);
+            expect(b.x + w / 2, at).toBeLessThanOrEqual(pane.to);
+          }
+        }
   });
   it("are left out until the keys and the size of the name are known", () => {
     const joints = [joint(F, J)];
