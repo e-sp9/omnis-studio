@@ -22,7 +22,7 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("a88fc29c2d70");
+  expect(hex.slice(0, 12)).toBe("131cbdcfbe4c");
   expect(files).not.toContain("keycap_tray.stl");
   expect(files).not.toContain("left_corner_washer.stl");
   expect(files).not.toContain("keycap_click.stl");
@@ -46,6 +46,8 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
     voice: 11842,
     thumb_main: 10390,
     thumb_sub: 10608,
+    left_battery_cap: 2380,
+    right_battery_cap: 384,
     left_base: 6660,
     right_base: 5634,
     left_corner_clamp: 272,
@@ -113,7 +115,7 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at bcc8c6a2. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at 0c1fb73b. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
