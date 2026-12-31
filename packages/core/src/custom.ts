@@ -1,5 +1,6 @@
 import { chemistries } from "./battery";
-import { dialActions, guards, modes, sleepChoices, swapMods, limits, type Settings } from "./settings";
+import { keys } from "./layout";
+import { dialActions, guards, layers, modes, sleepChoices, swapMods, limits, type Settings } from "./settings";
 import { keycode, type Beside } from "./vial";
 
 // What RMK 0.9.0 has no Vial message for. Each block is one record of the
@@ -27,8 +28,14 @@ export const REFUSED = 0xff;
 // Records that are not settings: what the keyboard says about itself, an
 // order for a Bluetooth destination, and firmware on its way: what a hand is
 // about to receive (hand, size, CRC32), bytes for the right hand (offset,
-// data), what both hands have received, and "start the right hand from it"
-export const services = { info: 0x10, profile: 0x11, begin: 0x12, data: 0x13, stores: 0x14, start: 0x15 } as const;
+// data), what both hands have received, "start the right hand from it", and
+// "tell me what is pressed" (1, or 0 to stop)
+export const services = { info: 0x10, profile: 0x11, begin: 0x12, data: 0x13, stores: 0x14, start: 0x15, watch: 0x16 } as const;
+// Sent without a question, after `watch`: the layer in effect and the keys
+// that are down, whenever either changes. No answer starts with this number,
+// so it can come between a question and its answer. It is the whole state and
+// not a change of it, so one that is lost is made good by the next.
+export const PRESSED = 0x20;
 export const profileOrders = { selectProfile: 1, pairProfile: 2, clearProfile: 3 } as const;
 
 const flags = (...on: boolean[]) => on.reduce((n, v, i) => n | (Number(v) << i), 0);
@@ -101,6 +108,21 @@ export function fromReports(reports: Uint8Array[]): Uint8Array {
   return out;
 }
 
+// What is pressed on the keyboard right now
+export type Live = { layer: number; down: readonly number[] };
+export const still: Live = { layer: 0, down: [] };
+const BITS = Math.ceil(keys.length / 8);
+export function liveReport({ layer, down }: Live): Uint8Array {
+  const report = new Uint8Array(REPORT);
+  report.set([PRESSED, 0, 1 + BITS, layer]);
+  for (const id of down) report[4 + (id >> 3)] |= 1 << (id & 7);
+  return report;
+}
+export const decodeLive = (r: Uint8Array): Live => ({
+  layer: Math.min(r[3], layers.length - 1),
+  down: keys.flatMap(({ id }) => (r[4 + (id >> 3)] & (1 << (id & 7)) ? [id] : [])),
+});
+
 export const INFO = 18;
 export const PROTOCOL = 1;
 export type Info = {
@@ -112,6 +134,8 @@ export type Info = {
   slot: "A" | "B";
   // The left hand hears the right one
   right: boolean;
+  // This question came over Bluetooth, not over the cable
+  wireless: boolean;
   millivolts: [left: number, right: number];
   // Index into `optical`
   optical: number;
@@ -129,6 +153,7 @@ export function decodeInfo(d: Uint8Array): Info {
     version: `${d[4]}.${d[5]}.${d[6]}`,
     slot: d[7] ? "B" : "A",
     right: !!(d[8] & 1),
+    wireless: !!(d[8] & 2),
     millivolts: [v.getUint16(9, true), v.getUint16(11, true)],
     optical: d[13],
     profile: d[14],
@@ -145,7 +170,7 @@ export function decodeStores(d: Uint8Array) {
 
 export const infoBytes = (i: Info) =>
   Uint8Array.from([
-    i.protocol, i.layers, i.rows, i.cols, ...i.version.split(".").map(Number), Number(i.slot === "B"), Number(i.right),
+    i.protocol, i.layers, i.rows, i.cols, ...i.version.split(".").map(Number), Number(i.slot === "B"), flags(i.right, i.wireless),
     ...i.millivolts.flatMap(u16), i.optical, i.profile, ...i.profiles,
   ]);
 export const u32 = (n: number) => [...u16(n & 0xffff), ...u16(n >>> 16)];

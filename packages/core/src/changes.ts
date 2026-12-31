@@ -1,7 +1,7 @@
 import { macroAction, macroSlot } from "./actions";
 import { keys } from "./layout";
 import { mapActions, playedSlots, slotsIn } from "./macros";
-import { limits, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
+import { limits, sameKeys, type Binding, type Combo, type Macro, type Settings, type Swap } from "./settings";
 import { compile } from "./vial";
 
 // The smallest pieces a write is made of. Everything one key does travels
@@ -115,7 +115,7 @@ export const unsent = (device: Settings, draft: Settings, tried?: Settings | nul
 // A combo by its layer and keys: its number changes when edits meet another
 // keyboard. -1 when there is none.
 const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
-export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && pressed(x) === pressed(c));
+export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && sameKeys(x, c));
 
 // `to` with one unit taken from `from`. Settings are never changed in place,
 // so everything else can be shared.

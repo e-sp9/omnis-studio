@@ -1,22 +1,25 @@
 import {
-  blocks, CHUNK, decodeBlocks, decodeInfo, decodeStores, encodeBlocks, fromReports, INFO, READ, REFUSED, REPORT, services, STORES, toReports,
+  blocks, CHUNK, decodeBlocks, decodeInfo, decodeStores, encodeBlocks, fromReports, INFO, PRESSED, READ, REFUSED, REPORT, services, STORES, toReports,
   type BlockName, type Info,
 } from "./custom";
-import { defaults, limits, type Combo, type Settings } from "./settings";
+import { defaults, limits, sameKeys, type Combo, type Settings } from "./settings";
 import { compile, decompile, macroParts, matrix, setting, type Compiled } from "./vial";
 
-// The parts of WebHID used here, so that a test can stand in for them
+// The parts of WebHID used here, so that a test can stand in for them, and so
+// can Web Bluetooth (see bluetooth.ts)
+type Report = { reportId?: number };
+type Arrived = { data: DataView; reportId?: number };
 export interface HidPort {
   readonly productName: string;
   readonly vendorId: number;
   readonly productId: number;
   readonly opened: boolean;
-  readonly collections: readonly { usagePage?: number; usage?: number }[];
+  readonly collections: readonly { usagePage?: number; usage?: number; outputReports?: readonly Report[] }[];
   open(): Promise<void>;
   close(): Promise<void>;
   sendReport(reportId: number, data: Uint8Array<ArrayBuffer>): Promise<void>;
-  addEventListener(type: "inputreport", cb: (e: { data: DataView }) => void): void;
-  removeEventListener(type: "inputreport", cb: (e: { data: DataView }) => void): void;
+  addEventListener(type: "inputreport", cb: (e: Arrived) => void): void;
+  removeEventListener(type: "inputreport", cb: (e: Arrived) => void): void;
 }
 export interface HidApi {
   getDevices(): Promise<HidPort[]>;
@@ -26,8 +29,9 @@ export interface HidApi {
 export type HidFilter = { usagePage: number; usage: number };
 // RMK's Vial interface (rmk 0.9.0 src/hid.rs), and the one Omnis adds
 export const VIAL: HidFilter = { usagePage: 0xff60, usage: 0x61 };
-export const OMNIS: HidFilter = { usagePage: 0xff4f, usage: 0x4f };
-export const speaks = (port: HidPort, f: HidFilter) => port.collections.some((c) => c.usagePage === f.usagePage && c.usage === f.usage);
+export const OMNIS: HidFilter = { usagePage: 0xff61, usage: 0x61 };
+const collection = (port: HidPort, f: HidFilter) => port.collections.find((c) => c.usagePage === f.usagePage && c.usage === f.usage);
+export const speaks = (port: HidPort, f: HidFilter) => !!collection(port, f);
 
 export const GONE = "キーボードとの接続が切れました。";
 const SILENT = "キーボードから応答がありませんでした（時間切れ）。";
@@ -52,18 +56,31 @@ export const sideMarker: Marker = (n) => {
   return { ask, answers: (r) => equal(r.subarray(0, 3), ask) };
 };
 
-// One interface: one report out, one report back, never two at a time
+// One interface: one report out, one report back, never two at a time. Over
+// the cable each interface is a device with unnumbered reports. Over Bluetooth
+// both are in one device, told apart by the number of their reports.
 export class Talk {
   private take: ((reply: Uint8Array | Error) => void) | null = null;
   private late = false;
   private gone = false;
   private marks = 0;
-  private onReport = (e: { data: DataView }) => this.take?.(new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength).slice());
+  private number: number;
+  private onReport = (e: Arrived) => {
+    if ((e.reportId ?? 0) !== this.number || e.data.byteLength < REPORT) return;
+    const report = new Uint8Array(e.data.buffer, e.data.byteOffset, REPORT).slice();
+    if (this.told && report[0] === PRESSED) this.told(report);
+    else this.take?.(report);
+  };
+  // `told`: takes what the keyboard says without being asked
   constructor(
     readonly port: HidPort,
+    channel: HidFilter,
     private marker: Marker,
     private timeoutMs = 1000,
-  ) {}
+    private told?: (report: Uint8Array) => void,
+  ) {
+    this.number = collection(port, channel)?.outputReports?.[0]?.reportId ?? 0;
+  }
   async open() {
     if (!this.port.opened) await this.port.open();
     this.port.addEventListener("inputreport", this.onReport);
@@ -93,7 +110,7 @@ export class Talk {
       this.take = (reply) => {
         if (reply instanceof Error || mine(reply)) end(reply);
       };
-      this.port.sendReport(0, report).catch(() => end(Error(GONE)));
+      this.port.sendReport(this.number, report).catch(() => end(Error(GONE)));
     });
   }
   // An answer that came too late must not be taken for the next one, and not
@@ -206,6 +223,11 @@ export class Keyboard {
   }
   info = async (): Promise<Info> => decodeInfo(await this.record(services.info, INFO));
   stores = async () => decodeStores(await this.record(services.stores, STORES));
+  // Asks to be told what is pressed. Firmware that does not know this refuses.
+  async watch() {
+    const report = [services.watch, 0, 1, 1];
+    return (await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.slice(0, 3))))[0] !== REFUSED;
+  }
 
   // Whether RMK's Vial service is there, and in the version these messages are for
   async greets() {
@@ -233,9 +255,16 @@ export class Keyboard {
     } catch {
       throw Error(UNREADABLE);
     }
+    // A combo said twice reads as one. The other goes with the next write.
+    const layers = decodeBlocks(records).comboLayers;
+    const twice = combos.map((entry, i) => {
+      const at = keymap[layers[i] ?? -1];
+      const ids = entry.slice(0, 4).flatMap((code) => (code && at ? [at.indexOf(code)] : []));
+      return settings.combos[i] === null && settings.combos.some((c) => c && sameKeys(c, { layer: layers[i]!, keys: ids })) ? entry : null;
+    });
     const behavior: Compiled["behavior"] = [];
     if (cut) for (const [id] of compile(settings).behavior) behavior.push([id, await this.behavior(id)]);
-    return { settings, morse, keymap, ...(cut && { behavior }) };
+    return { settings, morse, keymap, twice, ...(cut && { behavior }) };
   }
 
   // Sends what differs, in an order that never leaves a key pointing at
@@ -263,6 +292,7 @@ export class Keyboard {
         await this.setEntry(0x01, i, entry);
         morse[i] = entry;
       }
+    now.combos = now.combos.map((entry, i) => from.twice?.[i] ?? entry);
     const changes = ({ layer, keys }: Combo) => keys.some((id) => next.keymap[layer][id] !== now.keymap[layer][id]);
     const combos = [...now.combos];
     for (const [i, c] of from.settings.combos.entries())
@@ -283,5 +313,6 @@ export class Keyboard {
   }
 }
 // The settings a keyboard holds, and its Morse entries slot by slot. Straight
-// from reading it, also the keycodes and RMK's settings as they are there.
-export type Held = { settings: Settings; morse: number[][] } & Partial<Pick<Compiled, "keymap" | "behavior">>;
+// from reading it, also the keycodes and RMK's settings as they are there, and
+// the combos it has a second time.
+export type Held = { settings: Settings; morse: number[][]; twice?: (number[] | null)[] } & Partial<Pick<Compiled, "keymap" | "behavior">>;

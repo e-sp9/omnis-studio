@@ -39,6 +39,15 @@ describe("tap and hold", () => {
     // Thumbs still hold right after a letter
     expect(run(set(strong), "+17@0 -17@50 +34@120 +0@200 -0@240 -34@300")).toEqual(["tap:K", "layer:Numbers", "tap:1"]);
   });
+  it("sends 英数 and かな as single keys, from a key, a hold and a combo", () => {
+    const e = set((s) => {
+      s.layers[0][35] = { tap: "Eisu", hold: "Primary" };
+      s.layers[0][36] = { tap: "Kana", hold: "Alt" };
+      s.combos[1] = { layer: 0, keys: [10, 11], out: "Eisu" };
+    });
+    expect(run(e, "+35@0 -35@60 +36@400 -36@460 +10@1000 +11@1010 -10@1100 -11@1100")).toEqual(["tap:Eisu", "tap:Kana", "combo:Eisu"]);
+    expect(strokes("Kana", ["Shift"], "Windows")).toBe("Shift+Kana");
+  });
   it("waits as long as it is told", () => {
     const e = set((s) => (s.feel.holdMs = 200));
     e.press(S, 0);

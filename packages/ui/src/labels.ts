@@ -19,7 +19,7 @@ export const groups: readonly (readonly [string, readonly string[]])[] = [
     ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
   ],
   ["音声", ["Toggle", "PTT"]],
-  ["入力", ["Lang", "CapsWord", "Repeat"]],
+  ["入力", ["Eisu", "Kana", "Lang", "Muhenkan", "Henkan", "CapsWord", "Repeat"]],
   ["本体", ["Profile", "Link", "Mac", "Windows"]],
 ];
 
@@ -35,6 +35,7 @@ export function chordParts(a: string, mode: Mode): string[] | null {
   return c && [...c.mods.map((m) => modLabel(m, mode)), ...(c.key ? [legend(c.key, mode)] : [])];
 }
 
+const language = { Eisu: "英数", Kana: "かな", Henkan: "変換", Muhenkan: "無変換" };
 // Legend printed on a keycap
 export function legend(a: string, mode: Mode) {
   switch (a) {
@@ -62,6 +63,11 @@ export function legend(a: string, mode: Mode) {
       return "Win OS";
     case "Lang":
       return "入力切替";
+    case "Eisu":
+    case "Kana":
+    case "Henkan":
+    case "Muhenkan":
+      return language[a];
     case "CapsWord":
       return "単語大文字";
     case "Repeat":
@@ -130,7 +136,34 @@ export const keyText = (d: Settings, layer: number, id: number) => {
   const b = d.layers[layer][id];
   return short(b.tap === "None" ? b.hold : b.tap, d.mode);
 };
-export const comboText = (d: Settings, ids: readonly number[], layer: number) => ids.map((id) => keyText(d, layer, id)).join(" ＋ ");
+
+const rowNames = ["下段", "中段", "上段"];
+const fingers = ["小指", "薬指", "中指", "人差し指", "人差し指の内側"];
+// What each of these keys is called, no two the same: by what it types, and
+// by where it is as well when another key on the layer types the same. A key
+// that does nothing on this layer goes by its name on Base.
+export function keyNames(d: Settings, layer: number, ids: readonly number[]): string[] {
+  const text = (id: number) => {
+    const b = d.layers[layer][id];
+    const on = b.tap === "None" && b.hold === "None" ? 0 : layer;
+    // A click is not the letter L or R
+    const { tap } = d.layers[on][id];
+    return ["Left", "Middle", "Right"].includes(tap) ? legend(tap, d.mode) : keyText(d, on, id);
+  };
+  const texts = keys.map(({ id }) => text(id));
+  return ids.map((id) => {
+    const twins = keys.filter((k) => k.id !== id && texts[k.id] === texts[id]);
+    if (!twins.length) return texts[id];
+    const side = (k: Key) => (k.side === "L" ? "左" : "右");
+    const line = (k: Key) => (k.id >= 30 ? (k.plane === "corner" ? "コーナー" : "親指") : rowNames[k.row]);
+    const finger = (k: Key) => (k.id >= 30 ? String(k.id) : fingers[k.col]);
+    // The shortest of these that tells it from all the others
+    const ways: ((k: Key) => string)[] = [side, line, (k) => side(k) + line(k), (k) => side(k) + finger(k), (k) => `${side(k)}${line(k)}${finger(k)}`];
+    const way = ways.find((w) => twins.every((k) => w(k) !== w(keys[id])));
+    return `${(way ?? side)(keys[id])} ${texts[id]}`;
+  });
+}
+export const comboText = (d: Settings, ids: readonly number[], layer: number) => keyNames(d, layer, ids).join(" ＋ ");
 
 // A combo by its keys and what they do together, e.g. "F ＋ J  入力切替"
 export const comboLabel = (d: Settings, c: NonNullable<Settings["combos"][number]>) => `${comboText(d, c.keys, c.layer)}  ${legend(c.out, d.mode).replace("Bksp", "⌫")}`;
@@ -208,6 +241,14 @@ export function describe(a: string, mode: Mode) {
       return "Windows 用の割り当てに切り替える";
     case "Lang":
       return `日本語と英字の入力を切り替える（${m.Lang} を送信）`;
+    case "Eisu":
+      return "英数入力にする（IME オフ）";
+    case "Kana":
+      return "かな入力にする（IME オン）";
+    case "Henkan":
+      return "変換キー（Windows 向け）";
+    case "Muhenkan":
+      return "無変換キー（Windows 向け）";
     case "CapsWord":
       return "次の 1 語だけ大文字で入力する";
     case "Repeat":
@@ -242,7 +283,6 @@ export function bindingText(b: Settings["layers"][number][number], mode: Mode) {
     .join(" / ");
 }
 
-const fingers = ["小指", "薬指", "中指", "人差し指", "人差し指の内側"];
 export function where(k: Key) {
   const side = k.side === "L" ? "左手" : "右手";
   if (k.id === 30) return `${side} · ドラム手前の上 · クリックキー 1u`;
@@ -251,7 +291,7 @@ export function where(k: Key) {
   if (k.name === "macro") return `${side} · ドラム奥 · マクロバー · ${k.width} × ${k.depth} mm`;
   if (k.id >= 33)
     return `${side} · 親指 · ${k.units === 1.25 ? "内側（主親指）1.25u" : k.name === "thumb2" ? "中央 1u" : "外側 1u"}`;
-  return `${side} · ${["下段", "中段", "上段"][k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;
+  return `${side} · ${rowNames[k.row]} · ${fingers[k.col]}${k.id === 13 || k.id === 16 ? " · ホーミング突起" : ""}`;
 }
 
 // The ways to bring up the given layer: by holding keys where that is

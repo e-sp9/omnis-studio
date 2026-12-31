@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { actions, chord, defaults, face, keys, project, type Mod } from "@omnis/core";
-import { arrange, Board, capLines, chordParts, comboLabel, groups, legend, paletteLabel, describe as describeAction, activators, ballAngle, Dots, ems, layerKind, Links, Reticle, triLink, where } from "./index";
+import { arrange, Board, capLines, chordParts, comboLabel, comboText, groups, keyNames, legend, paletteLabel, describe as describeAction, activators, ballAngle, Dots, ems, layerKind, Links, Reticle, triLink, where } from "./index";
 
 const s = defaults();
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);
@@ -76,6 +76,31 @@ describe("what keys do together", () => {
   it("names a combo by its keys and its result", () => {
     expect(comboLabel(s, s.combos[0]!)).toBe("F ＋ J  入力切替");
     expect(comboLabel(s, { layer: 3, keys: [7, 15], out: "Bksp" })).toBe("↑ ＋ F12  ⌫");
+  });
+  it("gives each key a name of its own when two types the same", () => {
+    const d = defaults();
+    const names = (...ids: number[]) => keyNames(d, 0, ids);
+    expect(names(13, 16, 3, 18, 30, 31)).toEqual(["F", "J", "R", "L", "Click L", "Click R"]);
+    // J types F as well: F + F in the owner's picture
+    d.layers[0][16].tap = "F";
+    expect(names(13, 16)).toEqual(["左 F", "右 F"]);
+    expect(comboText(d, [13, 16], 0)).toBe("左 F ＋ 右 F");
+    expect(comboLabel(d, { layer: 0, keys: [13, 16], out: "Lang" })).toBe("左 F ＋ 右 F  入力切替");
+    // On one hand by the row, then by the finger
+    d.layers[0][16].tap = "J";
+    d.layers[0][3].tap = "F";
+    expect(names(13, 3)).toEqual(["中段 F", "上段 F"]);
+    d.layers[0][3].tap = "R";
+    d.layers[0][12].tap = "F";
+    expect(names(12, 13)).toEqual(["左中指 F", "左人差し指 F"]);
+    // Whatever is on them, no two keys go by the same name
+    for (const k of d.layers[0]) k.tap = "F";
+    expect(new Set(names(...keys.map((k) => k.id))).size).toBe(40);
+  });
+  it("calls a key that does nothing on a layer by its name on Base", () => {
+    const d = defaults();
+    d.layers[3][1] = { tap: "None", hold: "None" };
+    expect(keyNames(d, 3, [1])).toEqual(["W"]);
   });
   it("joins the two layer keys that open Nav, on Base and on Nav", () => {
     expect(triLink(s, 0)).toBeNull();
