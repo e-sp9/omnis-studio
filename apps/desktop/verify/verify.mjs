@@ -73,6 +73,9 @@ function custom() {
   s.layers[0][39] = { tap: "F9", hold: "Shift" };
   s.layers[1][5] = { tap: "F5", hold: "None" };
   s.layers[3][16] = { tap: "Home", hold: "Shift" };
+  // One key for English and one for Japanese
+  s.layers[3][35] = { tap: "Eisu", hold: "None" };
+  s.layers[3][36] = { tap: "Kana", hold: "None" };
   // The longest values the HUD's band has to hold
   s.dial = { normal: "横スクロール", shift: "縦スクロール", nav: "横スクロール" };
   s.pointer = { ...core.face({ angle: -45, swap: true, invert_x: true, invert_y: true }), gain: 2500, autoClickMs: 1500 };
@@ -528,6 +531,7 @@ async function hudLayers() {
     await until(hud, (l) => document.querySelector("main")?.dataset.layer === String(l), l);
     const got = await hud.evaluate(() => ({
       labels: [...document.querySelectorAll(".board [data-key]")].map((g) => [+g.dataset.key, g.dataset.label]),
+      caps: [35, 36].map((id) => document.querySelector(`.board [data-key="${id}"]`).textContent.trim()),
       kind: document.querySelector(".h-kind").textContent,
       held: [...document.querySelectorAll(".board .is-held")].map((g) => +g.dataset.key),
       names: [...document.querySelectorAll("[data-link]")].map((l) => l.textContent),
@@ -542,7 +546,7 @@ async function hudLayers() {
     await audit(hud, decoder, "hud", `custom-0${l + 1}-${["base", "numbers", "symbols", "nav"][l]}`, { hud: true });
   }
   gate(
-    "HUD shows the imported keys on every layer, with its combos, dial, trackball and layer keys",
+    "HUD shows the imported keys on every layer, 英数 and かな among them, with its combos, dial, trackball and layer keys",
     layers.every((x) => x.mismatched === 0) &&
       layers.map((x) => x.kind).join() === "いつも有効なレイヤー,Enter を押している間,Space を押している間,Esc か親指キーを押している間" &&
       layers.map((x) => x.held.join()).join("|") === "|38|34|0,37" &&
@@ -551,6 +555,7 @@ async function hudLayers() {
       layers[3].names.join("|") === "F12 ＋ ↓  Home|Shift ＋ ⌫  Del|Enter ＋ Space でも開く" &&
       // Lines for three names or fewer; with more they would only cross
       layers.map((x) => x.lines).join() === "0,0,0,5" &&
+      layers[3].caps.join() === "英数,かな" &&
       layers[0].foot.includes("ドラム横スクロールShift縦スクロールNav横スクロール") &&
       layers[0].foot.includes("-45° · ×2.50 · 1500 ms で自動クリック · 縦横入替・左右逆・上下逆"),
     { layers },
@@ -607,7 +612,7 @@ async function hudFull() {
 // bindingText as the drawing writes it (data-label)
 function bindingText([tap, hold], mode) {
   const legend = (a) =>
-    ({ None: "", Toggle: "Voice", PTT: "PTT", Left: "Click L", Middle: "Click M", Right: "Click R", Numbers: "02 Num", Symbols: "03 Sym", Nav: "04 Nav", Mac: "Mac OS", Windows: "Win OS" })[a] ??
+    ({ None: "", Toggle: "Voice", PTT: "PTT", Left: "Click L", Middle: "Click M", Right: "Click R", Numbers: "02 Num", Symbols: "03 Sym", Nav: "04 Nav", Mac: "Mac OS", Windows: "Win OS", Eisu: "英数", Kana: "かな" })[a] ??
     core.shortcuts[mode][a] ??
     a;
   return [legend(tap) || (hold === "None" ? "なし" : ""), hold === "None" ? "" : legend(hold)].filter(Boolean).join(" / ");
