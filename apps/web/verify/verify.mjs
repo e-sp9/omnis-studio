@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, oneHoldsIt, recovers, setBack, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, oneHoldsIt, recovers, setBack, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst, takenBack } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -352,6 +352,10 @@ try {
       `set back to what it was before (${what}), with a change ${bound ? "for the first one" : "for any keyboard"}`,
       (page) => setBack(page, core, bound, what),
     ]))),
+    ...Object.fromEntries([["combo", "same"], ["combo", "another"], ["combo", "full"], ["swap", "same"], ["swap", "another"], ["swap", "full"], ["macro", "same"], ["macro", "another"], ["gone", "same"], ["gone", "another"]].map(([what, where]) => [
+      `taken back without a keyboard, and another one has it (${what}, ${where})`,
+      (page) => takenBack(page, core, what, where),
+    ])),
     "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
     "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
     "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),

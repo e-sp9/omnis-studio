@@ -1412,6 +1412,94 @@ export async function setBack(page, core, bound, what) {
   assert.equal(await kept(page), null);
 }
 
+// PR #32 review, round 5, Major. The time to sleep is to be 30 minutes, and later on
+// something is added and taken away again, none of it written. The other keyboard has
+// its own one for the same keys: that stays as it is, wherever it is kept there
+// (`where`: in the same place, in another one, or with all eight places taken), and
+// only the time to sleep is written. `what`: "gone" is one that the first keyboard had
+// and that was really taken away, so there it goes from the other one as well.
+export async function takenBack(page, core, what, where) {
+  const J = (out) => ({ layer: 0, keys: [1, 2], out });
+  const alt = (out) => ({ mod: "Alt", key: "Bksp", out });
+  const at = where === "same" ? 0 : 5;
+  const mine = like(core.defaults(), (s) => {
+    s.power.sleepMin = 60;
+    s.combos.fill(null);
+    if (what === "gone") s.combos[0] = J("Esc");
+  });
+  const theirs = like(mine, (s) => {
+    if (what === "swap") {
+      if (where === "full") s.swaps = s.swaps.map((_, i) => ({ mod: "Ctrl", key: "QWERTYUI"[i], out: "Del" }));
+      s.swaps[at] = alt("Tab");
+    } else if (what === "macro") {
+      s.macros[0] = { steps: [{ press: "C" }] };
+      s.layers[0][where === "same" ? 1 : 2].tap = "Macro:1";
+    } else {
+      if (where === "full") s.combos = s.combos.map((_, i) => ({ layer: 1, keys: [i, i + 10], out: "Del" }));
+      else s.combos[0] = null;
+      s.combos[at] = J("Tab");
+    }
+  });
+  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
+  const more = like(shorter, (s) => {
+    if (what === "combo") s.combos[0] = J("Esc");
+    if (what === "swap") s.swaps[0] = alt("Esc");
+    if (what === "gone") s.combos[0] = null;
+    if (what !== "macro") return;
+    s.macros[0] = { steps: [{ press: "A" }, { press: "B" }] };
+    s.layers[0][1].tap = "Macro:1";
+  });
+  const all = (s, which) => holds(page, core, s, which).then(async () => {
+    const sent = core.encodeBlocks(s);
+    const now = await board(page, ([which, ids]) => ids.map(([name, id]) => [name, [...window[which].records.get(id)]]), [which, Object.entries(core.blocks)]);
+    for (const [name, is] of now) assert.deepEqual(is.slice(0, sent[name].length), [...sent[name]], name);
+  });
+  const other = (plugged) => board(page, (x) => sessionStorage.setItem("other", JSON.stringify(x)), { permitted: plugged, plugged, holds: theirs });
+  await other(false);
+  await board(page, (s) => window.board.load(s), mine);
+  await join(page, "hid");
+  await real(page);
+  await saved(page);
+  await upload(page, core.settingsFile(shorter));
+  await pending(page, 1);
+  await visit(page, { plugged: true });
+  await real(page);
+  await pending(page, 1);
+  await upload(page, core.settingsFile(more));
+  const added = core.diff(mine, more).length;
+  await pending(page, added);
+  // No keyboard is there when it is taken away again
+  await visit(page, { plugged: false });
+  await away(page);
+  await pending(page, added);
+  if (what === "combo") {
+    await page.locator(".combos-open").click();
+    await button(page, "W ＋ E の同時押しを消す").click();
+  } else if (what === "swap") {
+    const [on, id] = core.defaults().layers.flatMap((row, l) => row.flatMap((b, id) => (b.tap === "Bksp" ? [[l, id]] : [])))[0];
+    await layer(page, on).click();
+    await key(page, id).click();
+    if (!(await button(page, "この置き換えを消す").isVisible())) await page.locator(".more > summary").click();
+    await button(page, "この置き換えを消す").click();
+  } else if (what === "macro") await upload(page, core.settingsFile(shorter));
+  const left = what === "gone" ? 2 : 1;
+  await pending(page, left);
+  // Only the other one is there from now on
+  await other(true);
+  await visit(page, { plugged: false });
+  await real(page);
+  await pending(page, left);
+  await all(theirs, "other");
+  await write(page);
+  await saved(page);
+  await all(like(theirs, (s) => {
+    s.power.sleepMin = 30;
+    if (what === "gone") s.combos[at] = null;
+  }), "other");
+  await all(mine, "board");
+  assert.equal(await keysOf(page), 0);
+}
+
 // PR #32 review, round 2, Major. What is left is for a keyboard with a number. After
 // a reload the one on the air holds the same and says none, and then another one
 // with a number of its own is plugged in, which holds the same as well.

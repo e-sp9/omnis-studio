@@ -2,12 +2,14 @@ import {
   allUnits,
   applyUnit,
   atRisk,
+  changedIn,
   diff,
   differs,
   leftBy,
   rebase,
   unitKey,
   unsent,
+  type Except,
   type Unit,
 } from "./changes";
 import { sameBoard } from "./custom";
@@ -260,18 +262,31 @@ function both(s: SyncState): { origin: Settings; draft: Settings; tried?: Settin
 
 // The edits on screen, placed on what a keyboard holds: those from before first,
 // and then what was changed since. Throws when there is no room (see `rebase`).
-function place(s: SyncState, onto: Settings): Settings {
+//
+// What was changed since is not placed from before as well (`later`: the same, of
+// the edits on top of these). And when that set it back to where it began, it is
+// no change at all: whatever the keyboard has there stays.
+function place(s: SyncState, onto: Settings, later?: Except): Settings {
   const from = basis(s);
-  if (!s.before) return rebase(from, s.draft, onto);
+  if (!s.before && !later) return rebase(from, s.draft, onto);
+  later ??= { names: new Set(), macros: s.draft.macros.filter((_, slot) => differs(s.device, s.draft, { kind: "macro", slot })) };
+  // What a write may have taken along is brought back in any case
+  const along = changedIn(s.device, from);
+  const except = (names: Iterable<string>): Except => ({
+    names: new Set([...names].filter((n) => !along.has(n))),
+    macros: [...later.macros, ...s.device.macros.filter((_, slot) => along.has(unitKey({ kind: "macro", slot })))],
+  });
+  if (!s.before) return rebase(from, s.draft, onto, except(later.names));
   const { was, draft, guess } = s.before;
-  // (With what a write to the guess may have taken along)
-  if (guess) return rebase(put(draft, from, diff(s.device, from)), s.draft, place(was, onto));
-  const left = new Set(pending(s).map(unitKey));
-  if (!left.size) return onto;
-  const next = rebase(draft, s.draft, place(was, onto));
-  // Set back to where it began is no change, whatever the keyboard has there
-  const back = diff(draft, s.draft).filter((u) => !left.has(unitKey(u)) && !["macro", "combo", "swap"].includes(u.kind));
-  return rebase(put(onto, next, back), onto, next);
+  if (!guess && !pending(s).length) return onto;
+  const since = changedIn(draft, s.draft);
+  // (On a guess, what it had already may still be a change from before it)
+  const left = [changedIn(s.device, s.draft), changedIn(s.device, attempt(s) ?? s.device), ...(guess ? [changedIn(was.device, s.draft)] : [])];
+  const none = [...since].filter((n) => !left.some((l) => l.has(n)));
+  // (Macros go by their numbers, which are others there)
+  const first = place(was, onto, { names: new Set([...later.names, ...since].filter((n) => !n.startsWith("macro:"))), macros: later.macros });
+  const names = [...later.names, ...none];
+  return guess ? rebase(put(draft, from, diff(s.device, from)), s.draft, first, except(names)) : rebase(draft, s.draft, first, { names: new Set(names), macros: later.macros });
 }
 // The same for what a discard goes back to
 function placeBase(s: SyncState, onto: Settings): Settings {

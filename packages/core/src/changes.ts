@@ -117,6 +117,26 @@ export const unsent = (device: Settings, draft: Settings, tried?: Settings | nul
 const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
 export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && sameKeys(x, c));
 
+const replaced = (w: Swap) => `${w.mod}:${w.key}`;
+const named = (kind: "combo" | "swap", v: Combo | Swap) => `${kind}:${"keys" in v ? pressed(v) : replaced(v)}`;
+
+// What is not the same in `a` and `b`, or plays a macro that is not: combos by
+// their keys and replacements by theirs, whatever their numbers are, and the rest
+// by unit.
+export function changedIn(a: Settings, b: Settings): Set<string> {
+  const edited = new Set(diff(a, b).map(unitKey));
+  const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some((slot) => edited.has(unitKey({ kind: "macro", slot })));
+  const names = new Set([...edited].filter((k) => !/^(combo|swap):/.test(k)));
+  b.layers.forEach((row, layer) => row.forEach((v, id) => replays(v) && names.add(unitKey({ kind: "key", layer, id }))));
+  for (const kind of ["combo", "swap"] as const) {
+    const entries = (s: Settings) => new Map(s[slotted[kind]].flatMap((v) => (v ? [[named(kind, v), v] as const] : [])));
+    const [was, now] = [entries(a), entries(b)];
+    for (const name of new Set([...was.keys(), ...now.keys()]))
+      if (!same(was.get(name), now.get(name)) || replays(now.get(name) ?? null)) names.add(name);
+  }
+  return names;
+}
+
 // `to` with one unit taken from `from`. Settings are never changed in place,
 // so everything else can be shared.
 export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
@@ -186,17 +206,26 @@ function placed<T>(was: (T | null)[], now: (T | null)[], there: (T | null)[], ch
 // had on screen. They keep their slot, unless a key that was not changed plays
 // that slot on the keyboard; then they move to a free one. Throws when there
 // is none, so that no macro is ever replaced for a key nobody touched.
-export function rebase(origin: Settings, draft: Settings, onto: Settings): Settings {
-  const edits = diff(origin, draft);
+//
+// `except`: changes that do not count (`names`, see `changedIn`). What `onto` has
+// there stays, and of the macros only those in `macros` go along unless a change
+// that counts plays them.
+export type Except = { names: ReadonlySet<string>; macros: readonly (Macro | null)[] };
+export function rebase(origin: Settings, draft: Settings, onto: Settings, except?: Except): Settings {
+  const skips = (name: string) => !!except?.names.has(name);
+  const edits = diff(origin, draft).filter((u) => u.kind === "macro" || !skips(unitKey(u)));
   if (!edits.length) return onto;
   const edited = new Set(edits.map(unitKey));
   const moved = (slot: number) => edited.has(unitKey({ kind: "macro", slot }));
   const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some(moved);
+  // For its own sake, and not only for what plays it
+  const counts = (slot: number) => moved(slot) && !skips(unitKey({ kind: "macro", slot }));
   // Until every slot is known, macros of the screen are told apart by a mark
   const mark = "screen:";
   const own = <T extends Binding | Combo | Swap>(v: T) => mapActions(v, (a) => (macroSlot(a) === null ? a : mark + a));
-  const wanted = new Set(draft.macros.flatMap((m, i) => (m && moved(i) ? [i] : [])));
-  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", was: (T | null)[], now: (T | null)[], there: (T | null)[], about: (v: T) => string, what: string) => {
+  const wanted = new Set(draft.macros.flatMap((m, i) => (m && counts(i) && (!except || except.macros.some((x) => same(x, m))) ? [i] : [])));
+  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", from: (T | null)[], to: (T | null)[], there: (T | null)[], about: (v: T) => string, what: string) => {
+    const [was, now] = [from, to].map((list) => list.map((v) => (v && skips(named(kind, v)) ? null : v)));
     const changed = now.map((v, slot) => edited.has(unitKey({ kind, slot })) || replays(v));
     now.forEach((v, i) => changed[i] && slotsIn(v).forEach((slot) => wanted.add(slot)));
     return placed(was, now.map((v) => v && own(v)), there, (i) => changed[i], about, what);
@@ -205,13 +234,14 @@ export function rebase(origin: Settings, draft: Settings, onto: Settings): Setti
     ...edits.filter((u) => !["key", "macro", "combo", "swap"].includes(u.kind)).reduce((s, u) => applyUnit(s, draft, u), onto),
     layers: draft.layers.map((row, layer) =>
       row.map((b, id) => {
-        if (!edited.has(unitKey({ kind: "key", layer, id })) && !replays(b)) return onto.layers[layer][id];
+        const key = unitKey({ kind: "key", layer, id });
+        if (skips(key) || (!edited.has(key) && !replays(b))) return onto.layers[layer][id];
         slotsIn(b).forEach((slot) => wanted.add(slot));
         return own(b);
       }),
     ),
     combos: listed("combo", origin.combos, draft.combos, onto.combos, pressed, "同時押し"),
-    swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, (w) => `${w.mod}:${w.key}`, "キーの置き換え"),
+    swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, replaced, "キーの置き換え"),
   };
   // Played by what was not changed
   const kept = playedSlots(next);
@@ -219,7 +249,7 @@ export function rebase(origin: Settings, draft: Settings, onto: Settings): Setti
   // Taken away here: also there, or the beginning a write that was cut off left
   const begins = (m: Macro, whole: Macro | null) => m.steps.every((step, i) => same(step, whole?.steps[i]));
   for (const [i, m] of draft.macros.entries())
-    if (!m && moved(i) && !kept.has(i) && onto.macros[i] && begins(onto.macros[i], origin.macros[i])) macros[i] = null;
+    if (!m && counts(i) && !kept.has(i) && onto.macros[i] && begins(onto.macros[i], origin.macros[i])) macros[i] = null;
   const place = new Map<number, number>();
   for (const i of wanted) if (!kept.has(i) || (!moved(i) && same(onto.macros[i], draft.macros[i]))) place.set(i, i);
   for (const i of wanted) {

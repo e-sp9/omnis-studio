@@ -305,3 +305,98 @@ describe("the keyboard a write was begun on", () => {
     expect([saves(s), owed(keptBy(s))]).toEqual([null, null]);
   });
 });
+
+// PR #32 review, round 5: what was added and taken away again before it was ever
+// written is no change, so the one that another keyboard has there stays.
+describe("what was added and taken away again", () => {
+  const empty = change((s) => ((s.power.sleepMin = 60), s.combos.fill(null)));
+  const sleep: Change = (s) => (s.power.sleepMin = 30);
+  const fill: Change = (s) => {
+    s.combos = s.combos.map((_, i) => ({ layer: 1, keys: [i, i + 10], out: "Del" }));
+    s.swaps = s.swaps.map((_, i) => ({ mod: "Ctrl", key: "QWERTYUI"[i], out: "Del" }));
+  };
+  const plays = (id: number, slot: number, press: string): Change => (s) => {
+    s.macros[slot] = { steps: [{ press }] };
+    s.layers[0][id].tap = macroAction(slot);
+  };
+  const W = (more: object): Change => (s) => void Object.assign(s.layers[0][1], more);
+  // [what, added, what the other one has]
+  const added: [string, Change, Change][] = [
+    ...([["in the same place", 0, () => {}], ["in another place", 5, () => {}], ["with all places taken", 5, fill]] as const).flatMap(([where, at, rest]): [string, Change, Change][] => [
+      [`a combo, ${where}`, (s) => (s.combos[0] = J("Esc")), (s) => (rest(s), (s.combos[at] = { ...J("Tab"), keys: [2, 1] }))],
+      [`a replacement, ${where}`, (s) => (s.swaps[0] = alt("Esc")), (s) => (rest(s), (s.swaps[at] = alt("Tab")))],
+    ]),
+    ["a combo, with all places taken by others", (s) => (s.combos[0] = J("Esc")), fill],
+    ["a replacement, with all places taken by others", (s) => (s.swaps[0] = alt("Esc")), fill],
+    ["a combo that plays a macro", (s) => (plays(1, 0, "A")(s), (s.combos[0] = J(macroAction(0)))), (s) => (plays(9, 0, "B")(s), (s.combos[4] = J(macroAction(0))))],
+    ["a macro on the same key", plays(1, 0, "A"), plays(1, 0, "B")],
+    ["a macro on another key", plays(1, 0, "A"), plays(9, 0, "B")],
+    ["a macro that nothing plays", plays(1, 0, "A"), (s) => (s.macros[0] = { steps: [{ press: "B" }] })],
+    ["a macro, with all places taken", plays(1, 0, "A"), (s) => s.macros.forEach((_, i) => plays(i + 1, i, "B")(s))],
+    ["a key", W({ tap: "X" }), W({ tap: "Y" })],
+    ["a long press", W({ hold: "Shift" }), W({ hold: "Ctrl" })],
+    ["pressing twice", W({ double: "X" }), W({ double: "Y" })],
+    ["the drum", (s) => (s.drum.glideMs = 800), (s) => (s.drum.glideMs = 500)],
+    ["the trackball", (s) => (s.pointer.gain = 2000), (s) => (s.pointer.gain = 1500)],
+    ["the mode", (s) => (s.mode = "Windows"), (s) => (s.mode = "Windows")],
+  ];
+  const on = (device: Settings, id: string): SyncEvent => ({ type: "attach", device, id });
+  const again = (s: SyncState) => open(saves(s)).s;
+  // Taken away with no keyboard there, or on the one it was looked at on
+  const left = (add: Change, when: string, device = empty) => {
+    const [less, more] = [change(sleep, device), change((s) => (sleep(s), add(s)), device)];
+    const [first, then] = when === "without a keyboard" ? [less, more] : [more, less];
+    const s = again(run([guess(device), edit(then)], again(run([guess(device), edit(first)]))));
+    return when === "without a keyboard" ? again(sync(s, edit(less))) : s;
+  };
+  describe.each(["without a keyboard", "on a guess"])("%s", (when) => {
+    it.each(added)("leaves the other keyboard as it is: %s", (_, add, has) => {
+      const s = left(add, when);
+      expect(pending(s).map(unitKey)).toEqual(["power:sleepMin"]);
+      const other = change(has, empty);
+      for (const e of [on(other, B), guess(other, B)]) {
+        const there = sync(s, e);
+        expect([there.attached, pending(there).map(unitKey), there.draft]).toEqual([true, ["power:sleepMin"], change(sleep, other)]);
+      }
+      // And the first one, too
+      expect(sync(s, on(empty, A)).draft).toEqual(change(sleep, empty));
+    });
+  });
+  it("is over when it is added once more, or is another one in the end", () => {
+    const s = left((s) => (s.combos[0] = J("Esc")), "without a keyboard");
+    const other = change((s) => (s.combos[5] = J("Tab")), empty);
+    const once = sync(again(sync(s, edit(change((s) => (s.combos[0] = J("Lang")), s.draft)))), on(other, B));
+    expect([pending(once).map(unitKey), once.draft.combos[5]]).toEqual([["combo:5", "power:sleepMin"], J("Lang")]);
+    // W and E became W and R: that is what was added, and W and E stay
+    const WR = { layer: 0, keys: [1, 3], out: "Esc" };
+    const more = again(run([guess(empty), edit(change((s) => (s.combos[0] = J("Esc")), change(sleep, empty)))], again(run([guess(empty), edit(change(sleep, empty))]))));
+    const there = sync(again(sync(more, edit(change((s) => (s.combos[0] = WR), more.draft)))), on(other, B));
+    expect([pending(there).map(unitKey), there.draft.combos[0], there.draft.combos[5]]).toEqual([["combo:0", "power:sleepMin"], WR, J("Tab")]);
+  });
+  it.each([0, 5])("is not what was there and is taken away: that goes from the other one as well (place %i)", (at) => {
+    const device = change((s) => ((s.combos[0] = J("Esc")), (s.swaps[0] = alt("Esc"))), empty);
+    const other = change((s) => ((s.combos[at] = J("Tab")), (s.swaps[at] = alt("Tab"))), empty);
+    const gone: Change = (s) => ((s.combos[0] = null), (s.swaps[0] = null));
+    const first = again(run([guess(device), edit(change(sleep, device))]));
+    // On the keyboard, and without one
+    const a = again(run([guess(device), edit(change(gone, first.draft))], first));
+    const b = again(sync(again(run([guess(device), edit(change(W({ tap: "X" }), first.draft))], first)), edit(change((s) => (gone(s), W({ tap: "W" })(s)), first.draft))));
+    for (const s of [a, b]) {
+      const there = sync(s, on(other, B));
+      expect([pending(there).map(unitKey), there.draft]).toEqual([[`combo:${at}`, `swap:${at}`, "power:sleepMin"], change(sleep, empty)]);
+    }
+  });
+  it("leaves what a write that was cut off took along to be put back", () => {
+    // W is to be X there, which takes W and E off the keyboard for a moment
+    const device = change((s) => (s.combos[2] = J("Tab")), empty);
+    const first = run([{ type: "restore", origin: empty, draft: change(sleep, empty) }, guess(device), edit(change((s) => (sleep(s), W({ tap: "X" })(s)), device)), { type: "commit" }]);
+    const s = again(sync(first, { type: "failed", id: first.writing!.id, reason: "timeout" }));
+    const half = change((s) => ((s.combos[2] = null), W({ tap: "X" })(s)), device);
+    const since = [s, again(sync(again(sync(s, edit(change((s) => (s.swaps[0] = alt("Esc")), s.draft)))), edit(s.draft)))];
+    for (const s of since) {
+      expect(sync(s, on(half, B)).refused).not.toBeNull();
+      const there = sync(s, on(half, A));
+      expect([there.draft, there.bound, there.base.combos]).toEqual([change((s) => (sleep(s), W({ tap: "X" })(s)), device), true, device.combos]);
+    }
+  });
+});
