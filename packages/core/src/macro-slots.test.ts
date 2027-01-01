@@ -93,6 +93,32 @@ describe("two keys with the same steps in two slots", () => {
   });
 });
 
+// PR #32 review, round 8, Major 2
+describe("one key, combo or replacement with the same steps in two places", () => {
+  const two: Change = (s) => (has(0, "A")(s), has(1, "A")(s));
+  const at = [macroAction(0), macroAction(1)];
+  type Place = [string, (one: string, other: string) => Change];
+  const key = (one: "tap" | "hold" | "double" | "again", other: typeof one): Place => [
+    `${one} and ${other}`, (a, b) => (s) => void Object.assign(s.layers[0][Q], { tap: "Q", hold: "None", double: "None" }, { [one]: a, [other]: b }),
+  ];
+  const places = (["tap", "hold", "double", "again"] as const).flatMap((one, i, all) => all.slice(i + 1).map((other) => key(one, other)));
+  const swap: Place = ["key and out of a replacement", (key, out) => (s) => void (s.swaps[0] = { mod: "Alt", key, out })];
+  describe.each([...places, swap])("%s", (_, put) => {
+    it.each([0, 1])("W goes on sharing the one it shared (%i), and no other", (i) => {
+      const origin = change(defaults(), two, put(at[0], at[1]), tap(W, at[i]));
+      const device = change(origin, tap(E, "Z"));
+      const s = written(sync(sync(initialSync(defaults(), "batch"), { type: "restore", origin, draft: change(origin, hold(W, "Ctrl")) }), on(device)));
+      expect(s.device).toEqual(change(device, hold(W, "Ctrl")));
+      // The steps of W are changed later
+      const more = change(s.draft, has(slot(s.draft, W)!, "X"));
+      expect(more.macros.slice(0, 2)).toEqual([steps(i ? "A" : "X"), steps(i ? "X" : "A")]);
+      // The same where the keyboard has them the other way round
+      const turned = change(device, put(at[1], at[0]), tap(W, at[1 - i]));
+      expect(rebase(origin, change(origin, hold(W, "Ctrl")), turned)).toEqual(change(turned, hold(W, "Ctrl")));
+    });
+  });
+});
+
 describe("the slot of a macro", () => {
   const one = (device: Settings, origin = own, draft = change(own, sleep(30), plays(W, 0, "A"))) => rebase(origin, draft, device);
   it.each([
@@ -170,12 +196,12 @@ describe("edits at random", () => {
   const random = (seed: number) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   const text = (m: Macro | null) => m && JSON.stringify(m.steps);
   // What everything does, by what it is for, and the macros it plays
-  type Does = Map<string, { does: string; plays: number[] }>;
+  type Does = Map<string, { does: string; plays: number[]; places: (number | null)[] }>;
   const all = (s: Settings): Does => {
     const to: Does = new Map();
     const add = (name: string, ...actions: (string | undefined)[]) => {
       const slots = actions.map((a) => macroSlot(a ?? ""));
-      to.set(name, { does: JSON.stringify(slots.map((slot, i) => (slot === null ? actions[i] : text(s.macros[slot])))), plays: slots.filter((x) => x !== null) });
+      to.set(name, { does: JSON.stringify(slots.map((slot, i) => (slot === null ? actions[i] : text(s.macros[slot])))), plays: slots.filter((x) => x !== null), places: slots });
     };
     s.layers[0].forEach((b, id) => add(`key ${id}`, b.tap, b.hold, b.double));
     for (const c of s.combos) if (c) add(`combo ${c.keys}`, c.out);
@@ -266,8 +292,9 @@ describe("edits at random", () => {
         expect(new Set(where.values()).size, why).toBe(where.size);
         for (const [i, at] of where) {
           if (!stays.has(at)) continue;
-          // Something that was not changed plays it: that did so on screen, too
-          expect([...want].some(([n, v]) => !changed.has(n) && v.plays.includes(i) && has.get(n)?.plays.includes(at)), `${why}: macro ${i}`).toBe(true);
+          // Something that was not changed plays it: that did so on screen, too, and there
+          // in the same place
+          expect([...want].some(([n, v]) => !changed.has(n) && v.places.some((slot, k) => slot === i && has.get(n)?.places[k] === at)), `${why}: macro ${i}`).toBe(true);
         }
         if (new Set([...where.keys()].map((i) => text(draft.macros[i]))).size < where.size) seen.alike++;
         // What nothing plays there stays, unless it was taken away or changed here

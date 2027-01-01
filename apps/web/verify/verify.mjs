@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, notTaken, noNumberBetween, oneHoldsIt, ownMacros, recovers, setBack, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, notTaken, noNumberBetween, oneHoldsIt, ownMacros, recovers, restComes, setBack, setBackAndLoaded, sharedWithHold, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -357,6 +357,9 @@ try {
       `the same steps in three places, ${played ? "one of them played" : "one of them not played"}${there ? ", and only long presses are new" : ""}`,
       (page) => ownMacros(page, core, played, there),
     ]))),
+    "a change that is set back on it, and another one that is not": (page) => setBackAndLoaded(page, core),
+    "the same steps when a key is pressed and when it is held": (page) => sharedWithHold(page, core),
+    "a guess that was wrong, and the rest of the first one comes soon or late": (page) => restComes(page, core, (state) => inspect(page, state, 40)),
     "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
     "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
     "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),

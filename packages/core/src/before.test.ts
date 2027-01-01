@@ -163,6 +163,38 @@ describe("a guess that nobody has judged when the next keyboard is there", () =>
   });
 });
 
+// PR #32 review, round 8, Major 1. The same keyboard, loaded again after something else
+// was changed on it elsewhere: what was set back by hand does not come back, and what was
+// changed since stays.
+describe("the same keyboard after a reload, with a change that was made elsewhere", () => {
+  const again = (offline: Settings, held: Settings, edits: (shown: Settings) => Settings[], now: Settings) => {
+    const first = run([{ type: "restore", origin: defaults(), draft: offline }, guess(held)]);
+    const s = reload(edits(first.draft).map(edit).reduce(sync, first));
+    return [guess(now), on(now)].map((e) => sync(s, e));
+  };
+  const [W, QW] = [(s: Settings) => tap(1, "Y", s), (s: Settings) => tap(0, "Q", tap(1, "Y", s))];
+  it("keeps the change made on it when the first one was set back", () => {
+    for (const s of again(X, defaults(), (d) => [W(d), QW(d)], tap(2, "Z")))
+      expect([s.draft, left(s), s.bound]).toEqual([tap(1, "Y", tap(2, "Z")), ["key:0:1"], true]);
+  });
+  it("does so when it held another one of the first changes, and still does", () => {
+    const P = (s: Settings) => tap(5, "P", s);
+    for (const s of again(P(X), P(defaults()), (d) => [W(d), QW(d)], tap(2, "Z", P(defaults()))))
+      expect([s.draft, left(s)]).toEqual([tap(1, "Y", tap(2, "Z", P(defaults()))), ["key:0:1"]]);
+  });
+  it("does so when it held the first one, which was then set back and is gone from it", () => {
+    for (const s of again(X, X, (d) => [W(d), QW(d)], tap(2, "Z"))) expect([s.draft, left(s)]).toEqual([tap(1, "Y", tap(2, "Z")), ["key:0:1"]]);
+  });
+  it("does so when the place of a combo that was set back is taken by now", () => {
+    const J = (keys: number[], from = defaults()) => change((s) => void (s.combos[s.combos.indexOf(null)] = { layer: 0, keys, out: "Tab" }), from);
+    for (const s of again(J([5, 6]), defaults(), () => [J([5, 6], W(defaults())), W(defaults())], J([7, 8])))
+      expect([s.draft, left(s)]).toEqual([W(J([7, 8])), ["key:0:1"]]);
+  });
+  it("still brings back what it held from the start, when that is gone from it", () => {
+    for (const s of again(X, X, (d) => [d], tap(2, "Z"))) expect([s.draft, left(s)]).toEqual([tap(0, "X", tap(2, "Z")), ["key:0:0"]]);
+  });
+});
+
 it("a draft with anything else beside the copy is turned down", () => {
   const text = JSON.parse(saves(run([{ type: "restore", origin: defaults(), draft: X }, guess(defaults())]))!);
   expect(restoreDraft(JSON.stringify(text)).ok).toBe(true);

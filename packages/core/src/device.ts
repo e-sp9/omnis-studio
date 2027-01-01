@@ -125,6 +125,8 @@ export class WebOmnisTransport implements OmnisTransport {
   private restarting = false;
   // Done once it is known what the last guess was (see `judge`)
   private judged: Promise<void> = Promise.resolve();
+  // Something was plugged in while that is waited for
+  private plugged = () => {};
   // What an update to `version` took off the keyboard `id`, until it is back there
   private backup: { settings: Settings; id: string | null; version: string } | null = null;
 
@@ -149,6 +151,7 @@ export class WebOmnisTransport implements OmnisTransport {
     // that is connected over Bluetooth
     api.hid?.addEventListener("connect", ({ device }) => {
       const { link } = this;
+      this.plugged();
       // (At once: a write may be on its way)
       if (link && !link.info.wireless && isOmnis(device) && this.isDoubtful(link.way, [device])) this.part(link);
       else void this.again();
@@ -323,6 +326,10 @@ export class WebOmnisTransport implements OmnisTransport {
     const on = () => {
       if (round !== this.round) throw Error(GONE);
     };
+    // First of all it has to be known what the last guess was, on either way: what was
+    // changed there may have to go before the next one is read
+    await Promise.all([this.judged, this.partner?.judged]);
+    on();
     const old = this.link;
     const own = found.filter((p) => isOmnis(p) && !old?.ports.includes(p));
     // What the browser hands over together belongs together. It may hand over only
@@ -386,7 +393,8 @@ export class WebOmnisTransport implements OmnisTransport {
     this.feel(next.live);
     this.crowd(!given.length && next.info.wireless && isCrowded(near));
     this.weigh(any);
-    this.show(next.info, { session: ++sessions, mistaken: false, guess: next.way.guess ? "open" : undefined, sent: false });
+    const { session, guess: was, sent } = this.state;
+    this.show(next.info, { session: ++sessions, mistaken: false, guess: next.way.guess ? "open" : undefined, sent: false, past: { session, guess: was, sent } });
     this.watch();
     // (At once: the partner may be about to do the same)
     await Promise.all([this.partner?.giveWay(), this.leave(old)]);
@@ -433,7 +441,8 @@ export class WebOmnisTransport implements OmnisTransport {
   }
   // A guess that is not in use any more: were those two of one keyboard? Another
   // interface on a cable says that they may not have been. So does one of the two
-  // that stays when the other one is gone, unless it only takes a moment longer.
+  // that stays when the other one is gone, unless it only takes a moment longer. No
+  // other connection is made until that is known (see `open`).
   // (Those of the way over the air it came from do not count.)
   private async judge({ way: { vial, side }, keyboard }: Link) {
     const { session } = this.state;
@@ -443,8 +452,13 @@ export class WebOmnisTransport implements OmnisTransport {
     const two = async () => {
       let ports = await there();
       if (apart(ports) && ports.every(own)) {
-        await wait(500);
-        ports = await there();
+        // One that is not of the two settles it at once
+        let late = false;
+        const moment = wait(500).then(() => void (late = true));
+        while (!late && ports.every(own)) {
+          await Promise.race([moment, new Promise<void>((done) => (this.plugged = done))]);
+          ports = await there();
+        }
       }
       return apart(ports) || !ports.every(own);
     };

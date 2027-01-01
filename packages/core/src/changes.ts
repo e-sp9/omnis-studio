@@ -154,29 +154,42 @@ function says(s: Settings, u: Unit): string | undefined {
 
 // All that is set, by what it is for and not by its number: a combo by its keys, a
 // replacement by its modifier and what the key does (with the steps in `macros`).
-// `plays`: the numbers of its macros. `full`: what it does, and by which numbers.
-type Part = { u: Unit; plays: number[]; full: string };
+// `plays`: the number of the macro in each of its places, which are always in the same
+// order. `text`: what it does. `full`: that, and by which numbers.
+type Part = { u: Unit; plays: (number | null)[]; text: string; full: string };
 function parts(s: Settings, macros = s.macros): Map<string, Part> {
   const all = new Map<string, Part>();
+  const slots = (...actions: (string | undefined)[]) => actions.map((a) => macroSlot(a ?? ""));
   for (const u of allUnits) {
     const text = says(s, u);
     if (text === undefined) continue;
     let name = unitKey(u);
-    let plays: number[] = [];
-    if (u.kind === "key") plays = slotsIn(s.layers[u.layer][u.id]);
+    let plays: Part["plays"] = [];
+    if (u.kind === "key") {
+      const { tap, hold, double, again } = s.layers[u.layer][u.id];
+      plays = slots(tap, hold, double, again);
+    }
     if (u.kind === "combo") {
       const c = s.combos[u.slot]!;
-      [name, plays] = [`combo:${pressed(c)}`, slotsIn(c)];
+      [name, plays] = [`combo:${pressed(c)}`, slots(c.out)];
     }
     if (u.kind === "swap") {
       const w = s.swaps[u.slot]!;
-      [name, plays] = [`swap:${w.mod}:${JSON.stringify(macros[macroSlot(w.key) ?? -1]?.steps ?? w.key)}`, slotsIn(w)];
+      [name, plays] = [`swap:${w.mod}:${JSON.stringify(macros[macroSlot(w.key) ?? -1]?.steps ?? w.key)}`, slots(w.key, w.out)];
     }
     // (Another tool may have left two for the same)
     while (all.has(name)) name += "+";
-    all.set(name, { u, plays, full: [text, ...plays].join("\n") });
+    all.set(name, { u, plays, text, full: [text, ...plays].join("\n") });
   }
   return all;
+}
+
+// Whether any of the edits origin -> draft was there already on all of `held`, and is
+// not there `now`
+export function goneSince(origin: Settings, draft: Settings, held: Settings[], now: Settings): boolean {
+  const [was, want, is, ...there] = [origin, draft, now, ...held].map((s) => parts(s));
+  const has = (all: Map<string, Part>, n: string) => all.get(n)?.text === want.get(n)?.text;
+  return [...new Set([...was.keys(), ...want.keys()])].some((n) => !has(was, n) && there.every((all) => has(all, n)) && !has(is, n));
 }
 
 // `to` with one unit taken from `from`. Settings are never changed in place,
@@ -278,9 +291,10 @@ export function rebase(origin: Settings, draft: Settings, onto: Settings, tried:
     slots.set(i, at);
     taken.add(at);
   };
-  // What plays it on screen, where that is on the keyboard
+  // What plays it on screen, and what the same place of that (its long press, say)
+  // plays on the keyboard
   const users = (i: number, those: (name: string) => boolean) =>
-    [...now].flatMap(([n, p]) => (p.plays.includes(i) && those(n) ? (there.get(n)?.plays ?? []) : []));
+    [...now].flatMap(([n, p]) => (those(n) ? p.plays.flatMap((slot, place) => (slot === i ? (there.get(n)?.plays[place] ?? []) : [])) : []));
   const wants = [...wanted].sort((a, b) => a - b);
   // (Shared on screen with something that was not changed)
   for (const i of wants) {

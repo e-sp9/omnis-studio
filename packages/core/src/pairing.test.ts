@@ -421,6 +421,47 @@ describe("what a guess was, once it is not in use any more (round 3, Major 2)", 
     b.unplug();
     await vi.waitFor(() => expect(t.snapshot().guess).toBe("two"));
   });
+  // PR #32 review, round 8, Major 3. Only A.Omnis is left at first, and the other interface
+  // of A comes at any moment of the half second in which that is looked at.
+  it.each([0, 70, 400, 800])("is known before the next connection is made, %i ms later", async (ms) => {
+    const { a, b, hid } = late([1, 2], Infinity);
+    const mine = (a as unknown as { ports: HidPort[] }).ports;
+    let back = false;
+    const t = new WebOmnisTransport({ hid: { ...hid, getDevices: async () => (b.plugged ? hid.getDevices() : back ? mine : [mine[1]]) } }, options);
+    await t.connect(false);
+    const { session } = t.snapshot();
+    const seen: unknown[] = [];
+    t.subscribe(() => seen.push([t.snapshot().session === session, t.snapshot().guess, link(t)]));
+    b.unplug();
+    const from = performance.now();
+    await pause(ms);
+    back = true;
+    a.plug();
+    await vi.waitFor(() => expect(link(t)).toBe("USB + BLE"));
+    // (Nothing waits for the rest of the half second)
+    if (ms < 100) expect(performance.now() - from).toBeLessThan(450);
+    const next = seen.findIndex((x) => (x as unknown[])[0] === false);
+    expect(seen[next - 1]).toEqual([true, "two", "未接続"]);
+    expect(t.snapshot()).toMatchObject({ device: { id: A }, guess: "open", past: { session, guess: "two", sent: false } });
+  });
+  it("is known before the way over the air takes over", async () => {
+    const { a, b } = two({ plugged: false });
+    Object.assign(a, { paired: true, hidden: true });
+    // A.Omnis and B.Vial, as far as they are plugged in
+    const ports = () => [a, b].flatMap((x, i) => (x.plugged ? (x as unknown as { ports: HidPort[] }).ports[1 - i] : []));
+    const cable = new WebOmnisTransport({ hid: { ...desk(a, b), getDevices: async () => ports() } }, options);
+    const air = new WebBluetoothTransport(a.bluetooth, options);
+    cable.pairWith(air);
+    await air.connect();
+    a.plug();
+    b.plug();
+    await vi.waitFor(() => expect(link(cable)).toBe("USB + BLE"));
+    const seen: unknown[] = [];
+    air.subscribe(() => seen.push(cable.snapshot().guess));
+    b.unplug();
+    await vi.waitFor(() => expect(link(air)).toBe("BLE"), { timeout: 3000 });
+    expect([seen[0], cable.snapshot().guess]).toEqual(["two", "two"]);
+  });
   it("may have been two when four are there as it is let go of", async () => {
     const { t, shown } = await silentlyFour();
     shown.times = 0;

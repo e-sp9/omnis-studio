@@ -1425,21 +1425,23 @@ export async function setBack(page, core, bound, what) {
   assert.equal(await kept(page), null);
 }
 
+// Every key does what it should, and so do the macros. (Each long press has an entry of
+// its own on the keyboard, in any order)
+async function does(page, core, want) {
+  const plain = (keymap, morse) => keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? String(morse[code & 255]) : String(code))));
+  const c = core.compile(want);
+  const is = await board(page, () => ({ keymap: window.board.keymap, morse: window.board.morse, macros: [...window.board.macros] }));
+  const keys = is.keymap.map((rows) => core.matrix.map(([r, c]) => rows[r][c]));
+  assert.deepEqual(plain(keys, is.morse), plain(c.keymap, c.morse));
+  assert.deepEqual(is.macros.slice(0, c.macros.length), [...c.macros]);
+}
+
 // PR #32 review, round 7. W and E play the same steps from two places, and each gets a
 // long press, all of it without a keyboard. The third place of the keyboard has the same
 // steps too: Q plays them (`played`), or nothing does. Written there, they are three
 // macros, and when the steps of W are changed later, E and Q stay as they are.
 // `there`: W and E had them before, and only the long press is new.
 export async function ownMacros(page, core, played, there) {
-  // (Each long press has an entry of its own on the keyboard, in any order)
-  const plain = (keymap, morse) => keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? String(morse[code & 255]) : String(code))));
-  const does = async (want) => {
-    const c = core.compile(want);
-    const is = await board(page, () => ({ keymap: window.board.keymap, morse: window.board.morse, macros: [...window.board.macros] }));
-    const keys = is.keymap.map((rows) => core.matrix.map(([r, c]) => rows[r][c]));
-    assert.deepEqual(plain(keys, is.morse), plain(c.keymap, c.morse));
-    assert.deepEqual(is.macros.slice(0, c.macros.length), [...c.macros]);
-  };
   const plays = (s, id, slot) => {
     s.macros[slot] = { steps: [{ press: "A" }] };
     s.layers[0][id].tap = `Macro:${slot + 1}`;
@@ -1471,13 +1473,133 @@ export async function ownMacros(page, core, played, there) {
       s.layers[0][id].hold = hold;
     }
   });
-  await does(first);
+  await does(page, core, first);
   await key(page, 1).click();
   await page.locator(".use-head > button", { hasText: "押したとき（順番に実行）" }).click();
   await button(page, "手順 1: A を変更").click();
   await press(page, "x");
   await saved(page);
-  await does(like(first, (s) => (s.macros[played ? 0 : 2] = { steps: [{ press: "X" }] })));
+  await does(page, core, like(first, (s) => (s.macros[played ? 0 : 2] = { steps: [{ press: "X" }] })));
+}
+
+// PR #32 review, round 8, Major 1. Q is to be X, made without a keyboard. On the first one
+// that is set back by hand and W becomes Y. Then E is changed on it elsewhere, and the page
+// is loaded again: only Y is left to write.
+export async function setBackAndLoaded(page, core) {
+  const taps = (...to) => like(core.defaults(), (s) => to.forEach((x, i) => (s.layers[0][i].tap = x)));
+  await upload(page, core.settingsFile(taps("X")));
+  await pending(page, 1);
+  await board(page, () => localStorage.setItem("omnis-studio:real", "hid"));
+  await visit(page, { plugged: true });
+  await real(page);
+  await pending(page, 1);
+  await key(page, 1).click();
+  await press(page, "y");
+  await pending(page, 2);
+  await key(page, 0).click();
+  await press(page, "q");
+  await pending(page, 1);
+  await board(page, (s) => window.board.load(s), taps("Q", "W", "Z"));
+  await visit(page, { plugged: true });
+  await real(page);
+  await pending(page, 1);
+  for (const [i, x] of ["Q", "Y", "Z"].entries()) await legendIs(page, i, x);
+  const now = JSON.parse(await kept(page));
+  assert.deepEqual([core.diff(now.draft, taps("Q", "Y", "Z")), core.diff(now.origin, taps("Q", "W", "Z"))], [[], []]);
+  assert.equal(await keysOf(page), 0);
+  await write(page);
+  await saved(page);
+  assert.equal(await keysOf(page), 1);
+  await holds(page, core, taps("Q", "Y", "Z"));
+}
+
+// PR #32 review, round 8, Major 2. Q plays the same steps from two places, when it is
+// pressed and when it is held, and W shares the second one. W gets a long press, E is
+// changed elsewhere, and the page is loaded again. When the steps of W are changed later,
+// the long press of Q goes along, and its short press does not.
+export async function sharedWithHold(page, core) {
+  const theirs = like(core.defaults(), (s) => {
+    for (const i of [0, 1]) s.macros[i] = { steps: [{ press: "A" }] };
+    Object.assign(s.layers[0][0], { tap: "Macro:1", hold: "Macro:2" });
+    s.layers[0][1].tap = "Macro:2";
+  });
+  const held = (s) => like(s, (s) => (s.layers[0][1].hold = "Ctrl"));
+  await board(page, (s) => (window.board.load(s), localStorage.setItem("omnis-studio:real", "hid")), theirs);
+  await visit(page, { plugged: true });
+  await real(page);
+  await saved(page);
+  await upload(page, core.settingsFile(held(theirs)));
+  await pending(page, 1);
+  const now = like(theirs, (s) => (s.layers[0][2].tap = "Z"));
+  await board(page, (s) => window.board.load(s), now);
+  await visit(page, { plugged: true });
+  await real(page);
+  await pending(page, 1);
+  assert.deepEqual(core.diff(JSON.parse(await kept(page)).draft, held(now)), []);
+  await write(page);
+  await saved(page);
+  await does(page, core, held(now));
+  await key(page, 1).click();
+  await page.locator(".use-head > button", { hasText: "押したとき（順番に実行）" }).click();
+  await button(page, "手順 1: A を変更").click();
+  await press(page, "x");
+  await saved(page);
+  await does(page, core, like(held(now), (s) => (s.macros[1] = { steps: [{ press: "X" }] })));
+}
+
+// PR #32 review, round 8, Major 3. Q is to be X, made without a keyboard. A.Omnis and
+// B.Vial are taken for one, and W becomes Y there. B is pulled out, and A.Vial is listed
+// before or after the half second in which it is looked at what is left. Either way only X
+// is left to write, and the very same reports arrive at A.
+export async function restComes(page, core, look) {
+  const taps = (...to) => like(core.defaults(), (s) => to.forEach((x, i) => (s.layers[0][i].tap = x)));
+  const [mine, theirs] = [taps("Q", "W", "Z"), taps("Q", "W", "N")];
+  const arrived = [];
+  for (const ms of [70, 800]) {
+    await board(page, ([mine, theirs, draft]) => {
+      localStorage.clear();
+      localStorage.setItem("omnis-studio:real", "hid");
+      localStorage.setItem("omnis-studio:draft", draft);
+      window.board.load(mine);
+      sessionStorage.setItem("lists", "[[1,2]]");
+      sessionStorage.setItem("other", JSON.stringify({ permitted: true, plugged: true, holds: theirs }));
+    }, [mine, theirs, core.saveDraft(core.defaults(), taps("X"))]);
+    await visit(page, { plugged: true });
+    await real(page);
+    await pending(page, 1);
+    await key(page, 1).click();
+    await press(page, "y");
+    await pending(page, 2);
+    await board(page, (ms) => {
+      const [vial, side] = window.board.ports;
+      let back = false;
+      navigator.hid.getDevices = async () => (back ? [vial, side] : [side]);
+      window.board.log = [];
+      window.other.unplug();
+      setTimeout(() => {
+        back = true;
+        for (const cb of window.board.events.connect) cb({ device: vial });
+      }, ms);
+    }, ms);
+    await away(page);
+    await real(page);
+    await pending(page, 1);
+    // (Longer than anything that is still to be found out)
+    await page.waitForTimeout(700);
+    await real(page);
+    await pending(page, 1);
+    for (const [i, x] of ["X", "W", "Z"].entries()) await legendIs(page, i, x);
+    await look(`rest-${ms}`);
+    assert.deepEqual([await keysOf(page), await keysWritten(page)], [0, 0]);
+    await write(page);
+    await saved(page);
+    arrived.push(await board(page, () => window.board.log.filter((r) => r[0] === 0x05).map((r) => [...r])));
+    await holds(page, core, taps("X", "W", "Z"));
+    await holds(page, core, theirs, "other");
+    assert.equal(await keysWritten(page), 0);
+  }
+  assert.equal(arrived[0].length, 1);
+  assert.deepEqual(arrived[0], arrived[1]);
 }
 
 // PR #32 review, round 7. A combo is taken away on the first keyboard, and that is not

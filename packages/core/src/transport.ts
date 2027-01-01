@@ -136,10 +136,11 @@ export type Update = {
 // `guess`: nobody said that the two interfaces in use belong together ("open").
 // Once they are not in use any more, what else is there tells: nothing, so it was
 // one keyboard ("one"), or something, so it may have been two ("two"). `sent`:
-// whether a write may have got to one of them.
+// whether a write may have got to one of them. `past`: the same of the connection
+// before this one, which the page may not have dealt with yet.
 export type Snapshot = {
   device: Device; settings: Settings; update: Update; session: number; crowded?: boolean; mistaken?: boolean;
-  guess?: "open" | "one" | "two"; sent?: boolean;
+  guess?: "open" | "one" | "two"; sent?: boolean; past?: Pick<Snapshot, "session" | "guess" | "sent">;
 };
 export interface OmnisTransport {
   // How long one write may take, with every value read back

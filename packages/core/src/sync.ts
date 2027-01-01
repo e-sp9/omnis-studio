@@ -4,6 +4,7 @@ import {
   atRisk,
   diff,
   differs,
+  goneSince,
   leftBy,
   rebase,
   unitKey,
@@ -239,18 +240,17 @@ function laid(s: SyncState, onto: Settings): Settings | null {
 }
 
 // The page was loaded again while a guess was in use, and nobody said what that was.
-// It goes on with the edits on screen, those of before among them. Only when some of
-// those are missing on this keyboard, and not on screen any more, it was another one
-// that had them, and it goes back.
+// It goes on with the edits on screen. Of those of before, some may not be among them
+// because what was read then held them already. Only when one of these is missing on this
+// keyboard, it was another one that had it, and it goes back. One that was left to write
+// then and is not on screen any more was set back by hand, and says nothing.
 function resumed(s: SyncState, device: Settings, id: string | null): SyncState {
   if (!s.before || (sameBoard(s.id, id) !== false && !diff(s.device, device).length)) return s;
   // (Turned down, see `attach`)
   if (pending(s).length && sameBoard(s.id, id) === false) return s;
   const old = rolledBack(s);
-  const [now, was] = [s, old].map((x) => laid(x, device));
-  if (!now) return s;
-  const shown = new Set(diff(device, now).map(unitKey));
-  return was && diff(device, was).every((u) => shown.has(unitKey(u))) ? s : old;
+  const now = laid(s, device);
+  return now && goneSince(basis(old), old.draft, [s.device, s.draft], now) ? old : s;
 }
 // A keyboard that is just what these edits are for and were made against: reading it
 // adds nothing to them, so there is nothing to go back to

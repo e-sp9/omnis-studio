@@ -246,7 +246,7 @@ const isLinked = (s: Snapshot) => s.device.link !== "未接続";
 const isFor = (s: SyncState) => Object.keys(cut(s)).length > 0;
 // What came of a keyboard that was put together by a guess and is not in use any
 // more. Null: it was none, or nobody can say yet.
-const verdict = ({ guess, sent }: Snapshot): SyncEvent | null => (!guess || guess === "open" ? null : { type: "judged", two: guess === "two", sent });
+const verdict = ({ guess, sent }: Pick<Snapshot, "guess" | "sent">): SyncEvent | null => (!guess || guess === "open" ? null : { type: "judged", two: guess === "two", sent });
 // Said beside the reason, which stays until it is dealt with
 const PUT_BACK = "未反映の変更は、つなぐ前の状態に戻しました。";
 // Whether the demo holds already what some of these edits are about: connecting
@@ -399,17 +399,20 @@ export function useStudio() {
   }, [s.attached, linked]);
   // If that one was a guess, and it may have been two, it is all as it was before.
   // It can take a moment to know. After a reload nobody can say what it was, but
-  // several that are there now say enough.
+  // several that are there now say enough. The next connection may be there by the time
+  // this is known here: it is read only after that (see below).
   const judge = (e: SyncEvent | null) => {
     const { before, draft, attached } = sRef.current;
     if (!e || attached) return;
     dispatch(e);
-    if (before && e.type === "judged" && e.two && diff(before.draft, draft).length) setUI({ ioError: MIXED_UP + PUT_BACK });
+    if (before && e.type === "judged" && e.two && diff(before.draft, draft).length) setUI(linked ? { note: PUT_BACK } : { ioError: MIXED_UP + PUT_BACK });
   };
   const several = !!cable.crowded;
   useEffect(() => {
-    if (!s.attached && !linked) judge(several && s.before ? { type: "judged", two: true } : verdict(snap));
-  }, [snap, s.before, s.attached, linked, several]);
+    if (s.attached) return;
+    const last = [cable, cable.past].find((x) => x?.session === joined.current);
+    judge(!linked && several && s.before ? { type: "judged", two: true } : last ? verdict(last) : null);
+  }, [cable, s.before, s.attached, linked, several]);
 
   // An update that starts the new firmware takes the settings off the keyboard.
   // Until they are back they are what is left to write to it, and to no other:
@@ -474,6 +477,8 @@ export function useStudio() {
   // it, and everything on screen stays as it was.
   useEffect(() => {
     if (!s.refused) return;
+    // (What that one was says nothing about these changes)
+    joined.current = -1;
     store.set("real", null);
     void leave();
     setReal(null);
