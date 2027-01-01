@@ -1267,6 +1267,151 @@ export async function oneHoldsIt(page, core) {
 }
 const keysOf = (page) => board(page, () => window.board.log.filter((r) => r[0] === 0x05).length);
 
+// PR #32 review, round 4, Blocker. Q is to be X, looked at on the first keyboard and
+// never sent. Then only the second one is there, the change is written to it, and it
+// does not answer: what is left is for that one. `how`: its report did not arrive
+// ("lost"), or only the answer to it did not ("drop").
+export async function begunOnTheOther(page, core, how) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  const [mine, theirs] = await board(page, () => [window.board, window.other].map((b) => b.info.id));
+  await join(page, "hid");
+  await real(page);
+  await saved(page);
+  await upload(page, core.settingsFile(want));
+  await pending(page, 1);
+  await board(page, () => window.board.unplug());
+  await away(page);
+  const before = JSON.parse(await kept(page));
+  assert.ok(!("bound" in before) && !("id" in before));
+  await board(page, (how) => {
+    window.other.permitted = true;
+    window.other.plug();
+    window.other.fault = (r) => (r[0] === 0x05 ? how : undefined);
+  }, how);
+  await join(page, "hid");
+  await real(page);
+  await pending(page, 1);
+  await write(page);
+  await status(page, "応答がありませんでした");
+  assert.deepEqual([await keysOf(page), (await keysWritten(page)) > 0], [0, true]);
+  const now = await kept(page);
+  assert.deepEqual([JSON.parse(now).bound, JSON.parse(now).id], [true, theirs]);
+  assert.notEqual(theirs, mine);
+  // Only the first one is there: it is not taken, and asked about when it is chosen
+  const holdsNow = how === "drop" ? want : core.defaults();
+  const comes = (plugged) => board(page, (other) => sessionStorage.setItem("other", JSON.stringify(other)), { permitted: true, plugged, holds: holdsNow });
+  const same = async () => {
+    const [{ savedAt: _, ...is }, { savedAt: __, ...was }] = [JSON.parse(await kept(page)), JSON.parse(now)];
+    assert.deepEqual(is, was);
+  };
+  await comes(false);
+  await visit(page, { plugged: true });
+  await away(page);
+  await pending(page, 1);
+  await legendIs(page, 0, "X");
+  await page.waitForTimeout(500);
+  await away(page);
+  await join(page, "hid");
+  await page.locator(".joining").getByRole("heading", { name: "別の Omnis です" }).waitFor();
+  assert.equal(await button(page, "同じ Omnis として続ける").count(), 0);
+  await button(page, "つながずに戻る").click();
+  await pending(page, 1);
+  await same();
+  assert.equal(await keysOf(page), 0);
+  await holds(page, core, core.defaults());
+  // The second one is there again, and goes on with it
+  await comes(true);
+  await visit(page, { plugged: false });
+  await real(page);
+  await legendIs(page, 0, "X");
+  if (how === "lost") {
+    await pending(page, 1);
+    await write(page);
+  }
+  await saved(page);
+  await holds(page, core, want, "other");
+  await board(page, () => window.other.unplug());
+  await away(page);
+  await page.waitForTimeout(300);
+  assert.deepEqual([await kept(page), await keysOf(page)], [null, 0]);
+}
+
+// PR #32 review, round 4, Major. Q is to be X, and W is Y on the keyboard by now.
+// There Y is set back to W, which is what it was before that one was read: two changes
+// that are not written, also after a reload. `what`: the same with the time to sleep,
+// and with a file that sets back one setting of every kind.
+export async function setBack(page, core, bound, what) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  const theirs = like(core.defaults(), (s) => {
+    if (what !== "sleep") s.layers[0][1].tap = "Y";
+    if (what !== "key") s.power.sleepMin = 60;
+    if (what !== "file") return;
+    s.layers[0][2].tap = "Macro:1";
+    s.macros[0] = { steps: [{ press: "A" }, { press: "B" }] };
+    s.combos[0].out = "Esc";
+    s.combos[2] = { layer: 0, keys: [5, 6], out: "Tab" };
+    s.swaps[0] = { mod: "Alt", key: "Bksp", out: "Del" };
+    s.drum.glideMs = 800;
+    s.pointer.gain = 2000;
+    s.scroll.step = 100;
+    s.dial.normal = "音量";
+  });
+  const n = core.diff(theirs, want).length;
+  if (bound) await leftOnTheCable(page, core, want);
+  else {
+    await upload(page, core.settingsFile(want));
+    await pending(page, 1);
+    await board(page, () => localStorage.setItem("omnis-studio:real", "hid"));
+  }
+  const id = await board(page, () => window.board.info.id);
+  await board(page, (s) => {
+    window.board.load(s);
+    sessionStorage.setItem("other", JSON.stringify({ permitted: false, plugged: false }));
+  }, theirs);
+  await visit(page, { plugged: true });
+  await real(page);
+  await pending(page, 1);
+  await legendIs(page, 1, what === "sleep" ? "W" : "Y");
+  const sleep = page.getByLabel("操作しないとスリープ");
+  if (what === "key") {
+    await key(page, 1).click();
+    await press(page, "w");
+  } else if (what === "sleep") {
+    await opened(page);
+    await sleep.selectOption("30");
+  } else await upload(page, core.settingsFile(want));
+  const both = async () => {
+    await pending(page, n);
+    await legendIs(page, 0, "X");
+    await legendIs(page, 1, "W");
+    if (what !== "key") {
+      await opened(page);
+      assert.equal(await sleep.inputValue(), "30");
+    }
+    const now = JSON.parse(await kept(page));
+    assert.deepEqual([now.bound, now.id], bound ? [true, id] : [undefined, undefined]);
+    assert.deepEqual(core.diff(now.draft, want), []);
+    assert.equal(await keysOf(page), 0);
+  };
+  await both();
+  // With the keyboard, without it, and with it again
+  for (const plugged of [true, false, true]) {
+    await visit(page, { plugged });
+    await (plugged ? real(page) : away(page));
+    await both();
+  }
+  await board(page, () => window.board.unplug());
+  await away(page);
+  await both();
+  await board(page, () => window.board.plug());
+  await real(page);
+  await both();
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+  assert.equal(await kept(page), null);
+}
+
 // PR #32 review, round 2, Major. What is left is for a keyboard with a number. After
 // a reload the one on the air holds the same and says none, and then another one
 // with a number of its own is plugged in, which holds the same as well.

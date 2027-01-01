@@ -93,12 +93,15 @@ export type SyncState = {
   // got (`tried`), and does not change that. It ends when nothing is left to
   // write, or with a discard.
   bound: boolean;
-  // The keyboard in use is a guess: its two interfaces may be of two keyboards
+  // The edits are of two times: those of `was`, and on top of them what was changed
+  // since `draft` was on screen. Each were made against something else, so they are
+  // kept apart (see `place`).
+  // `guess`: the keyboard in use is one. Its two interfaces may be of two keyboards
   // (see `Snapshot.guess`), and then what was read says nothing about the one the
-  // edits are for. So what was unwritten before (`was`) is kept, with what was on
-  // screen when it was attached (`draft`), until a write ends well, the edits are
-  // discarded, or it turns out to have been one keyboard (see `kept`).
-  before: { was: SyncState; draft: Settings } | null;
+  // edits of `was` are for. They are kept until a write ends well, the edits are
+  // discarded, or it turns out to have been one keyboard. If not, `guess` is over,
+  // and `device` and `draft` show the edits of both times (see `kept`).
+  before: { was: SyncState; draft: Settings; guess: boolean } | null;
   // Why the keyboard could not take the edits when it was attached. It stays
   // detached, and the edits stay on screen.
   refused: { reason: string } | null;
@@ -136,8 +139,9 @@ export type SyncEvent =
   // Bring back unwritten edits made against `origin`, without a keyboard
   | ({ type: "restore"; origin: Settings; draft: Settings } & Cut);
 // What a write that may have been cut off adds to unwritten edits, and which
-// keyboard they are for since
-export type Cut = Partial<{ tried: Settings; base: Settings; bound: true; id: string }>;
+// keyboard they are for since. `before`: see `SyncState`, `shown` is its `draft`.
+export type Cut = { tried?: Settings; base?: Settings; bound?: true; id?: string; before?: Before };
+export type Before = { origin: Settings; draft: Settings; shown: Settings; guess?: true } & Cut;
 
 const UNDO_LIMIT = 50;
 
@@ -198,37 +202,94 @@ export const cut = (s: SyncState): Cut => {
   return { ...(tried && { tried }), ...(base && { base }), bound: true, ...(s.id && { id: s.id }) };
 };
 
+const isCut = (s: SyncState) => Object.keys(cut(s)).length > 0;
+// The same, with the edits from before
+export const lasts = (s: SyncState): Cut => {
+  if (!s.before) return cut(s);
+  const { was, draft, guess } = s.before;
+  return { ...cut(s), before: { origin: was.device, draft: was.draft, shown: draft, ...(guess && { guess }), ...lasts(was) } };
+};
+
+const put = (to: Settings, from: Settings, units: Unit[]) => units.reduce((t, u) => applyUnit(t, from, u), to);
+// `to` with what a write that did not end well was sending
+const sending = (s: SyncState, to: Settings) => {
+  const tried = attempt(s);
+  return tried ? put(to, tried, diff(s.device, tried)) : to;
+};
+
 // What has to outlast the keyboard in use: while that one is a guess, the edits
-// as they were before it, and for the same keyboard as before, with what was
+// as they were before it, for the same keyboard as before, and with what was
 // changed on screen since. This is what is saved, what other keyboards are
 // compared with, and what is left when the guess was wrong. A write since then
 // that did not end well may have got somewhere (`sent`), so it is kept as well.
 export function kept(s: SyncState, sent = true): SyncState {
-  if (!s.before) return s;
+  if (!s.before?.guess) return s;
   const { was, draft } = s.before;
-  const open: SyncState = { ...s, before: null };
-  const restore = (e: Omit<Extract<SyncEvent, { type: "restore" }>, "type">) => sync(s, { type: "restore", ...e });
+  const restore = (origin: Settings, draft: Settings, more: Cut = {}) => sync(s, { type: "restore", origin, draft, ...more });
   // Nothing was unwritten: only what was changed since counts
-  if (!pending(was).length) return sent ? open : restore({ origin: s.device, draft: s.draft });
-  const next = (to: Settings) => {
-    const more = sent ? attempt(s) : null;
-    const begun = more ? diff(s.device, more) : [];
-    const tried = begun.length ? begun.reduce((t, u) => applyUnit(t, more!, u), was.tried ?? was.device) : was.tried;
-    const id = was.id ?? (begun.length ? s.id : null);
-    return restore({
-      origin: was.device,
-      draft: to,
-      ...(tried && { tried }),
-      ...(diff(was.base, was.device).length && { base: was.base }),
-      ...((was.bound || begun.length > 0) && { bound: true, ...(id && { id }) }),
-    });
+  if (!pending(was).length) return sent ? { ...s, before: null } : restore(s.device, s.draft);
+  const begun = sent && sending(s, s.device) !== s.device;
+  if (!begun && !diff(draft, s.draft).length) return { ...restore(was.device, was.draft, cut(was)), before: was.before };
+  const own = { ...restore(s.device, s.draft, sent ? cut(s) : {}), before: s.before };
+  const { id } = board(own);
+  const { origin, draft: to, ...more } = both(own);
+  return {
+    ...restore(origin, to, { ...more, ...((isCut(was) || begun) && { bound: true, ...(id && { id }) }) }),
+    before: { was: own, draft: to, guess: false },
   };
+}
+
+// The edits of both times as one, to show and to count them. What was changed
+// since is a change from what the guess held, and the rest from what was known
+// before: with one of the two for all, what is the same there would be no change.
+function both(s: SyncState): { origin: Settings; draft: Settings; tried?: Settings; base?: Settings } {
+  const { was, draft } = s.before!;
   try {
-    return next(rebase(draft, s.draft, was.draft));
+    const to = rebase(draft, s.draft, was.draft);
+    const held = rebase(s.draft, put(s.draft, s.device, diff(draft, s.draft)), to);
+    const origin = put(was.device, held, diff(held, to).filter((u) => !differs(was.device, to, u)));
+    const tried = sending(s, sending(was, origin));
+    const lost = diff(was.base, was.device);
+    return { origin, draft: to, ...(tried !== origin && { tried }), ...(lost.length && { base: put(origin, was.base, lost) }) };
   } catch {
-    // No room for both: what is on screen stays
-    return open;
+    // No room for both: what was on screen stays there
+    const { tried, base } = cut(s);
+    return { origin: s.device, draft: s.draft, ...(tried && { tried }), ...(base && { base }) };
   }
+}
+
+// The edits on screen, placed on what a keyboard holds: those from before first,
+// and then what was changed since. Throws when there is no room (see `rebase`).
+function place(s: SyncState, onto: Settings): Settings {
+  const from = basis(s);
+  if (!s.before) return rebase(from, s.draft, onto);
+  const { was, draft, guess } = s.before;
+  // (With what a write to the guess may have taken along)
+  if (guess) return rebase(put(draft, from, diff(s.device, from)), s.draft, place(was, onto));
+  const left = new Set(pending(s).map(unitKey));
+  if (!left.size) return onto;
+  const next = rebase(draft, s.draft, place(was, onto));
+  // Set back to where it began is no change, whatever the keyboard has there
+  const back = diff(draft, s.draft).filter((u) => !left.has(unitKey(u)) && !["macro", "combo", "swap"].includes(u.kind));
+  return rebase(put(onto, next, back), onto, next);
+}
+// The same for what a discard goes back to
+function placeBase(s: SyncState, onto: Settings): Settings {
+  if (s.before && !s.before.guess) return placeBase(s.before.was, onto);
+  return rebase(basis(s, s.base), s.base, s.before ? placeBase(s.before.was, onto) : onto);
+}
+
+// The keyboard that what is unwritten is for: the one a write was begun on first
+type Board = Pick<SyncState, "device" | "tried" | "base" | "id">;
+function board(s: SyncState): Board {
+  const own = { device: s.device, tried: attempt(s), base: s.base, id: s.id };
+  if (!s.before) return own;
+  const { was, guess } = s.before;
+  if (!guess) return board(was);
+  if (!isCut(was)) return own;
+  const first = board(was);
+  const tried = sending(s, first.tried ?? first.device);
+  return tried === (first.tried ?? first.device) ? first : { ...first, tried, id: first.id ?? s.id };
 }
 
 // What is known of the keyboard that a write was cut off on, and may be without
@@ -236,7 +297,11 @@ export function kept(s: SyncState, sent = true): SyncState {
 // there (`tried`), unless that has been read since. Null when nothing is left
 // to write to it.
 export type Owed = { device: Settings; tried: Settings | null; id: string | null };
-export const owed = (s: SyncState): Owed | null => (Object.keys(cut(s)).length ? { device: s.device, tried: attempt(s), id: s.id } : null);
+export const owed = (s: SyncState): Owed | null => {
+  if (!isCut(s)) return null;
+  const { device, tried, id } = board(s);
+  return { device, tried, id };
+};
 // Whether a keyboard that holds `now`, with the number `id`, can be that one.
 // Any other one must not use up what is left for it. The numbers decide when
 // both are known: settings can be changed elsewhere, and two keyboards can hold
@@ -250,6 +315,14 @@ export const basis = (s: SyncState, to = s.draft) => atRisk(s.attached ? s.devic
 // Whether a change made now would be written right away
 export const writesLive = (s: SyncState) =>
   s.attached && s.mode === "live" && !s.held;
+
+// Reading the same as at the last guess goes on where that was, so that what is
+// kept does not grow each time the page is loaded
+function sameAgain({ before, draft }: SyncState, device: Settings): SyncState["before"] {
+  if (!before || before.guess || diff(before.draft, draft).length) return null;
+  const { was } = before;
+  return !was.tried && was.base === was.device && !diff(was.device, device).length ? was.before : null;
+}
 
 const byKey = new Map(allUnits.map((u) => [unitKey(u), u]));
 
@@ -378,6 +451,13 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       return withDraft({ ...s, redo: s.redo.slice(0, -1) }, top.draft, pushUndo(s, undefined, top.bulk), top.bulk);
     }
     case "discard": {
+      // Edits of two times are given up as one. What a write may have left on a
+      // keyboard is put back there, so from now on it is about that one alone.
+      if (s.before && !s.before.guess && (s.tried || diff(s.base, s.device).length)) {
+        const { device, tried, base, id } = board(s);
+        const one = sync(s, { type: "restore", origin: device, draft: s.draft, base, bound: true, ...(tried && { tried }), ...(id && { id }) });
+        return sync({ ...one, undo: s.undo, redo: s.redo }, e);
+      }
       const changed = diff(s.draft, s.base);
       if (!changed.length && !pending(s).length) return s;
       const next: SyncState = {
@@ -423,31 +503,31 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     }
     case "attach": {
       // Nobody has said yet what the one before this was
-      if (s.before) return sync(kept(s), e);
+      if (s.before?.guess) return sync(kept(s), e);
       const bound = begun(s) && pending(s).length > 0;
       // What is left is for the one it was begun on, until it is given up
       if (bound && sameBoard(s.id, e.id ?? null) === false)
         return { ...s, refused: { reason: "未反映の変更は、書き込みが途中で切れた別の Omnis のものです。この Omnis にはつなぎませんでした。" } };
       // Edits are what differs from the keyboard while attached, and from
       // the origin while not
-      const onto = (to: Settings) => rebase(basis(s, to), to, e.device);
       let draft: Settings;
       try {
-        draft = onto(s.draft);
+        draft = place(s, e.device);
       } catch (err) {
         return { ...s, refused: { reason: (err as Error).message } };
       }
       let base = e.device;
       try {
-        base = onto(s.base);
+        base = placeBase(s, e.device);
       } catch {
         // A keyboard without room for it is another one: nothing is missing
       }
       // The guard is several settings of RMK's and is recorded after them, so
       // a write that was cut off in between leaves some that reading it does
       // not show
-      const [was, now] = [s.device.feel.guard, e.device.feel.guard];
-      const guard = attempt(s)?.feel.guard ?? was;
+      const { device, tried } = board(s);
+      const [was, now] = [device.feel.guard, e.device.feel.guard];
+      const guard = tried?.feel.guard ?? was;
       const next: SyncState = {
         ...initialSync(e.device, s.mode),
         attached: true,
@@ -459,7 +539,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         seq: s.seq,
       };
       const left = pending(next).length > 0;
-      const before = e.guess ? { was: s, draft } : null;
+      const before = e.guess ? (sameAgain(s, e.device) ?? { was: s, draft, guess: true }) : null;
       return release({ ...next, held: left, bound: left && bound, before });
     }
     case "detach": {
@@ -479,10 +559,12 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         held: false,
         tried: attempt(s),
         bound: begun(s),
+        // What was never sent is for no keyboard more than for any other
+        id: begun(s) ? s.id : null,
       };
     }
     case "judged": {
-      if (!s.before || s.attached) return s;
+      if (!s.before?.guess || s.attached) return s;
       return e.two ? kept(s, e.sent) : { ...s, before: null };
     }
     case "written": {
@@ -521,8 +603,11 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
     }
     case "reset":
       return { ...initialSync(e.settings, s.mode), seq: s.seq };
-    case "restore":
-      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, bound: !!(e.bound || e.tried || e.base), id: e.id ?? null, seq: s.seq };
+    case "restore": {
+      const before = e.before ? { was: sync(s, { type: "restore", ...e.before }), draft: e.before.shown, guess: !!e.before.guess } : null;
+      const bound = !!(e.bound || e.tried || e.base);
+      return { ...initialSync(e.origin, s.mode), draft: e.draft, base: e.base ?? e.origin, tried: e.tried ?? null, bound, id: (bound && e.id) || null, before, seq: s.seq };
+    }
   }
 }
 

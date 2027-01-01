@@ -24,6 +24,7 @@ import {
   keepsLayers,
   kept as keptBy,
   keys,
+  lasts,
   layerOf,
   limits,
   lostLayers,
@@ -356,7 +357,7 @@ export function useStudio() {
   // along has to be known by then. For as long as the keyboard in use is a guess,
   // that is what was unwritten before it, too: reading it takes nothing away.
   useEffect(() => {
-    const more = cut(lasting);
+    const more = lasts(lasting);
     if (s.attached) virtual.current = !real;
     store.set("virtual", virtual.current ? "1" : null);
     if (!sameDraft(store.get("draft"), lasting.device, lasting.draft, more)) store.set("draft", saveDraft(lasting.device, lasting.draft, new Date(), more));
@@ -476,7 +477,7 @@ export function useStudio() {
       if (e.key !== KEY + "draft") return;
       const st = sRef.current;
       const keep = keptBy(st);
-      const differs = pending(st).length > 0 && !sameDraft(e.newValue, keep.device, keep.draft, cut(keep));
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, keep.device, keep.draft, lasts(keep));
       if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
