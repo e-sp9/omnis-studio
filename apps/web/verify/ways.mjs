@@ -59,14 +59,16 @@ async function lookedAt(page) {
     await page.waitForTimeout(50);
   }
 }
-// The page is loaded again, and finds the keyboard as `starts` says
-async function visit(page, starts, without = "") {
+// The page is loaded again, and finds the keyboard as `starts` says. What it `says`
+// then is gone after 4 seconds, and the model can take longer than that.
+async function visit(page, starts, without = "", says = "") {
   await board(page, ({ starts, without }) => {
     sessionStorage.setItem("permitted", "yes");
     sessionStorage.setItem("starts", JSON.stringify(starts));
     sessionStorage.setItem("without", without);
   }, { starts, without });
   await page.reload();
+  if (says) await status(page, says);
   await page.locator('[data-ready="3d"][data-loading="false"]').waitFor();
 }
 // All of it is there in the end, the combo too
@@ -409,8 +411,7 @@ export async function listComesLate(page, core) {
   for (const wait of [500, null]) {
     // Looked for, as after opening the page
     await board(page, () => localStorage.setItem("omnis-studio:real", "bluetooth"));
-    await visit(page, { paired: false, plugged: false, hidden: true });
-    await status(page, "左手をそばに戻すと、続きから使えます");
+    await visit(page, { paired: false, plugged: false, hidden: true }, "", "左手をそばに戻すと、続きから使えます");
     await opened(page);
     await page.locator(".inspector .more", { hasText: "この画面の設定" }).locator("summary").click();
     // It is back, and the question that follows the connection gets its answer
@@ -476,8 +477,8 @@ export async function cableInTheMiddle(page, core) {
 // let go of, or this browser cannot reach it the same way any more: the demo
 // does not take its place, whichever way it is connected next.
 export async function recovers(page, core, look) {
-  const waits = async () => {
-    await status(page, "お手元の Omnis をつなぐと、続きから使えます");
+  const waits = async (starts, without = "") => {
+    await visit(page, starts, without, "お手元の Omnis をつなぐと、続きから使えます");
     await away(page);
     await legendIs(page, 13, "X");
     await page.locator(".commit .primary", { hasText: "Omnis をつなぐ" }).click();
@@ -488,8 +489,7 @@ export async function recovers(page, core, look) {
   await cutOff(page, core);
   await letGo(page);
   await page.locator(".joining").getByText("未反映の変更があります").waitFor();
-  await visit(page, { paired: false, plugged: false, hidden: true });
-  await waits();
+  await waits({ paired: false, plugged: false, hidden: true });
   for (const name of Object.values(chooses)) await button(page, name).waitFor();
   await look("recovery");
   // With the cable
@@ -507,8 +507,7 @@ export async function recovers(page, core, look) {
   await joinOver(page, "bluetooth");
   await cutOff(page, core);
   await letGo(page);
-  await visit(page, { paired: true, plugged: false, hidden: true });
-  await waits();
+  await waits({ paired: true, plugged: false, hidden: true });
   await join(page, "bluetooth");
   await real(page);
   await badge(page, "無線");
@@ -522,8 +521,7 @@ export async function recovers(page, core, look) {
   await upload(page, core.settingsFile(core.defaults()));
   await saved(page);
   await cutOff(page, core);
-  await visit(page, { paired: false, plugged: false }, "api");
-  await waits();
+  await waits({ paired: false, plugged: false }, "api");
   assert.equal(await button(page, chooses.bluetooth).count(), 0);
   await board(page, () => window.board.plug());
   await join(page, "hid");
@@ -582,8 +580,7 @@ export async function letsGo(page) {
 export async function backInReach(page, core, look) {
   await joinOver(page, "bluetooth");
   await cutOff(page, core);
-  await visit(page, { paired: false, plugged: false, hidden: true });
-  await status(page, "左手をそばに戻すと、続きから使えます");
+  await visit(page, { paired: false, plugged: false, hidden: true }, "", "左手をそばに戻すと、続きから使えます");
   await opened(page);
   await page.locator(".joining").getByText("左手を Bluetooth の届く場所に戻すと、自動でつながります").waitFor();
   // Either way can be chosen meanwhile
@@ -602,8 +599,7 @@ export async function backInReach(page, core, look) {
   await upload(page, core.settingsFile(core.defaults()));
   await saved(page);
   await cutOff(page, core);
-  await visit(page, { paired: false, plugged: false, hidden: true }, "list");
-  await status(page, "左手をそばに戻して「Omnis をつなぐ」を押すと、続きから使えます");
+  await visit(page, { paired: false, plugged: false, hidden: true }, "list", "左手をそばに戻して「Omnis をつなぐ」を押すと、続きから使えます");
   await opened(page);
   await page.locator(".joining").getByText("下のボタンでつないでください").waitFor();
   await board(page, () => window.board.comeBack());
