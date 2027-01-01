@@ -124,6 +124,8 @@ export class WebOmnisTransport implements OmnisTransport {
   private advancing = false;
   // Restarting into new firmware: the keyboard is expected to go away
   private restarting = false;
+  // Done once it is known what the last guess was (see `judge`)
+  private judged: Promise<void> = Promise.resolve();
   // What an update to `version` took off the keyboard `id`, until it is back there
   private backup: { settings: Settings; id: string | null; version: string } | null = null;
 
@@ -382,7 +384,7 @@ export class WebOmnisTransport implements OmnisTransport {
     this.feel(next.live);
     this.crowd(!given.length && next.info.wireless && isCrowded(near));
     this.weigh(any);
-    this.show(next.info, { session: ++sessions, mistaken: false });
+    this.show(next.info, { session: ++sessions, mistaken: false, guess: next.way.guess ? "open" : undefined, sent: false });
     this.watch();
     // (At once: the partner may be about to do the same)
     await Promise.all([this.partner?.giveWay(), this.leave(old)]);
@@ -412,16 +414,42 @@ export class WebOmnisTransport implements OmnisTransport {
   // for as long as it is in use: when something is plugged in, and before every
   // report that changes something. What the browser hands over together is no guess.
   private async sure(link: Meeting) {
-    if (!link.way.guess || !this.isDoubtful(link.way, await this.known())) return;
-    this.part(link);
-    throw Error(MIXED_UP);
+    if (!link.way.guess) return;
+    if (this.isDoubtful(link.way, await this.known())) {
+      this.part(link);
+      throw Error(MIXED_UP);
+    }
+    // It went away while that was asked
+    if (this.link !== link) throw Error(GONE);
   }
   // Nobody can say any more which keyboard this is. It is let go of like one that
   // went away, and what was read from it may be of two.
   private part(link: Meeting) {
     if (this.link !== link) return;
-    this.publish({ crowded: true, mistaken: true });
+    this.publish({ crowded: true, mistaken: true, guess: "two", sent: link.keyboard.sent });
     this.lost();
+  }
+  // A guess that is not in use any more: were those two of one keyboard? Another
+  // interface on a cable says that they may not have been. So does one of the two
+  // that stays when the other one is gone, unless it only takes a moment longer.
+  // (Those of the way over the air it came from do not count.)
+  private async judge({ way: { vial, side }, keyboard }: Link) {
+    const { session } = this.state;
+    const there = async () => loose(((await this.api.hid?.getDevices()) ?? []).filter((p) => isOmnis(p) && !this.aired.has(p)));
+    const own = (p: HidPort) => p === vial || p === side;
+    const apart = (ports: HidPort[]) => ports.filter(own).length === 1;
+    const two = async () => {
+      let ports = await there();
+      if (apart(ports) && ports.every(own)) {
+        await wait(500);
+        ports = await there();
+      }
+      return apart(ports) || !ports.every(own);
+    };
+    // (Nobody can tell without the list)
+    const guess = (await two().catch(() => true)) ? "two" : "one";
+    // Another connection since then has a guess of its own
+    if (session === this.state.session) this.publish({ guess, sent: keyboard.sent });
   }
   // Whether this is the keyboard in use, on another way. The number of each says
   // so, whatever they hold. Without one (older firmware; WebHID knows no serial
@@ -568,6 +596,7 @@ export class WebOmnisTransport implements OmnisTransport {
   }
   // Nothing is in use any more
   private drop() {
+    const { link } = this;
     this.link = null;
     this.held = null;
     clearTimeout(this.timer);
@@ -575,8 +604,9 @@ export class WebOmnisTransport implements OmnisTransport {
     const device: Device = { ...this.state.device, link: "未接続" };
     if (writing(this.state.update.stage) && !this.restarting) this.fail(blockText["no-usb"], "no-usb", device);
     else this.publish({ device });
+    if (link && this.state.guess === "open") this.judged = this.judge(link);
   }
-  // Lets go of it, and stops looking for one
+  // Lets go of it, and stops looking for one. Done once it is known what that was.
   async disconnect() {
     this.round++;
     this.chosen = null;
@@ -585,7 +615,7 @@ export class WebOmnisTransport implements OmnisTransport {
     this.spare = false;
     const { link, meeting } = this;
     if (link) this.drop();
-    await Promise.all([this.leave(link), this.leave(meeting)]);
+    await Promise.all([this.leave(link), this.leave(meeting), this.judged]);
   }
   // The partner is in use now. This way is good for another time.
   private async giveWay() {
@@ -633,7 +663,6 @@ export class WebOmnisTransport implements OmnisTransport {
       this.bound(session);
       this.idle();
       const keyboard = this.online();
-      await this.sure(this.link!);
       await keyboard.order(services.profile, [profileOrders[what], i]);
       this.show(await keyboard.info());
       this.watch();

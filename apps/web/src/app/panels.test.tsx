@@ -14,7 +14,7 @@ import type { Studio } from "./useStudio";
 
 vi.hoisted(() => vi.stubGlobal("location", { search: "" }));
 vi.mock("../sources", () => ({ demo: {}, keyboards: { hid: {}, bluetooth: {} }, supported: { hid: true, bluetooth: true } }));
-const { registeredAt, restored, takenUp } = await import("./useStudio");
+const { registeredAt, takenUp } = await import("./useStudio");
 
 function studio(draft: Settings, ui: Partial<Studio["ui"]> = {}): Studio {
   return {
@@ -191,19 +191,6 @@ describe("changes kept from an earlier visit", () => {
     // The demo reads what a write to it may have left, as any keyboard does
     expect(takenUp(kept(minutes(0), minutes(30), { tried: minutes(30) }), defaults())).toBe(false);
     expect(takenUp(initialSync(defaults()), defaults())).toBe(false);
-  });
-  it("are as they were after a pair of two keyboards was read, with what was changed since", () => {
-    const keys = (q: string, w: string) => {
-      const s = defaults();
-      [s.layers[0][0].tap, s.layers[0][1].tap] = [q, w];
-      return s;
-    };
-    const was = kept(defaults(), keys("X", "W"), { bound: true, id: "00000000000000a1" });
-    // That pair held X already, so nothing seemed to be left
-    const read = sync(was, { type: "attach", device: keys("X", "W"), id: "00000000000000a1" });
-    expect(read).toMatchObject({ attached: true, bound: false });
-    expect(sync(read, restored(was, read.draft, read.draft)!)).toMatchObject({ attached: false, device: defaults(), draft: keys("X", "W"), bound: true, id: "00000000000000a1" });
-    expect(sync(read, restored(was, read.draft, keys("X", "Y"))!)).toMatchObject({ draft: keys("X", "Y"), bound: true });
   });
 });
 

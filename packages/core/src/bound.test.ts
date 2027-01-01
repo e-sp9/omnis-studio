@@ -4,7 +4,7 @@
 // anywhere go to whichever keyboard is connected first.
 import { describe, expect, it, vi } from "vitest";
 import {
-  cut, defaults, diff, initialSync, OtherKeyboard, owed, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, WebBluetoothTransport, WebOmnisTransport,
+  cut, defaults, diff, initialSync, kept as keptBy, OtherKeyboard, owed, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, WebBluetoothTransport, WebOmnisTransport,
   type Settings, type SyncEvent, type SyncState,
 } from "./index";
 import { desk, FakeKeyboard } from "./fake-keyboard";
@@ -211,5 +211,70 @@ describe("edits that were never sent anywhere", () => {
       s = await settle(sync(s, { type: "commit" }), t);
       expect([diff(s.device, X), first(b)]).toEqual([[], 0x1b]);
     }
+  });
+});
+
+// PR #32 review, round 3, Major 1 and 2: a pair that was put together by a guess can
+// be of two keyboards. What was read from it says nothing about what is left.
+describe("what was unwritten before a guess", () => {
+  const Y = change((s) => (s.layers[0][1].tap = "Y"));
+  const guess = (device: Settings, id: string | null = A): SyncEvent => ({ type: "attach", device, id, guess: true });
+  const judged = (two: boolean, sent = false): SyncEvent => ({ type: "judged", two, sent });
+  // What the page saves (see useStudio.ts)
+  const saves = (s: SyncState) => kept(keptBy(s));
+  const plain = { type: "restore", origin: defaults(), draft: X } as const;
+  const whose = [["one keyboard", { ...plain, bound: true, id: A }, { bound: true, id: A }], ["any keyboard", plain, {}]] as const;
+
+  describe.each(whose)("for %s", (_, left, belongs) => {
+    // That pair holds all of it already
+    const on = run([left, guess(X)]);
+    const isLeft = (s: SyncState, draft = X) => expect([s.attached, s.device, s.draft, cut(s)]).toEqual([false, defaults(), draft, belongs]);
+    it("is saved for as long as that is in use, and is there after a reload", () => {
+      expect([on.attached, pending(on), on.bound]).toEqual([true, [], false]);
+      isLeft(reload(saves(on)));
+      isLeft(reload(saves(sync(on, { type: "detach" }))));
+      isLeft(reload(saves(sync(on, { type: "edit", draft: XY, bulk: true }))), XY);
+    });
+    it("is back when that may have been two, with what was changed since", () => {
+      isLeft(run([{ type: "detach" }, judged(true)], on));
+      isLeft(run([{ type: "edit", draft: XY, bulk: true }, { type: "detach" }, judged(true)], on), XY);
+      // Turned down before anything was sent
+      isLeft(run([{ type: "edit", draft: XY, bulk: true }, { type: "commit" }, { type: "detach" }, judged(true)], on), XY);
+    });
+    it("is back when another one is there before anybody has said what that was", () => {
+      const s = run([{ type: "detach" }, guess(defaults())], on);
+      expect([s.attached, pending(s).length, s.draft, cut(s)]).toEqual([true, 1, X, belongs]);
+    });
+    it("is over when that was one keyboard", () => {
+      const s = run([{ type: "detach" }, judged(false)], on);
+      expect([pending(s), s.draft, saves(s), cut(s)]).toEqual([[], X, null, {}]);
+    });
+    it("is over once a write ended well, with a discard, and when it is given up", () => {
+      const edited = run([{ type: "edit", draft: XY, bulk: true }], on);
+      const writes = sync(edited, { type: "commit" });
+      for (const s of [
+        run([{ type: "written", id: writes.writing!.id, at: 1 }, { type: "detach" }, judged(true)], writes),
+        run([{ type: "discard" }, { type: "detach" }, judged(true)], edited),
+        run([{ type: "reset", settings: X }, guess(X), { type: "detach" }, judged(true)], sync(on, { type: "detach" })),
+      ]) expect([pending(s), saves(s)]).toEqual([[], null]);
+    });
+    it("keeps what a write may have left behind", () => {
+      const writes = run([{ type: "edit", draft: XY, bulk: true }, { type: "commit" }], on);
+      const s = run([{ type: "detach" }, judged(true, true)], writes);
+      expect([s.device, s.draft, cut(s)]).toEqual([defaults(), XY, { tried: Y, bound: true, id: A }]);
+      // It is saved before the first report goes out
+      expect(reload(saves(writes))).toMatchObject({ device: defaults(), draft: XY, tried: Y, bound: true, id: A });
+    });
+  });
+  it("is not about one that the browser said belongs together", () => {
+    const s = run([plain, { type: "attach", device: X, id: A }]);
+    expect([s.before, saves(s)]).toEqual([null, null]);
+  });
+  it("leaves a change of that connection to any keyboard when none of it was sent", () => {
+    const on = run([guess(defaults(), B), { type: "edit", draft: X, bulk: true }, { type: "commit" }, { type: "detach" }]);
+    expect(cut(on)).toMatchObject({ bound: true, id: B });
+    const s = sync(on, judged(true));
+    expect([pending(s).length, s.draft, cut(s)]).toEqual([1, X, {}]);
+    expect(cut(sync(on, judged(true, true)))).toMatchObject({ bound: true, id: B });
   });
 });

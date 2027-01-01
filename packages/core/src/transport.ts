@@ -133,7 +133,14 @@ export type Update = {
 // `crowded`: several are on a cable, and nothing says which interfaces are of one
 // keyboard, so none of them is opened by itself. `mistaken`: the last connection was
 // let go of for that reason, so what was read on it may be of two keyboards.
-export type Snapshot = { device: Device; settings: Settings; update: Update; session: number; crowded?: boolean; mistaken?: boolean };
+// `guess`: nobody said that the two interfaces in use belong together ("open").
+// Once they are not in use any more, what else is there tells: nothing, so it was
+// one keyboard ("one"), or something, so it may have been two ("two"). `sent`: with
+// "two", a write may have got to one of them and did not end well.
+export type Snapshot = {
+  device: Device; settings: Settings; update: Update; session: number; crowded?: boolean; mistaken?: boolean;
+  guess?: "open" | "one" | "two"; sent?: boolean;
+};
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;

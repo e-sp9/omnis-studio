@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, everyOrder, everyOrderOnLoad, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, recovers, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, oneHoldsIt, recovers, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -338,6 +338,14 @@ try {
     "a list that is complete late, something left that the other one holds": (page) => completeLate(page, core, { left: true, told: true, theirs: like(core.defaults(), (s) => (s.layers[0][0].tap = "X")) }),
     "a list that is complete late, a new change, and told of it": (page) => completeLate(page, core, { left: false, told: true }),
     "a list that is complete late, a new change, and not told of it": (page) => completeLate(page, core, { left: false, told: false }),
+    "a list that is complete while an answer is waited for, and a setting": (page) => completeWhileAsked(page, core, "setting"),
+    "a list that is complete while an answer is waited for, and a destination": (page) => completeWhileAsked(page, core, "select"),
+    "a list that is complete while an answer is waited for, and a destination to forget": (page) => completeWhileAsked(page, core, "clear"),
+    ...Object.fromEntries([true, false].flatMap((bound) => ["told", "pulled", "let go", "reload"].map((ends) => [
+      `a guess that was wrong, with a change ${bound ? "for the first one" : "for any keyboard"}: ${ends}`,
+      (page) => guessEnds(page, core, bound, ends),
+    ]))),
+    "a guess that was right, with a change that is there already": (page) => oneHoldsIt(page, core),
     "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
     "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
     "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),

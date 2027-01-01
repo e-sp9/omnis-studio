@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tunnel, WebBluetoothTransport, type BluetoothApi } from "./bluetooth";
 import { OtherKeyboard, WebOmnisTransport } from "./device";
 import { desk, FakeKeyboard, listed, orders } from "./fake-keyboard";
-import { OMNIS, VIAL, type HidApi, type HidFilter, type HidPort } from "./hid";
+import { Keyboard, OMNIS, sideMarker, Talk, VIAL, vialMarker, type HidApi, type HidFilter, type HidPort } from "./hid";
 import { defaults, type Settings } from "./settings";
 import type { OmnisTransport } from "./transport";
 import { matrix } from "./vial";
@@ -325,6 +325,148 @@ describe("a list that is complete only after a pair is in use (round 2, Blocker)
     b.plug();
     expect(t.snapshot()).toMatchObject({ mistaken: true });
     untouched(b);
+  });
+});
+
+// PR #32 review, round 3, Blocker. After a silence a question of its own comes first,
+// and the list can be complete while that is answered. So it is looked at after that
+// answer, and the change is the very next report.
+describe("a list that is complete while an answer is waited for (round 3, Blocker)", () => {
+  const sleeps = defaults();
+  sleeps.power.sleepMin = 60;
+  // A.Vial and B.Omnis: it says that it is B
+  const silent = async () => {
+    const pair = late([0, 3], Infinity);
+    const { b, hid, shown } = pair;
+    const t = new WebOmnisTransport({ hid }, { ...options, timeoutMs: 400, pollMs: 30 });
+    await t.connect(false);
+    // It does not answer when it is asked for its state
+    let asked = 0;
+    b.fault = (r) => (r[0] === 0x90 && r[2] === 26 ? (asked++, "drop") : undefined);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    b.fault = (r) => {
+      if (r[0] !== 0x90 || r[2] !== 1) return;
+      shown.times = 0;
+      return "late";
+    };
+    return { ...pair, t };
+  };
+  const changes = (b: FakeKeyboard) => b.log.filter(([id]) => [0x05, 0x06, 0x0f, 0x11].includes(id)).length;
+  it.each([
+    ["a setting", (t: WebOmnisTransport) => t.write(sleeps)],
+    ["a destination", (t: WebOmnisTransport) => t.selectProfile(1)],
+    ["a destination to forget", (t: WebOmnisTransport) => t.clearProfile(1)],
+  ])("sends nothing: %s", async (_, change) => {
+    const { a, b, t } = await silent();
+    await expect(change(t)).rejects.toThrow("2 台以上");
+    // The last one it got is that question
+    expect([b.sideLog.at(-1)![0], b.sideLog.at(-1)![2]]).toEqual([0x90, 1]);
+    expect([changes(a), changes(b)]).toEqual([0, 0]);
+    expect(t.snapshot()).toMatchObject({ ...letGo, guess: "two", sent: false });
+  });
+  const kinds: [string, (s: Settings) => void, HidFilter][] = [
+    ["a key", (s: Settings) => void (s.layers[0][0].tap = "X"), VIAL],
+    ["a macro", (s: Settings) => void (s.macros[5] = { steps: [{ press: "A" }] }), VIAL],
+    ["a combo", (s: Settings) => void (s.combos[0] = null), VIAL],
+    ["a long press", (s: Settings) => void (s.layers[0][0].hold = "Shift"), VIAL],
+    ["the guard", (s: Settings) => void (s.feel.guard = "強め"), VIAL],
+    ["the time to sleep", (s: Settings) => void (s.power.sleepMin = 60), OMNIS],
+  ];
+  it.each(kinds)("asks right before the report goes out, for every kind of change: %s", async (_, f, channel) => {
+    const b = new FakeKeyboard();
+    const [vial, side] = (b as unknown as { ports: HidPort[] }).ports;
+    const talks = [new Talk(vial, VIAL, vialMarker, 60), new Talk(side, OMNIS, sideMarker, 60)];
+    for (const t of talks) await t.open();
+    let two = false;
+    const k = new Keyboard(talks[0], talks[1], async () => {
+      if (two) throw Error("two");
+    });
+    const held = await k.load();
+    b.fault = () => "drop";
+    await expect(channel === VIAL ? k.greets() : k.info()).rejects.toThrow("時間切れ");
+    b.log = [];
+    b.fault = (): undefined => void (two = true);
+    const next = structuredClone(held.settings);
+    f(next);
+    await expect(k.save(held, next)).rejects.toThrow("two");
+    expect([b.log.length, k.sent]).toEqual([1, false]);
+  });
+});
+
+// PR #32 review, round 3, Major 2: a guess ends without a word about the others
+describe("what a guess was, once it is not in use any more (round 3, Major 2)", () => {
+  const silentlyFour = async (part: readonly number[] = [1, 2]) => {
+    const pair = late(part, Infinity);
+    const t = new WebOmnisTransport({ hid: pair.hid }, options);
+    expect(await t.connect(false)).toBe(true);
+    expect(t.snapshot().guess).toBe("open");
+    return { ...pair, t };
+  };
+  it("may have been two when another one is there after one is taken out", async () => {
+    const { b, t, shown } = await silentlyFour();
+    shown.times = 0;
+    const seen: unknown[] = [];
+    t.subscribe(() => seen.push(t.snapshot().guess));
+    b.unplug();
+    expect(link(t)).toBe("未接続");
+    await vi.waitFor(() => expect(link(t)).toBe("USB + BLE"));
+    expect(seen).toContain("two");
+    expect(t.snapshot()).toMatchObject({ device: { id: A }, guess: "open", mistaken: false });
+  });
+  it("may have been two when only the other one of the two stays", async () => {
+    const { a, b, hid } = late([1, 2], Infinity);
+    // (The Vial interface of A is never listed)
+    const t = new WebOmnisTransport({ hid: { ...hid, getDevices: async () => (b.plugged ? hid.getDevices() : [(await a.hid.getDevices())[1]]) } }, options);
+    await t.connect(false);
+    b.unplug();
+    await vi.waitFor(() => expect(t.snapshot().guess).toBe("two"));
+  });
+  it("may have been two when four are there as it is let go of", async () => {
+    const { t, shown } = await silentlyFour();
+    shown.times = 0;
+    await t.disconnect();
+    expect(t.snapshot()).toMatchObject({ device: { link: "未接続" }, guess: "two", mistaken: false });
+  });
+  it.each(["taken out", "let go of"])("was one keyboard when nothing else is there: %s", async (how) => {
+    const a = Object.assign(new FakeKeyboard(), { permitted: true });
+    // Its two interfaces go one after the other
+    const ports = (a as unknown as { ports: HidPort[] }).ports;
+    let listed = ports;
+    const t = new WebOmnisTransport({ hid: { ...a.hid, getDevices: async () => listed } }, options);
+    await t.connect(false);
+    if (how === "let go of") await t.disconnect();
+    else {
+      listed = [ports[1]];
+      setTimeout(() => (listed = []), 50);
+      a.unplug();
+    }
+    await vi.waitFor(() => expect(t.snapshot().guess).toBe("one"));
+  });
+  it("does not count the way over the air it came from", async () => {
+    const { a, b } = two({ plugged: false });
+    Object.assign(a, { paired: true });
+    const t = new WebOmnisTransport({ hid: desk(a, b) }, options);
+    await t.connect();
+    a.plug();
+    await vi.waitFor(() => expect(t.snapshot()).toMatchObject({ device: { link: "USB + BLE" }, guess: "open" }));
+    await t.disconnect();
+    expect(t.snapshot().guess).toBe("one");
+  });
+  it("is no question for the one the browser has handed over as a whole", async () => {
+    const { hid } = late([0, 1, 2, 3], 0, true);
+    const t = new WebOmnisTransport({ hid }, options);
+    await t.connect();
+    expect(t.snapshot().guess).toBeUndefined();
+    await t.disconnect();
+    expect(t.snapshot().guess).toBeUndefined();
+  });
+  it("says whether a write may have got somewhere", async () => {
+    const { a, t, shown } = await silentlyFour([0, 1]);
+    a.fault = (r) => (r[0] === 0x05 ? ((shown.times = 0), undefined) : undefined);
+    const s = defaults();
+    for (const i of [0, 1]) s.layers[0][i].tap = "X";
+    await expect(t.write(s)).rejects.toThrow("2 台以上");
+    expect(t.snapshot()).toMatchObject({ guess: "two", sent: true });
   });
 });
 

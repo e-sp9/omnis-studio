@@ -93,6 +93,12 @@ export type SyncState = {
   // got (`tried`), and does not change that. It ends when nothing is left to
   // write, or with a discard.
   bound: boolean;
+  // The keyboard in use is a guess: its two interfaces may be of two keyboards
+  // (see `Snapshot.guess`), and then what was read says nothing about the one the
+  // edits are for. So what was unwritten before (`was`) is kept, with what was on
+  // screen when it was attached (`draft`), until a write ends well, the edits are
+  // discarded, or it turns out to have been one keyboard (see `kept`).
+  before: { was: SyncState; draft: Settings } | null;
   // Why the keyboard could not take the edits when it was attached. It stays
   // detached, and the edits stay on screen.
   refused: { reason: string } | null;
@@ -118,8 +124,11 @@ export type SyncEvent =
   | { type: "discard" }
   | { type: "mode"; mode: SyncMode }
   | { type: "commit" }
-  | { type: "attach"; device: Settings; id?: string | null }
+  | { type: "attach"; device: Settings; id?: string | null; guess?: boolean }
   | { type: "detach"; reason?: string }
+  // Whether the guess that was in use until now may have been two keyboards.
+  // `sent`: false when no write can have got to any of them.
+  | { type: "judged"; two: boolean; sent?: boolean }
   | { type: "written"; id: number; at: number }
   | { type: "failed"; id: number; reason: string }
   // Start over from these settings, with nothing unwritten
@@ -151,6 +160,7 @@ export function initialSync(
     held: false,
     tried: null,
     bound: false,
+    before: null,
     refused: null,
     burst: [],
     burstFrom: null,
@@ -187,6 +197,39 @@ export const cut = (s: SyncState): Cut => {
   if (!tried && !base && !(begun(s) && pending(s).length)) return {};
   return { ...(tried && { tried }), ...(base && { base }), bound: true, ...(s.id && { id: s.id }) };
 };
+
+// What has to outlast the keyboard in use: while that one is a guess, the edits
+// as they were before it, and for the same keyboard as before, with what was
+// changed on screen since. This is what is saved, what other keyboards are
+// compared with, and what is left when the guess was wrong. A write since then
+// that did not end well may have got somewhere (`sent`), so it is kept as well.
+export function kept(s: SyncState, sent = true): SyncState {
+  if (!s.before) return s;
+  const { was, draft } = s.before;
+  const open: SyncState = { ...s, before: null };
+  const restore = (e: Omit<Extract<SyncEvent, { type: "restore" }>, "type">) => sync(s, { type: "restore", ...e });
+  // Nothing was unwritten: only what was changed since counts
+  if (!pending(was).length) return sent ? open : restore({ origin: s.device, draft: s.draft });
+  const next = (to: Settings) => {
+    const more = sent ? attempt(s) : null;
+    const begun = more ? diff(s.device, more) : [];
+    const tried = begun.length ? begun.reduce((t, u) => applyUnit(t, more!, u), was.tried ?? was.device) : was.tried;
+    const id = was.id ?? (begun.length ? s.id : null);
+    return restore({
+      origin: was.device,
+      draft: to,
+      ...(tried && { tried }),
+      ...(diff(was.base, was.device).length && { base: was.base }),
+      ...((was.bound || begun.length > 0) && { bound: true, ...(id && { id }) }),
+    });
+  };
+  try {
+    return next(rebase(draft, s.draft, was.draft));
+  } catch {
+    // No room for both: what is on screen stays
+    return open;
+  }
+}
 
 // What is known of the keyboard that a write was cut off on, and may be without
 // a combo or a macro since: what it held (`device`), and what was on its way
@@ -346,6 +389,8 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         failure: null,
         held: false,
       };
+      // (Given up, so nothing from before the keyboard in use is kept either)
+      next.before = null;
       // The screen goes back to what the keyboard held. A unit whose write is
       // still in flight is written back once it lands, and so is all that a
       // write which did not end well may have changed, so both end equal.
@@ -377,6 +422,8 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       });
     }
     case "attach": {
+      // Nobody has said yet what the one before this was
+      if (s.before) return sync(kept(s), e);
       const bound = begun(s) && pending(s).length > 0;
       // What is left is for the one it was begun on, until it is given up
       if (bound && sameBoard(s.id, e.id ?? null) === false)
@@ -412,7 +459,8 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         seq: s.seq,
       };
       const left = pending(next).length > 0;
-      return release({ ...next, held: left, bound: left && bound });
+      const before = e.guess ? { was: s, draft } : null;
+      return release({ ...next, held: left, bound: left && bound, before });
     }
     case "detach": {
       const failure = s.writing && {
@@ -433,6 +481,10 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         bound: begun(s),
       };
     }
+    case "judged": {
+      if (!s.before || s.attached) return s;
+      return e.two ? kept(s, e.sent) : { ...s, before: null };
+    }
     case "written": {
       if (!s.writing || s.writing.id !== e.id) return s;
       const { units, target } = s.writing;
@@ -443,6 +495,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         base: units.reduce((to, u) => applyUnit(to, target, u), s.base),
         writing: null,
         tried: null,
+        before: null,
         commit: s.commit && { ...s.commit, done: s.commit.done + units.length },
         burst: [...s.burst.filter((u) => !written.has(unitKey(u))), ...units],
         burstFrom: s.burstFrom ?? s.device,

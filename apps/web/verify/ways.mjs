@@ -1094,8 +1094,8 @@ export async function completeLate(page, core, { left, told, theirs = core.defau
     const { savedAt: __, ...is } = now;
     assert.deepEqual(is, was);
   }
-  // A change that no write was begun for is for any keyboard
-  if (left || !told) assert.deepEqual([now.bound, now.id], [true, await board(page, () => window.board.info.id)]);
+  // A change that nothing was sent of is for any keyboard
+  if (left) assert.deepEqual([now.bound, now.id], [true, await board(page, () => window.board.info.id)]);
   else assert.ok(!("bound" in now) && !("id" in now));
   await opened(page);
   await page.locator(".joining").getByText("自動では見分けられません").waitFor();
@@ -1112,6 +1112,160 @@ export async function completeLate(page, core, { left, told, theirs = core.defau
   await holds(page, core, theirs, "other");
   assert.equal(await keysWritten(page), 0);
 }
+
+// PR #32 review, round 3, Blocker. The one that is chosen comes with its Vial
+// interface only, and of the other one the Omnis interface is known: a guess. One
+// answer about its state was lost, so before the next report there is a question of
+// its own, and all four are listed while that is answered. Nobody says a word.
+export async function completeWhileAsked(page, core, what) {
+  const want = like(core.defaults(), (s) => (s.power.sleepMin = 60));
+  await board(page, () => {
+    Object.assign(window.other, { permitted: true, plugged: true });
+    window.board.permitted = true;
+    window.lists.splice(0, Infinity, [3]);
+    window.board.hid.requestDevice = async () => (window.lists.splice(0, Infinity, [0, 3]), [window.board.ports[0]]);
+  });
+  await join(page, "hid");
+  await real(page);
+  await upload(page, core.settingsFile(want));
+  await pending(page, 1);
+  // (It is asked every 15 seconds)
+  await board(page, () => {
+    window.lost = 0;
+    window.other.fault = (r) => (r[0] === 0x90 && r[2] === 26 ? (window.lost++, "drop") : undefined);
+  });
+  await page.waitForFunction(() => window.lost > 0, null, { timeout: 20000 });
+  // (It gives up on that after a second)
+  await page.waitForTimeout(1200);
+  await board(page, () => {
+    window.other.fault = (r) => (r[0] === 0x90 && r[2] === 1 ? (window.lists.splice(0, Infinity, [0, 1, 2, 3]), "late") : undefined);
+    window.board.log = [];
+    window.other.log = [];
+  });
+  if (what === "setting") await write(page);
+  else {
+    await opened(page);
+    await page.locator(".profiles li").nth(1).getByRole("button").nth(what === "select" ? 0 : 1).click();
+  }
+  await page.waitForTimeout(800);
+  const sent = await board(page, () => [window.board, window.other].map((b) => b.log.map((r) => [...r.slice(0, 3)])));
+  assert.deepEqual(sent.flat().filter(([id]) => id !== 0x90), [], "something was sent");
+  assert.ok(sent[1].some(([id, , n]) => id === 0x90 && n === 1));
+  await away(page);
+  await status(page, "Omnis が 2 台以上 USB でつながっていて見分けられないため");
+  await pending(page, 1);
+  const now = JSON.parse(await kept(page));
+  assert.deepEqual([now.draft.power.sleepMin, "bound" in now, "id" in now], [60, false, false]);
+  // With the other one out, it is for the one that was chosen. (Its number was not
+  // the one that was read, so it is chosen once more.)
+  await board(page, () => ((window.other.fault = null), window.other.unplug()));
+  await join(page, "hid");
+  await real(page);
+  await pending(page, 1);
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+  await holds(page, core, core.defaults(), "other");
+}
+
+// PR #32 review, round 3, Major 1 and 2. Q is to be X, and nothing of it was written.
+// A pair of two keyboards is read, and the second one holds X already, so nothing
+// seems to be left. However that ends, X is there for the first one. `bound`: a write
+// to that one was begun. If not, the change was made with no keyboard at all.
+export async function guessEnds(page, core, bound, ends) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  if (bound) await leftOnTheCable(page, core, want);
+  else {
+    await upload(page, core.settingsFile(want));
+    await pending(page, 1);
+    await board(page, () => localStorage.setItem("omnis-studio:real", "hid"));
+  }
+  const plain = (text) => {
+    const { savedAt: _, ...rest } = JSON.parse(text);
+    return rest;
+  };
+  const was = plain(await kept(page));
+  assert.deepEqual([was.bound, was.id], bound ? [true, await board(page, () => window.board.info.id)] : [undefined, undefined]);
+  await board(page, (holds) => {
+    sessionStorage.setItem("lists", JSON.stringify([[1, 2]]));
+    sessionStorage.setItem("other", JSON.stringify({ permitted: true, plugged: true, holds }));
+  }, want);
+  await visit(page, { plugged: true });
+  await real(page);
+  await saved(page);
+  await legendIs(page, 0, "X");
+  const left = async () => {
+    await legendIs(page, 0, "X");
+    await pending(page, 1);
+    assert.deepEqual(plain(await kept(page)), was);
+  };
+  // All four are listed from now on
+  const four = () => board(page, () => {
+    sessionStorage.setItem("lists", "[[0,1,2,3]]");
+    window.lists.splice(0, Infinity, [0, 1, 2, 3]);
+  });
+  await four();
+  if (ends === "told") {
+    await board(page, () => {
+      for (const device of [window.board.ports[0], window.other.ports[1]]) for (const cb of window.board.events.connect) cb({ device });
+    });
+    await away(page);
+    await left();
+    await board(page, () => window.other.unplug());
+  } else if (ends === "pulled") await board(page, () => window.other.unplug());
+  else if (ends === "let go") {
+    await letGo(page);
+    await status(page, "未反映の変更 1 件は画面に残っています");
+    await left();
+    await join(page, "hid");
+  } else {
+    await visit(page, { plugged: true });
+    await left();
+    await join(page, "hid");
+  }
+  await real(page);
+  await left();
+  await write(page);
+  await saved(page);
+  assert.equal(await kept(page), null);
+  await holds(page, core, want);
+  await holds(page, core, want, "other");
+  assert.equal(await keysWritten(page), 0);
+}
+// With only one keyboard, nothing old comes back once it was seen to hold all of it
+export async function oneHoldsIt(page, core) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  for (const bound of [true, false])
+    for (const ends of ["pulled", "let go"]) {
+      await board(page, ({ draft, want }) => {
+        localStorage.clear();
+        localStorage.setItem("omnis-studio:real", "hid");
+        localStorage.setItem("omnis-studio:draft", draft);
+        window.board.load(want);
+      }, { want, draft: core.saveDraft(core.defaults(), want, new Date(), bound ? { bound: true, id: await board(page, () => window.board.info.id) } : {}) });
+      // (Loaded twice: it may be a guess, so what was unwritten is kept until then)
+      for (let n = 0; n < 2; n++) {
+        await visit(page, { plugged: true });
+        await real(page);
+        await saved(page);
+        await legendIs(page, 0, "X");
+        assert.equal(await page.getByText("復元しました").count(), 0);
+      }
+      if (ends === "pulled") await board(page, () => window.board.unplug());
+      else await letGo(page);
+      await away(page);
+      await page.waitForTimeout(300);
+      assert.deepEqual([await kept(page), await page.locator(".commit summary").count()], [null, 0]);
+      await legendIs(page, 0, "X");
+      if (ends === "pulled") {
+        await board(page, () => window.board.plug());
+        await real(page);
+        await saved(page);
+        assert.equal(await keysOf(page), 0);
+      }
+    }
+}
+const keysOf = (page) => board(page, () => window.board.log.filter((r) => r[0] === 0x05).length);
 
 // PR #32 review, round 2, Major. What is left is for a keyboard with a number. After
 // a reload the one on the air holds the same and says none, and then another one

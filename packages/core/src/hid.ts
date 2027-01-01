@@ -133,12 +133,15 @@ export class Talk {
   // every answer says what it answers. After a silence a question of its own
   // is asked first: answers come in order, so once its answer is there,
   // nothing older can follow.
-  async ask(bytes: readonly number[] | Uint8Array, mine: (reply: Uint8Array) => boolean = () => true) {
+  // `sure`: the last thing before the report goes out, with nothing to wait for
+  // in between. When it throws, the report is not sent.
+  async ask(bytes: readonly number[] | Uint8Array, mine: (reply: Uint8Array) => boolean = () => true, sure?: () => Promise<void>) {
     if (this.late) {
       const { ask, answers } = this.marker(++this.marks);
       await this.exchange(ask, answers);
       this.late = false;
     }
+    if (sure) await sure();
     return this.exchange(bytes, mine);
   }
 }
@@ -167,9 +170,13 @@ export class Keyboard {
     private side: Talk,
     private sure: () => Promise<void> = async () => {},
   ) {}
-  private async tell(talk: Talk, ...question: Parameters<Talk["ask"]>) {
-    await this.sure();
-    return talk.ask(...question);
+  // A write of settings has begun to go out, and did not end well since
+  sent = false;
+  private tell(talk: Talk, bytes: Parameters<Talk["ask"]>[0], mine?: Parameters<Talk["ask"]>[1]) {
+    return talk.ask(bytes, mine, async () => {
+      await this.sure();
+      this.sent = true;
+    });
   }
 
   // Keys go one at a time (0x05). The bulk message 0x13 of RMK 0.9.0 reads
@@ -234,7 +241,7 @@ export class Keyboard {
   }
   async order(id: number, data: readonly number[] | Uint8Array) {
     const report = [id, 0, data.length, ...data];
-    const reply = await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.slice(0, 3)));
+    const reply = await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.slice(0, 3)), this.sure);
     if (reply[0] === REFUSED) throw new Refused(REFUSAL);
   }
   private async setBlock(name: BlockName, data: Uint8Array) {
@@ -338,6 +345,7 @@ export class Keyboard {
     await this.setBehavior(from.behavior ?? now.behavior, next.behavior);
     const [before, after] = [encodeBlocks(from.settings), encodeBlocks(settings)];
     for (const name of Object.keys(after) as BlockName[]) if (!equal(before[name], after[name])) await this.setBlock(name, after[name]);
+    this.sent = false;
     return { settings, morse };
   }
   private async setBehavior(now: Compiled["behavior"], next: Compiled["behavior"]) {
