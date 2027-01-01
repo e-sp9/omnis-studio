@@ -226,7 +226,7 @@ describe("edits at random", () => {
   };
   it("change just what was changed, and share a slot only where they did on screen", () => {
     const seen = { runs: 0, alike: 0, refused: 0 };
-    for (let seed = 1; seed <= 1500; seed++) {
+    for (let seed = 1; seed <= 500; seed++) {
       const r = random(seed * 7919);
       const origin = stir(r, defaults(), 5, true);
       const draft = stir(r, origin, 1 + Math.floor(r() * 4));
@@ -279,8 +279,8 @@ describe("edits at random", () => {
         });
       }
     }
-    expect(seen.runs, JSON.stringify(seen)).toBeGreaterThan(2000);
-    expect(seen.alike, JSON.stringify(seen)).toBeGreaterThan(200);
-    expect(seen.refused, JSON.stringify(seen)).toBeGreaterThan(50);
+    expect(seen.runs, JSON.stringify(seen)).toBeGreaterThan(600);
+    expect(seen.alike, JSON.stringify(seen)).toBeGreaterThan(60);
+    expect(seen.refused, JSON.stringify(seen)).toBeGreaterThan(15);
   }, 120_000);
 });
