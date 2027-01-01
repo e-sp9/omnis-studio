@@ -2,14 +2,15 @@ import {
   allUnits,
   applyUnit,
   atRisk,
-  changedIn,
+  chained,
   diff,
   differs,
+  known,
+  lay,
   leftBy,
-  rebase,
   unitKey,
   unsent,
-  type Except,
+  type Known,
   type Unit,
 } from "./changes";
 import { sameBoard } from "./custom";
@@ -97,7 +98,7 @@ export type SyncState = {
   bound: boolean;
   // The edits are of two times: those of `was`, and on top of them what was changed
   // since `draft` was on screen. Each were made against something else, so they are
-  // kept apart (see `place`).
+  // kept apart (see `net`).
   // `guess`: the keyboard in use is one. Its two interfaces may be of two keyboards
   // (see `Snapshot.guess`), and then what was read says nothing about the one the
   // edits of `was` are for. They are kept until a write ends well, the edits are
@@ -234,64 +235,50 @@ export function kept(s: SyncState, sent = true): SyncState {
   if (!begun && !diff(draft, s.draft).length) return { ...restore(was.device, was.draft, cut(was)), before: was.before };
   const own = { ...restore(s.device, s.draft, sent ? cut(s) : {}), before: s.before };
   const { id } = board(own);
-  const { origin, draft: to, ...more } = both(own);
+  const { origin, ...more } = both(own);
   return {
-    ...restore(origin, to, { ...more, ...((isCut(was) || begun) && { bound: true, ...(id && { id }) }) }),
-    before: { was: own, draft: to, guess: false },
+    ...restore(origin, s.draft, { ...more, ...((isCut(was) || begun) && { bound: true, ...(id && { id }) }) }),
+    before: { was: own, draft: s.draft, guess: false },
   };
 }
 
-// The edits of both times as one, to show and to count them. What was changed
-// since is a change from what the guess held, and the rest from what was known
-// before: with one of the two for all, what is the same there would be no change.
-function both(s: SyncState): { origin: Settings; draft: Settings; tried?: Settings; base?: Settings } {
-  const { was, draft } = s.before!;
-  try {
-    const to = rebase(draft, s.draft, was.draft);
-    const held = rebase(s.draft, put(s.draft, s.device, diff(draft, s.draft)), to);
-    const origin = put(was.device, held, diff(held, to).filter((u) => !differs(was.device, to, u)));
-    const tried = sending(s, sending(was, origin));
-    const lost = diff(was.base, was.device);
-    return { origin, draft: to, ...(tried !== origin && { tried }), ...(lost.length && { base: put(origin, was.base, lost) }) };
-  } catch {
-    // No room for both: what was on screen stays there
-    const { tried, base } = cut(s);
-    return { origin: s.device, draft: s.draft, ...(tried && { tried }), ...(base && { base }) };
-  }
+// The edits of both times as one, to show and to count them: what was on screen
+// stays there, and what was changed before is shown as a change from what was there
+// then, also where the guess had it already.
+function both(s: SyncState): { origin: Settings; tried?: Settings; base?: Settings } {
+  const { was } = s.before!;
+  const { origin } = since(s);
+  const tried = sending(s, sending(was, origin));
+  const lost = diff(was.base, was.device);
+  return { origin, ...(tried !== origin && { tried }), ...(lost.length && { base: put(origin, was.base, lost) }) };
 }
 
-// The edits on screen, placed on what a keyboard holds: those from before first,
-// and then what was changed since. Throws when there is no room (see `rebase`).
-//
-// What was changed since is not placed from before as well (`later`: the same, of
-// the edits on top of these). And when that set it back to where it began, it is
-// no change at all: whatever the keyboard has there stays.
-function place(s: SyncState, onto: Settings, later?: Except): Settings {
-  const from = basis(s);
-  if (!s.before && !later) return rebase(from, s.draft, onto);
-  later ??= { names: new Set(), macros: s.draft.macros.filter((_, slot) => differs(s.device, s.draft, { kind: "macro", slot })) };
-  // What a write may have taken along is brought back in any case
-  const along = changedIn(s.device, from);
-  const except = (names: Iterable<string>): Except => ({
-    names: new Set([...names].filter((n) => !along.has(n))),
-    macros: [...later.macros, ...s.device.macros.filter((_, slot) => along.has(unitKey({ kind: "macro", slot })))],
-  });
-  if (!s.before) return rebase(from, s.draft, onto, except(later.names));
-  const { was, draft, guess } = s.before;
-  if (!guess && !pending(s).length) return onto;
-  const since = changedIn(draft, s.draft);
-  // (On a guess, what it had already may still be a change from before it)
-  const left = [changedIn(s.device, s.draft), changedIn(s.device, attempt(s) ?? s.device), ...(guess ? [changedIn(was.device, s.draft)] : [])];
-  const none = [...since].filter((n) => !left.some((l) => l.has(n)));
-  // (Macros go by their numbers, which are others there)
-  const first = place(was, onto, { names: new Set([...later.names, ...since].filter((n) => !n.startsWith("macro:"))), macros: later.macros });
-  const names = [...later.names, ...none];
-  return guess ? rebase(put(draft, from, diff(s.device, from)), s.draft, first, except(names)) : rebase(draft, s.draft, first, { names: new Set(names), macros: later.macros });
+// What was there before the edits on screen, those of every time as one (see `chained`)
+function net(s: SyncState): Known {
+  if (!s.before) return holds(s);
+  // (Changed without a keyboard since: on top of the same)
+  return s.before.guess ? since(s).known : net(s.before.was);
 }
+function since(s: SyncState) {
+  const { was } = s.before!;
+  const first = net(was);
+  return chained(first, was, laid(first, was, s.device), holds(s), s.device, s.draft);
+}
+// What the keyboard holds, or may hold since a write to it was cut off
+function holds(s: SyncState): Known {
+  const device = s.attached ? s.device : s.origin;
+  return known(device, basis(s, device));
+}
+// The edits on screen, laid on what a keyboard holds. On one that holds just what
+// they were made against, all is as it was, with the same numbers.
+const laid = (from: Known, s: SyncState, onto: Settings) =>
+  s.before || attempt(s) || diff(s.device, onto).length ? lay(from, s.draft, onto) : { to: s.draft, slots: s.draft.macros.map((_, i) => i), gone: [] };
+// Throws when there is no room (see `lay`)
+const place = (s: SyncState, onto: Settings): Settings => (s.before && !pending(s).length ? onto : laid(net(s), s, onto).to);
 // The same for what a discard goes back to
 function placeBase(s: SyncState, onto: Settings): Settings {
   if (s.before && !s.before.guess) return placeBase(s.before.was, onto);
-  return rebase(basis(s, s.base), s.base, s.before ? placeBase(s.before.was, onto) : onto);
+  return lay(holds(s), s.base, s.before ? placeBase(s.before.was, onto) : onto).to;
 }
 
 // The keyboard that what is unwritten is for: the one a write was begun on first
@@ -331,12 +318,13 @@ export const basis = (s: SyncState, to = s.draft) => atRisk(s.attached ? s.devic
 export const writesLive = (s: SyncState) =>
   s.attached && s.mode === "live" && !s.held;
 
-// Reading the same as at the last guess goes on where that was, so that what is
-// kept does not grow each time the page is loaded
-function sameAgain({ before, draft }: SyncState, device: Settings): SyncState["before"] {
+// Reading the same as at the last guess, with nothing changed since, goes on where
+// that was: all is as it was on screen, and what is kept does not grow each time the
+// page is loaded
+function sameAgain({ before, draft }: SyncState, device: Settings): SyncState | null {
   if (!before || before.guess || diff(before.draft, draft).length) return null;
   const { was } = before;
-  return !was.tried && was.base === was.device && !diff(was.device, device).length ? was.before : null;
+  return !was.tried && was.base === was.device && !diff(was.device, device).length ? was : null;
 }
 
 const byKey = new Map(allUnits.map((u) => [unitKey(u), u]));
@@ -525,9 +513,10 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         return { ...s, refused: { reason: "未反映の変更は、書き込みが途中で切れた別の Omnis のものです。この Omnis にはつなぎませんでした。" } };
       // Edits are what differs from the keyboard while attached, and from
       // the origin while not
+      const last = sameAgain(s, e.device);
       let draft: Settings;
       try {
-        draft = place(s, e.device);
+        draft = last ? last.draft : place(s, e.device);
       } catch (err) {
         return { ...s, refused: { reason: (err as Error).message } };
       }
@@ -554,7 +543,7 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
         seq: s.seq,
       };
       const left = pending(next).length > 0;
-      const before = e.guess ? (sameAgain(s, e.device) ?? { was: s, draft, guess: true }) : null;
+      const before = e.guess ? (last?.before ?? { was: s, draft, guess: true }) : null;
       return release({ ...next, held: left, bound: left && bound, before });
     }
     case "detach": {

@@ -117,24 +117,67 @@ export const unsent = (device: Settings, draft: Settings, tried?: Settings | nul
 const pressed = (c: Pick<Combo, "layer" | "keys">) => `${c.layer}:${[...c.keys].sort()}`;
 export const comboAt = (s: Settings, c: Pick<Combo, "layer" | "keys">) => s.combos.findIndex((x) => !!x && sameKeys(x, c));
 
-const replaced = (w: Swap) => `${w.mod}:${w.key}`;
-const named = (kind: "combo" | "swap", v: Combo | Swap) => `${kind}:${"keys" in v ? pressed(v) : replaced(v)}`;
-
-// What is not the same in `a` and `b`, or plays a macro that is not: combos by
-// their keys and replacements by theirs, whatever their numbers are, and the rest
-// by unit.
-export function changedIn(a: Settings, b: Settings): Set<string> {
-  const edited = new Set(diff(a, b).map(unitKey));
-  const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some((slot) => edited.has(unitKey({ kind: "macro", slot })));
-  const names = new Set([...edited].filter((k) => !/^(combo|swap):/.test(k)));
-  b.layers.forEach((row, layer) => row.forEach((v, id) => replays(v) && names.add(unitKey({ kind: "key", layer, id }))));
-  for (const kind of ["combo", "swap"] as const) {
-    const entries = (s: Settings) => new Map(s[slotted[kind]].flatMap((v) => (v ? [[named(kind, v), v] as const] : [])));
-    const [was, now] = [entries(a), entries(b)];
-    for (const name of new Set([...was.keys(), ...now.keys()]))
-      if (!same(was.get(name), now.get(name)) || replays(now.get(name) ?? null)) names.add(name);
+// What a unit does, as text: with the steps of the macros it plays, whatever their
+// numbers are. Nothing for an empty slot, or for a macro: that does something only
+// where it is played.
+function says(s: Settings, u: Unit): string | undefined {
+  const does = (action: string | undefined) => {
+    const slot = macroSlot(action ?? "");
+    return slot === null ? action : (s.macros[slot]?.steps ?? []);
+  };
+  switch (u.kind) {
+    case "mode":
+    case "tri":
+      return String(s[u.kind]);
+    case "key": {
+      const { tap, hold, double, again } = s.layers[u.layer][u.id];
+      return JSON.stringify([tap, hold, double, again].map(does));
+    }
+    case "macro":
+      return undefined;
+    case "combo": {
+      const c = s.combos[u.slot];
+      return c ? JSON.stringify(does(c.out)) : undefined;
+    }
+    case "swap": {
+      const w = s.swaps[u.slot];
+      return w ? JSON.stringify([w.key, w.out].map(does)) : undefined;
+    }
+    case "dial":
+      return s.dial[u.slot];
+    case "pointer":
+      return String(pointerPart(u.field).map((f) => s.pointer[f]));
+    default:
+      return String((s[u.kind] as Record<string, unknown>)[u.field]);
   }
-  return names;
+}
+
+// All that is set, by what it is for and not by its number: a combo by its keys, a
+// replacement by its modifier and what the key does (with the steps in `macros`).
+// `plays`: the numbers of its macros. `full`: what it does, and by which numbers, which
+// mean something only among settings of one keyboard.
+type Part = { u: Unit; says: string; plays: number[]; full: string };
+function parts(s: Settings, macros = s.macros): Map<string, Part> {
+  const all = new Map<string, Part>();
+  for (const u of allUnits) {
+    const text = says(s, u);
+    if (text === undefined) continue;
+    let name = unitKey(u);
+    let plays: number[] = [];
+    if (u.kind === "key") plays = slotsIn(s.layers[u.layer][u.id]);
+    if (u.kind === "combo") {
+      const c = s.combos[u.slot]!;
+      [name, plays] = [`combo:${pressed(c)}`, slotsIn(c)];
+    }
+    if (u.kind === "swap") {
+      const w = s.swaps[u.slot]!;
+      [name, plays] = [`swap:${w.mod}:${JSON.stringify(macros[macroSlot(w.key) ?? -1]?.steps ?? w.key)}`, slotsIn(w)];
+    }
+    // (Another tool may have left two for the same)
+    while (all.has(name)) name += "+";
+    all.set(name, { u, says: text, plays, full: [text, ...plays].join("\n") });
+  }
+  return all;
 }
 
 // `to` with one unit taken from `from`. Settings are never changed in place,
@@ -167,110 +210,225 @@ export function applyUnit(to: Settings, from: Settings, u: Unit): Settings {
 const full = (what: string, count: number) =>
   Error(`キーボードの${what}が ${count} 個すべて使われているため、追加した${what}を入れられません。キーボードには書き込んでいません。追加した${what}を減らしてから、もう一度つないでください。`);
 
-// The entries of a list whose numbers were given out on each side on its own.
-// `about` says what an entry is for: the change finds the entry for the same
-// thing, wherever it is, and a new one takes a slot that is free.
-function placed<T>(was: (T | null)[], now: (T | null)[], there: (T | null)[], changed: (i: number) => boolean, about: (v: T) => string, what: string) {
-  const left = [...there];
-  const next = [...there];
-  const added: [number, T][] = [];
-  const take = (v: T | null, i: number) => {
-    if (!v) return -1;
-    const fits = (w: T | null) => !!w && about(w) === about(v);
-    const at = fits(left[i]) ? i : left.findIndex(fits);
-    if (at >= 0) left[at] = next[at] = null;
-    return at;
+// What was there before the edits on screen. A change is where that is not what is
+// on screen now. After a write that was cut off the keyboard may hold one of two
+// things: both are listed, and it is a change unless each of them is on screen.
+// `names`: see `parts`, `full` where the numbers are those on screen and `says`
+// where they are not. `macros`: by their numbers on screen, and what played them
+// (`by`). With more than one in `was`, the first is the one from before that write.
+// `gone`: macros that were taken away, and have no number on screen.
+type Held = { was: (Macro | null)[]; by: string[] };
+type Gone = Held & { slot: number };
+export type Known = { names: Map<string, (string | undefined)[]>; macros: Held[]; gone: Gone[] };
+export function known(...held: Settings[]): Known {
+  const [{ macros }] = held;
+  const all = held.map((s) => parts(s, macros));
+  return {
+    names: new Map(all.flatMap((p) => [...p.keys()]).map((n) => [n, [...new Set(all.map((p) => p.get(n)?.full))]])),
+    macros: macros.map((m, i) => ({
+      was: [m, ...held.slice(1).flatMap((s) => (same(s.macros[i], m) ? [] : [s.macros[i]]))],
+      by: [...all[0]].flatMap(([n, p]) => (p.plays.includes(i) ? [n] : [])),
+    })),
+    gone: [],
   };
-  for (const [i, v] of now.entries()) {
-    if (!changed(i)) continue;
-    const [old, same] = [take(was[i], i), take(v, i)];
-    const at = old < 0 ? same : old;
-    if (v && at >= 0) next[at] = v;
-    else if (v) added.push([i, v]);
-  }
-  for (const [i, v] of added) {
-    const at = next[i] === null ? i : next.indexOf(null);
-    if (at < 0) throw full(what, next.length);
-    next[at] = v;
-  }
-  return next;
 }
+const changes = ({ names }: Pick<Known, "names">, now: Map<string, Part>) =>
+  new Set([...names.keys(), ...now.keys()].filter((n) => (names.get(n) ?? [undefined]).some((v) => v !== now.get(n)?.says && v !== now.get(n)?.full)));
+const altered = ({ was }: Held, now: Macro | null) => was.some((m) => !same(m, now));
 
-// Edits made against `origin` (the difference origin -> draft), placed on
-// top of `onto`. Used when a keyboard is connected after trying the editor
-// without one: what the person changed is kept, everything else comes from
-// the keyboard.
+// The edits on screen, laid on what a keyboard holds: what the person changed is
+// kept, and everything else comes from the keyboard. Combos and replacements go
+// where that one has the one for the same, or to a free slot.
 //
-// "Macro:1" on the screen and on the keyboard may be two different macros. A
-// key counts as changed when its steps were, and goes on playing the steps it
-// had on screen. They keep their slot, unless a key that was not changed plays
-// that slot on the keyboard; then they move to a free one. Throws when there
-// is none, so that no macro is ever replaced for a key nobody touched.
-//
-// `except`: changes that do not count (`names`, see `changedIn`). What `onto` has
-// there stays, and of the macros only those in `macros` go along unless a change
-// that counts plays them.
-export type Except = { names: ReadonlySet<string>; macros: readonly (Macro | null)[] };
-export function rebase(origin: Settings, draft: Settings, onto: Settings, except?: Except): Settings {
-  const skips = (name: string) => !!except?.names.has(name);
-  const edits = diff(origin, draft).filter((u) => u.kind === "macro" || !skips(unitKey(u)));
-  if (!edits.length) return onto;
-  const edited = new Set(edits.map(unitKey));
-  const moved = (slot: number) => edited.has(unitKey({ kind: "macro", slot }));
-  const replays = (v: Binding | Combo | Swap | null) => slotsIn(v).some(moved);
-  // For its own sake, and not only for what plays it
-  const counts = (slot: number) => moved(slot) && !skips(unitKey({ kind: "macro", slot }));
+// "Macro:1" on the screen and on the keyboard may be two different macros. A key
+// counts as changed when its steps were, and goes on playing the steps it had on
+// screen. A macro goes along when a change plays it, or when it was changed and
+// nothing plays it: one that only an undone change would have played stays here.
+// It goes to (`slots`, by the numbers on screen)
+// - the slot of the same macro, when the change is only what plays it
+// - the slot of the macro it was made from, or that holds these steps already,
+//   unless something that was not changed plays that
+// - an empty slot, its own one first
+// - when none is empty, one that nothing plays.
+// Throws when there is none, so that no macro is ever replaced for a key nobody
+// touched. One that was taken away here goes from the keyboard too, if it is there
+// with the same steps and nothing else plays it. If not, it is in `gone`. (It was not
+// taken away, nor changed, if something that played it does what it did: that plays
+// another copy now.)
+export function lay(was: Known, draft: Settings, onto: Settings): { to: Settings; slots: (number | undefined)[]; gone: Gone[] } {
+  // A write of macros was cut off on this keyboard, so a slot may hold the beginning of
+  // one, or what was next to it: it is known by its number only
+  const cutOff = was.macros.some((m) => m.was.length > 1);
+  const [now, there] = [parts(draft), parts(onto, cutOff ? draft.macros : onto.macros)];
+  const changed = changes(was, now);
+  const moved = draft.macros.map((m, i) => altered(was.macros[i], m));
+  if (!changed.size && !moved.includes(true) && !was.gone.length) return { to: onto, slots: [], gone: [] };
+  const played = playedSlots(draft);
+  // (What plays it here may not do so there, and then it has to be put back all the same)
+  const wanted = new Set(draft.macros.flatMap((m, i) => (m && moved[i] && (!played.has(i) || was.macros[i].was.length > 1) ? [i] : [])));
   // Until every slot is known, macros of the screen are told apart by a mark
   const mark = "screen:";
-  const own = <T extends Binding | Combo | Swap>(v: T) => mapActions(v, (a) => (macroSlot(a) === null ? a : mark + a));
-  const wanted = new Set(draft.macros.flatMap((m, i) => (m && counts(i) && (!except || except.macros.some((x) => same(x, m))) ? [i] : [])));
-  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", from: (T | null)[], to: (T | null)[], there: (T | null)[], about: (v: T) => string, what: string) => {
-    const [was, now] = [from, to].map((list) => list.map((v) => (v && skips(named(kind, v)) ? null : v)));
-    const changed = now.map((v, slot) => edited.has(unitKey({ kind, slot })) || replays(v));
-    now.forEach((v, i) => changed[i] && slotsIn(v).forEach((slot) => wanted.add(slot)));
-    return placed(was, now.map((v) => v && own(v)), there, (i) => changed[i], about, what);
+  const own = <T extends Binding | Combo | Swap>(v: T) => {
+    for (const slot of slotsIn(v)) if (draft.macros[slot]) wanted.add(slot);
+    return mapActions(v, (a) => (macroSlot(a) === null ? a : mark + a));
   };
+  const listed = <T extends Combo | Swap>(kind: "combo" | "swap", mine: (T | null)[], list: (T | null)[], what: string) => {
+    const next = [...list];
+    const at = (p: Part | undefined) => (p?.u.kind === kind ? p.u.slot : -1);
+    const names = [...changed].filter((n) => n.startsWith(`${kind}:`)).map((n) => [at(now.get(n)), at(there.get(n))]);
+    for (const [i, slot] of names) if (slot >= 0) next[slot] = i < 0 ? null : own(mine[i]!);
+    for (const [i, slot] of names.sort(([a], [b]) => a - b)) {
+      if (i < 0 || slot >= 0) continue;
+      const free = next[i] === null ? i : next.indexOf(null);
+      if (free < 0) throw full(what, next.length);
+      next[free] = own(mine[i]!);
+    }
+    return next;
+  };
+  const plain = [...changed].flatMap((n) => now.get(n)?.u ?? []).filter((u) => !["key", "combo", "swap"].includes(u.kind));
   const next: Settings = {
-    ...edits.filter((u) => !["key", "macro", "combo", "swap"].includes(u.kind)).reduce((s, u) => applyUnit(s, draft, u), onto),
-    layers: draft.layers.map((row, layer) =>
-      row.map((b, id) => {
-        const key = unitKey({ kind: "key", layer, id });
-        if (skips(key) || (!edited.has(key) && !replays(b))) return onto.layers[layer][id];
-        slotsIn(b).forEach((slot) => wanted.add(slot));
-        return own(b);
-      }),
-    ),
-    combos: listed("combo", origin.combos, draft.combos, onto.combos, pressed, "同時押し"),
-    swaps: listed("swap", origin.swaps, draft.swaps, onto.swaps, replaced, "キーの置き換え"),
+    ...plain.reduce((s, u) => applyUnit(s, draft, u), onto),
+    layers: draft.layers.map((row, layer) => row.map((b, id) => (changed.has(unitKey({ kind: "key", layer, id })) ? own(b) : onto.layers[layer][id]))),
+    combos: listed("combo", draft.combos, onto.combos, "同時押し"),
+    swaps: listed("swap", draft.swaps, onto.swaps, "キーの置き換え"),
   };
+
+  const macros = [...onto.macros];
+  const all = macros.map((_, at) => at);
   // Played by what was not changed
   const kept = playedSlots(next);
-  const macros = [...onto.macros];
-  // Taken away here: also there, or the beginning a write that was cut off left
-  const begins = (m: Macro, whole: Macro | null) => m.steps.every((step, i) => same(step, whole?.steps[i]));
-  for (const [i, m] of draft.macros.entries())
-    if (!m && counts(i) && !kept.has(i) && onto.macros[i] && begins(onto.macros[i], origin.macros[i])) macros[i] = null;
-  const place = new Map<number, number>();
-  for (const i of wanted) if (!kept.has(i) || (!moved(i) && same(onto.macros[i], draft.macros[i]))) place.set(i, i);
-  for (const i of wanted) {
-    if (place.has(i)) continue;
-    const taken = new Set([...kept, ...place.values()]);
-    const free = (empty: boolean) => macros.findIndex((m, at) => !taken.has(at) && !(empty && m));
-    // An empty slot, or else one that nothing plays any more
-    const at = free(true) < 0 ? free(false) : free(true);
-    if (at < 0) throw full("連続手順", limits.macros);
-    place.set(i, at);
-  }
-  for (const [i, at] of place) macros[at] = draft.macros[i];
-  const settle = <T extends Binding | Combo | Swap>(v: T) =>
-    mapActions(v, (a) => (a.startsWith(mark) ? macroAction(place.get(macroSlot(a.slice(mark.length))!)!) : a));
-  return {
-    ...next,
-    macros,
-    layers: next.layers.map((row) => row.map(settle)),
-    combos: next.combos.map((c) => c && settle(c)),
-    swaps: next.swaps.map((w) => w && settle(w)),
+  const taken = new Set(kept);
+  // Played by nothing but what was changed
+  const freed = [...playedSlots(onto)].filter((at) => !kept.has(at));
+  const slots: (number | undefined)[] = [];
+  const put = (i: number, at: number | undefined) => {
+    if (at === undefined) return;
+    slots[i] = at;
+    taken.add(at);
   };
+  const begins = (m: Macro | null, whole: Macro | null) => !!m && !!whole && (cutOff ? m.steps.every((step, i) => same(step, whole.steps[i])) : same(m, whole));
+  const find = (i: number, one: (Macro | null)[]) => [i, ...freed].find((at) => !taken.has(at) && one.some((m) => begins(macros[at], m)));
+  const spared = ({ by }: Held) => by.some((n) => !changed.has(n));
+  const wants = all.filter((i) => wanted.has(i));
+  for (const i of wants) if (!moved[i]) put(i, [i, ...kept, ...all].find((at) => same(macros[at], draft.macros[i])));
+  for (const i of wants)
+    if (moved[i]) put(i, !taken.has(i) && (cutOff || same(macros[i], draft.macros[i])) ? i : spared(was.macros[i]) ? undefined : find(i, was.macros[i].was));
+  const gone = [...was.gone, ...draft.macros.flatMap((m, i) => (!m && moved[i] ? [{ ...was.macros[i], slot: i }] : []))].filter((g) => {
+    // (Another keyboard had it since, so it is on screen again)
+    const shown = draft.macros[g.slot];
+    if (shown && g.was.some((m) => same(m, shown))) return true;
+    const at = find(g.slot, g.was);
+    if (spared(g)) {
+      // (It stays as it was there, also when a write that was cut off got to it)
+      if (g.was.length > 1 && at === g.slot) macros[at] = g.was[0];
+      return false;
+    }
+    if (at !== undefined) macros[at] = null;
+    return at === undefined;
+  });
+  for (const i of wants) {
+    if (i in slots) continue;
+    const at = [i, ...all].find((at) => !taken.has(at) && !macros[at]) ?? [...freed, i, ...all].find((at) => !taken.has(at));
+    if (at === undefined) throw full("連続手順", limits.macros);
+    put(i, at);
+  }
+  for (const i of wants) macros[slots[i]!] = draft.macros[i];
+  // (A key may play a slot that is empty)
+  const silent = macros.indexOf(null);
+  const settle = <T extends Binding | Combo | Swap>(v: T) =>
+    mapActions(v, (a) => {
+      if (!a.startsWith(mark)) return a;
+      const slot = macroSlot(a.slice(mark.length))!;
+      const at = slots[slot] ?? (macros[slot] ? silent : slot);
+      return at < 0 ? "None" : macroAction(at);
+    });
+  return {
+    to: {
+      ...next,
+      macros,
+      layers: next.layers.map((row) => row.map(settle)),
+      combos: next.combos.map((c) => c && settle(c)),
+      swaps: next.swaps.map((w) => w && settle(w)),
+    },
+    slots,
+    gone,
+  };
+}
+
+// Edits made against `origin` (the difference origin -> draft), laid on `onto`
+export const rebase = (origin: Settings, draft: Settings, onto: Settings): Settings =>
+  diff(origin, onto).length ? lay(known(origin), draft, onto).to : draft;
+
+// Edits of two times as one. Those of `was` were made against `first`, and were laid
+// on a keyboard that held `device` (`laid`; `here`: the same, with what it may hold
+// besides). On top of that it was changed to `draft`.
+//
+// Where something was changed both times, it is a change from what was there before
+// the first time. If that is where it ends, it was taken back, and it is none. But
+// it is one from what this keyboard has, if that is something else: the person saw
+// that, and chose the other.
+//
+// `origin`: the settings to show as the ones before, of the same numbers as `draft`.
+// What has no place there is missing in them only, and not in `known`.
+export function chained(
+  first: Known,
+  was: { device: Settings; draft: Settings },
+  { slots, gone }: Pick<ReturnType<typeof lay>, "slots" | "gone">,
+  here: Known,
+  device: Settings,
+  draft: Settings,
+): { known: Known; origin: Settings } {
+  const now = parts(draft);
+  const mid = changes(first, parts(was.draft));
+  // (The numbers in `draft` are others)
+  const names = new Map([...first.names].map(([n, all]) => [n, all.map((v) => v?.split("\n")[0])]));
+  const later = changes({ names }, now);
+  const old = [...mid].filter((n) => later.has(n));
+  // (And one that only went along with what plays it is as it was before the first time)
+  const from = draft.macros.map((m, at) =>
+    slots.findIndex((to, i) => to === at && (altered(first.macros[i], was.draft.macros[i]) ? altered(first.macros[i], m) : !same(device.macros[at], was.draft.macros[i]))),
+  );
+  const both = new Map(here.names);
+  for (const n of old) both.set(n, [...(names.get(n) ?? [undefined]), ...(here.names.get(n) ?? []).slice(1)]);
+  const macros = here.macros.map((m, at) => {
+    const held = first.macros[from[at]];
+    return held ? { ...held, was: m.was.length > 1 ? [...m.was, ...held.was] : held.was } : m;
+  });
+
+  const [then, there] = [parts(was.device), parts(device)];
+  const numbered = <T extends Binding | Combo | Swap>(v: T) =>
+    mapActions(v, (a) => (macroSlot(a) === null ? a : macroAction(slots[macroSlot(a)!] ?? macroSlot(a)!)));
+  const before: Settings = {
+    ...was.device,
+    layers: was.device.layers.map((row) => row.map(numbered)),
+    combos: was.device.combos.map((c) => c && numbered(c)),
+    swaps: was.device.swaps.map((w) => w && numbered(w)),
+  };
+  let origin: Settings = {
+    ...device,
+    macros: device.macros.map((m, at) => {
+      if (from[at] >= 0) return was.device.macros[from[at]];
+      return m ?? (draft.macros[at] ? null : (gone.find((g) => g.slot === at)?.was[0] ?? null));
+    }),
+  };
+  for (const n of old) {
+    const [w, t, d] = [then, there, now].map((p) => p.get(n));
+    if (w?.says === d?.says) continue;
+    const u = (d ?? t ?? w)!.u;
+    if (u.kind === "combo" || u.kind === "swap") {
+      const list = slotted[u.kind];
+      const slot = d || t ? u.slot : origin[list].findIndex((v, i) => !v && !draft[list][i]);
+      if (slot < 0) continue;
+      const v = w?.u.kind === u.kind ? before[list][w.u.slot] : null;
+      origin = { ...origin, [list]: origin[list].map((x, i) => (i === slot ? v : x)) };
+    } else {
+      const next = applyUnit(origin, before, u);
+      if (says(next, u) !== d?.says) origin = next;
+      else if (u.kind === "key" && t?.says === d?.says)
+        origin = { ...origin, layers: origin.layers.map((row, l) => (l === u.layer ? row.map((b, id) => (id === u.id ? { tap: "None", hold: "None" } : b)) : row)) };
+    }
+  }
+  return { known: { names: both, macros, gone }, origin };
 }
 
 // What a key is on the keyboard, wherever its Morse entry is

@@ -1449,6 +1449,81 @@ export async function takenBack(page, core, what, where) {
     s.macros[0] = { steps: [{ press: "A" }, { press: "B" }] };
     s.layers[0][1].tap = "Macro:1";
   });
+  await later(page, core, {
+    mine,
+    theirs,
+    more,
+    left: what === "gone" ? 2 : 1,
+    want: like(theirs, (s) => {
+      s.power.sleepMin = 30;
+      if (what === "gone") s.combos[at] = null;
+    }),
+    back: async () => {
+      if (what === "combo") {
+        await page.locator(".combos-open").click();
+        await button(page, "W ＋ E の同時押しを消す").click();
+      } else if (what === "swap") {
+        const [on, id] = core.defaults().layers.flatMap((row, l) => row.flatMap((b, id) => (b.tap === "Bksp" ? [[l, id]] : [])))[0];
+        await layer(page, on).click();
+        await key(page, id).click();
+        if (!(await button(page, "この置き換えを消す").isVisible())) await page.locator(".more > summary").click();
+        await button(page, "この置き換えを消す").click();
+      } else if (what === "macro") await upload(page, core.settingsFile(shorter));
+    },
+  });
+}
+
+// PR #32 review, round 6, Major 1 and 2. The same with macros, which go by the keys
+// that play them and not by their steps. `what`:
+// - "alike": W and E get the same steps, each its own, and W is set back. One macro is
+//   left, and it goes to an empty place: the other keyboard has one that nothing plays
+//   in the first (`where`: "unused"), or 15 of 16 taken ("nearly full").
+// - "restored": W had one and it is taken away, and the file from before brings it
+//   back. The other one has the same steps there, and nothing plays them: they stay.
+// - "deleted": the same, and it is not brought back. There it goes as well.
+export async function takenBackMacros(page, core, what, where) {
+  const plays = (s, id, slot, press) => {
+    s.macros[slot] = { steps: [{ press }] };
+    s.layers[0][id].tap = `Macro:${slot + 1}`;
+  };
+  const alike = what === "alike";
+  const plain = like(core.defaults(), (s) => (s.power.sleepMin = 60));
+  const mine = like(plain, (s) => !alike && plays(s, 1, 0, "A"));
+  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
+  const theirs = like(plain, (s) => {
+    if (where === "unused") s.macros[0] = { steps: [{ press: alike ? "D" : "A" }] };
+    if (where === "nearly full") for (let slot = 0; slot < 15; slot++) plays(s, slot + 5, slot, "Z");
+    if (where === "another") plays(s, 1, 5, "A");
+  });
+  await later(page, core, {
+    mine,
+    theirs,
+    more: like(shorter, (s) => {
+      if (alike) for (const slot of [0, 1]) plays(s, slot + 1, slot, "A");
+      else [s.macros[0], s.layers[0][1].tap] = [null, "W"];
+    }),
+    left: what === "restored" ? 1 : 3,
+    want: like(theirs, (s) => {
+      s.power.sleepMin = 30;
+      if (alike) plays(s, 2, where === "unused" ? 1 : 15, "A");
+      if (what === "deleted") [s.macros[5], s.layers[0][1].tap] = [null, "W"];
+    }),
+    back: async () => {
+      if (what === "restored") await upload(page, core.settingsFile(shorter));
+      if (!alike) return;
+      await key(page, 1).click();
+      await press(page, "w");
+      await legendIs(page, 1, "W");
+    },
+  });
+}
+
+// The keyboard holds `mine`, and the time to sleep is left unwritten at 30 minutes.
+// The page is loaded again, and then it is changed to `more`. Without a keyboard some
+// of that is taken `back`, and `left` changes are left. The other one holds `theirs`,
+// and `want` once they are written to it. The first one gets nothing.
+async function later(page, core, { mine, theirs, more, back, left, want }) {
+  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
   const all = (s, which) => holds(page, core, s, which).then(async () => {
     const sent = core.encodeBlocks(s);
     const now = await board(page, ([which, ids]) => ids.map(([name, id]) => [name, [...window[which].records.get(id)]]), [which, Object.entries(core.blocks)]);
@@ -1472,17 +1547,7 @@ export async function takenBack(page, core, what, where) {
   await visit(page, { plugged: false });
   await away(page);
   await pending(page, added);
-  if (what === "combo") {
-    await page.locator(".combos-open").click();
-    await button(page, "W ＋ E の同時押しを消す").click();
-  } else if (what === "swap") {
-    const [on, id] = core.defaults().layers.flatMap((row, l) => row.flatMap((b, id) => (b.tap === "Bksp" ? [[l, id]] : [])))[0];
-    await layer(page, on).click();
-    await key(page, id).click();
-    if (!(await button(page, "この置き換えを消す").isVisible())) await page.locator(".more > summary").click();
-    await button(page, "この置き換えを消す").click();
-  } else if (what === "macro") await upload(page, core.settingsFile(shorter));
-  const left = what === "gone" ? 2 : 1;
+  await back();
   await pending(page, left);
   // Only the other one is there from now on
   await other(true);
@@ -1492,10 +1557,7 @@ export async function takenBack(page, core, what, where) {
   await all(theirs, "other");
   await write(page);
   await saved(page);
-  await all(like(theirs, (s) => {
-    s.power.sleepMin = 30;
-    if (what === "gone") s.combos[at] = null;
-  }), "other");
+  await all(want, "other");
   await all(mine, "board");
   assert.equal(await keysOf(page), 0);
 }
