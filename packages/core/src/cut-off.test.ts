@@ -310,11 +310,11 @@ describe("the keyboard a write was cut off on (PR #26 review, round 2, Major 1)"
     for (const [id, now] of [[a, null], [null, b], [null, null]] as const)
       expect([isOwed({ ...left, id }, far, now), isOwed({ ...left, id }, X, now)]).toEqual([false, true]);
   });
-  it("keeps the number with what is left, across a reload, and only then", () => {
+  it("keeps the number with what is left, across a reload", () => {
     const id = "00000000000000a1";
     let s = sync(initialSync(defaults(), "batch"), { type: "attach", device: defaults(), id });
     s = sync(s, { type: "edit", draft: X });
-    expect([s.id, cut(s), owed(s)]).toEqual([id, {}, null]);
+    expect([cut(s), owed(s)]).toEqual([{ bound: true, id }, { device: defaults(), tried: null, id }]);
     s = sync(s, { type: "commit" });
     expect(owed(s)).toEqual({ device: defaults(), tried: X, id });
     s = sync(s, { type: "detach" });

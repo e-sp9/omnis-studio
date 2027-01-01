@@ -1,12 +1,12 @@
 import { z } from "./zod";
 import { diff, unsent } from "./changes";
 import { defaults, settingsSchema, type Settings } from "./settings";
-import type { Before, Cut } from "./sync";
+import type { Cut, Edits } from "./sync";
 
 // Unwritten edits kept across a reload. Only the edits, what they were made
-// against, what a write in between was sending and which keyboard that was for
-// are stored; nothing is sent anywhere. With edits of two times, `before` has the
-// first ones (see `SyncState`), and `origin` and `draft` show both.
+// against, what a write in between was sending and which keyboard they are for
+// are stored; nothing is sent anywhere. `before`: the ones to go back to when the
+// keyboard in use turns out to have been two (see `SyncState`).
 const edits = {
   origin: settingsSchema,
   draft: settingsSchema,
@@ -15,18 +15,12 @@ const edits = {
   bound: z.literal(true).optional(),
   id: z.string().regex(/^[0-9a-f]{16}$/).optional(),
 };
-const beforeSchema: z.ZodType<Before> = z.strictObject({
-  ...edits,
-  shown: settingsSchema,
-  guess: z.literal(true).optional(),
-  before: z.lazy(() => beforeSchema).optional(),
-});
 const savedSchema = z.strictObject({
   // 2: every setting is written out. 1: see `spelledOut`.
   format: z.literal([1, 2]),
   savedAt: z.iso.datetime(),
   ...edits,
-  before: beforeSchema.optional(),
+  before: z.strictObject(edits).optional(),
 });
 export type Saved = z.infer<typeof savedSchema>;
 
@@ -54,7 +48,10 @@ function spelledOut(data: unknown): unknown {
   return { ...next, origin: begun(next.origin), draft: begun(next.draft) };
 }
 
-export function saveDraft(origin: Settings, draft: Settings, now = new Date(), { tried, base, bound, id, before }: Cut = {}) {
+// What there is besides the edits (see `lasts`)
+type More = Cut & { before?: Edits };
+
+export function saveDraft(origin: Settings, draft: Settings, now = new Date(), { tried, base, bound, id, before }: More = {}) {
   if (unsent(origin, draft, tried).length === 0) return null;
   return JSON.stringify({
     format: 2,
@@ -96,17 +93,16 @@ export function restoreDraft(text: string): Restored {
 // Whether `text` holds these same edits made against the same origin.
 // Restoring and saving again only changes `savedAt`; another tab compares
 // with this to tell a real change from a tab that just opened.
-export function sameDraft(text: string | null, origin: Settings, draft: Settings, more: Cut = {}) {
+export function sameDraft(text: string | null, origin: Settings, draft: Settings, more: More = {}) {
   if (text === null) return unsent(origin, draft, more.tried).length === 0;
   const r = restoreDraft(text);
   return r.ok && sameEdits(r.saved, { origin, draft, ...more });
 }
-type Edits = { origin: Settings; draft: Settings; shown?: Settings; guess?: true } & Cut;
-function sameEdits(a: Edits, b: Edits): boolean {
+function sameEdits(a: Edits & More, b: Edits & More): boolean {
   const same = (x: Settings | undefined, y: Settings | undefined) => (x && y ? diff(x, y).length === 0 : x === y);
   return (
-    ([...sides, "shown"] as const).every((k) => same(a[k], b[k])) &&
-    a.bound === b.bound && a.id === b.id && a.guess === b.guess &&
+    sides.every((k) => same(a[k], b[k])) &&
+    a.bound === b.bound && a.id === b.id &&
     (a.before && b.before ? sameEdits(a.before, b.before) : a.before === b.before)
   );
 }

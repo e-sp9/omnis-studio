@@ -118,26 +118,31 @@ describe("the way to the keyboard on the desk", () => {
     // Connected, there is nothing to choose here
     expect(panel({ real: "hid", snap: latest })).not.toContain("お手元の Omnis をつなぐ</button>");
   });
-  it("does not give way to the demo while a write to a real keyboard is cut off, unless it is asked for twice", () => {
+  it("does not give way to the demo while something is left for a real keyboard, unless it is asked for twice", () => {
     const owed = { owed: true, ...gone };
     const html = panel(owed);
-    expect(html).toContain("書き込みの続きがあります");
+    expect(html).toContain("未反映の変更があります");
     expect(html).not.toMatch(/いまはデモです|デモ機を接続|仮想キーボード|ファームウェアの更新/);
     expect(html).toContain(">お手元の Omnis をつなぐ</button>");
     expect(html).toContain(">無線（Bluetooth）で探してつなぐ</button>");
     // Behind a line of its own, with what it costs
-    expect(html).toMatch(/<details[^>]*><summary>つながずにデモを使う.*書き込みの残り 0 件を、この画面から消します.*残りを消してデモを使う<\/button><\/details>/);
+    expect(html).toMatch(/<details[^>]*><summary>つながずにデモを使う.*未反映の変更 0 件を、この画面から消します.*残りを消してデモを使う<\/button><\/details>/);
+    // Only a write that was cut off can have left something missing
+    expect(html).toContain("前につないだ Omnis に、まだ書き込んでいない変更があります");
+    expect(html).not.toMatch(/途中で切れ|抜けたまま/);
+    const s = studio(defaults()).s;
+    expect(panel({ ...owed, s: { ...s, tried: defaults() } })).toMatch(/Omnis への書き込みが途中で切れています.*抜けたままになることがあります/);
     const none = panel({ ...owed, supported: { hid: false, bluetooth: false } });
     expect(none).toContain("パソコンの Chrome か Edge で開いてください");
     expect(none).not.toContain("デモはこのまま使えます");
   });
-  it("asks which keyboard is meant when it is not the one a write was cut off on, and says what each answer costs", () => {
+  it("asks which keyboard is meant when it is not the one the changes are for, and says what each answer costs", () => {
     const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false, chosen: new OtherKeyboard("", []) } }), joining: false, owed: true, ...gone } as Studio;
     const html = renderToStaticMarkup(<DevicePanel st={st} />);
     expect(html).toContain("別の Omnis のようです");
-    expect(html).toContain("この Omnis には何も書き込んでいません。書き込みの残り 0 件は、この画面に残しています");
+    expect(html).toContain("この Omnis には何も書き込んでいません。未反映の変更 0 件は、この画面に残しています");
     // In this order: nothing happens, nothing is lost, the rest is lost
-    expect(html).toMatch(/>つながずに戻る<\/button>.*>同じ Omnis として続ける<\/button>.*残りをこの画面から消します.*>残りを消してつなぐ<\/button>/);
+    expect(html).toMatch(/>つながずに戻る<\/button>.*>同じ Omnis として続ける<\/button>.*未反映の変更をこの画面から消し、つないだ Omnis の設定をそのまま表示します.*「書き出す」.*「読み込む」.*>残りを消してつなぐ<\/button>/);
     expect(html).not.toMatch(/お手元の Omnis をつなぐ<\/button>|いまはデモです/);
     expect(words(html)).not.toMatch(inside);
   });
@@ -145,9 +150,9 @@ describe("the way to the keyboard on the desk", () => {
     const st = { ...studio(defaults(), { sel: "device", other: { way: "hid", cable: false, chosen: new OtherKeyboard("", [], true) } }), joining: false, owed: true, ...gone } as Studio;
     const html = renderToStaticMarkup(<DevicePanel st={st} />);
     expect(html).toContain("<h3>別の Omnis です</h3>");
-    expect(html).toContain("書き込みが途中で切れた Omnis とは別のキーボードのため、つなぎませんでした。この Omnis には何も書き込んでいません");
-    expect(html).toMatch(/>つながずに戻る<\/button>.*残りをこの画面から消します.*>残りを消してつなぐ<\/button>/);
-    expect(html).not.toMatch(/同じ Omnis|設定が違う/);
+    expect(html).toContain("未反映の変更がある Omnis とは別のキーボードのため、つなぎませんでした。この Omnis には何も書き込んでいません");
+    expect(html).toMatch(/>つながずに戻る<\/button>.*未反映の変更をこの画面から消し、つないだ Omnis の設定をそのまま表示します.*「書き出す」.*「読み込む」.*>残りを消してつなぐ<\/button>/);
+    expect(html).not.toMatch(/同じ Omnis として|設定が違う/);
     expect(words(html)).not.toMatch(inside);
   });
   it("asks whether the one that is there was updated, and offers no other way on until that is answered", () => {

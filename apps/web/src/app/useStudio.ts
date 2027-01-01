@@ -121,8 +121,8 @@ export type UI = {
   peek: number | null;
   // Keys to point out on the drawing
   mark: readonly number[];
-  // A write was cut off, and this way led to another keyboard. Which of them is
-  // meant, the person says. `chosen`: the one that is asked about, not open.
+  // Something is left to write, and this way led to another keyboard. Which of them
+  // is meant, the person says. `chosen`: the one that is asked about, not open.
   other: { way: Way; cable: boolean; chosen: OtherKeyboard } | null;
 };
 // Leaves every mode the canvas can be in
@@ -242,14 +242,17 @@ const lastWay = (): Way | null => {
 };
 
 const isLinked = (s: Snapshot) => s.device.link !== "未接続";
-const isCutOff = (s: SyncState) => Object.keys(cut(s)).length > 0;
+// Something is not written yet, and it is for one keyboard only
+const isFor = (s: SyncState) => Object.keys(cut(s)).length > 0;
 // What came of a keyboard that was put together by a guess and is not in use any
 // more. Null: it was none, or nobody can say yet.
 const verdict = ({ guess, sent }: Snapshot): SyncEvent | null => (!guess || guess === "open" ? null : { type: "judged", two: guess === "two", sent });
+// Said beside the reason, which stays until it is dealt with
+const PUT_BACK = "未反映の変更は、つなぐ前の状態に戻しました。";
 // Whether the demo holds already what some of these edits are about: connecting
 // it would leave nothing of them for the keyboard they were made for
 export const takenUp = (s: SyncState, device: Settings) => {
-  if (isCutOff(s)) return false;
+  if (isFor(s)) return false;
   const left = new Set(pending(sync(s, { type: "attach", device })).map(unitKey));
   return pending(s).some((u) => !left.has(unitKey(u)));
 };
@@ -287,12 +290,12 @@ export function useStudio() {
   const joined = useRef(-1);
   // It has changed under changes that were on their way
   const moved = useRef(false);
-  // Whether a write that was cut off was one to the virtual keyboard. One to a
-  // real keyboard may have left it without a combo: what is missing there is
-  // known only here, so the demo must not take its place.
+  // Whether the last keyboard was the virtual one. What is left for a real one is
+  // known only here, and a write that was cut off may have left that one without a
+  // combo, so the demo must not take its place.
   const virtual = useRef(store.get("virtual") !== null);
-  // (What is left may be more than the screen shows, see `kept` in sync.ts)
-  const owes = () => !virtual.current && isCutOff(keptBy(sRef.current));
+  // (What is left may not be what the screen shows, see `kept` in sync.ts)
+  const owes = () => !virtual.current && isFor(keptBy(sRef.current));
   // No other one takes its place without a word (see device.ts). Once the person
   // has said so, what is left is given up as soon as another one is there.
   useEffect(() => {
@@ -300,7 +303,7 @@ export function useStudio() {
   }, []);
   const givenUp = useRef(false);
   const lasting = useMemo(() => keptBy(s), [s]);
-  const owed = !real && !s.attached && !virtual.current && isCutOff(lasting);
+  const owed = !real && !s.attached && !virtual.current && isFor(lasting);
   const supported = ui.browser === "auto" ? ways : { hid: ui.browser === "ok", bluetooth: ui.browser === "ok" };
 
   // The layer on screen follows the keys that are held: those of the keyboard
@@ -355,7 +358,7 @@ export function useStudio() {
   // second tab does not look like a change to the first. This comes before the
   // write is run: the page may go away at any moment of it, and what it takes
   // along has to be known by then. For as long as the keyboard in use is a guess,
-  // that is what was unwritten before it, too: reading it takes nothing away.
+  // there is a copy of what was unwritten before it, too.
   useEffect(() => {
     const more = lasts(lasting);
     if (s.attached) virtual.current = !real;
@@ -394,12 +397,19 @@ export function useStudio() {
     if (snap.mistaken) setUI({ ioError: MIXED_UP });
     else if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
   }, [s.attached, linked]);
-  // If that one was a guess, and it may have been two, what was unwritten before it
-  // is unwritten still. It can take a moment to know.
+  // If that one was a guess, and it may have been two, it is all as it was before.
+  // It can take a moment to know. After a reload nobody can say what it was, but
+  // several that are there now say enough.
+  const judge = (e: SyncEvent | null) => {
+    const { before, draft, attached } = sRef.current;
+    if (!e || attached) return;
+    dispatch(e);
+    if (before && e.type === "judged" && e.two && diff(before.draft, draft).length) setUI({ ioError: MIXED_UP + PUT_BACK });
+  };
+  const several = !!cable.crowded;
   useEffect(() => {
-    const e = verdict(snap);
-    if (e && s.before && !s.attached && !linked) dispatch(e);
-  }, [snap, s.before, s.attached, linked]);
+    if (!s.attached && !linked) judge(several && s.before ? { type: "judged", two: true } : verdict(snap));
+  }, [snap, s.before, s.attached, linked, several]);
 
   // An update that starts the new firmware takes the settings off the keyboard.
   // Until they are back they are what is left to write to it, and to no other:
@@ -435,9 +445,9 @@ export function useStudio() {
       if (!live) return;
       joined.current = session;
       const mine = sRef.current.draft;
-      // Cut off on the virtual keyboard, so it is not for this one more than for
-      // any other
-      if (real && virtual.current && isCutOff(sRef.current)) dispatch({ type: "restore", origin: sRef.current.device, draft: mine });
+      // A write was cut off on the virtual keyboard, so what is left is for no real
+      // one yet
+      if (real && virtual.current && isFor(sRef.current)) dispatch({ type: "restore", origin: sRef.current.device, draft: mine });
       const rest = givenUp.current && owes() ? owedBy(keptBy(sRef.current)) : null;
       const anew = rest !== null && !isOwed(rest, device, id);
       givenUp.current = false;
@@ -445,12 +455,12 @@ export function useStudio() {
       const stopped = moved.current && left > 0;
       moved.current = false;
       if (anew) dispatch({ type: "reset", settings: device });
-      dispatch({ type: "attach", device, id, guess: guess === "open" });
+      dispatch({ type: "attach", device, id, guess: guess === "open", virtual: !real });
       // It holds all of that already
       if (!left && boot.restored && uiRef.current.note === boot.restored) setUI({ note: "" });
       if (stopped) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
       if (!anew && t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
-      setUI({ lampAt: Date.now(), other: null, ...(uiRef.current.ioError === MIXED_UP && { ioError: "" }) });
+      setUI({ lampAt: Date.now(), other: null, ...(uiRef.current.ioError.startsWith(MIXED_UP) && { ioError: "" }) });
     });
     return () => {
       live = false;
@@ -524,7 +534,7 @@ export function useStudio() {
   // when it is not there.
   const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false, chosen: OtherKeyboard | null = null) => {
     if (to === "demo" && owes()) {
-      setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、書き込みの続きから使えます。` });
+      setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、続きから使えます。` });
       return false;
     }
     const next = to === "demo" ? demo : keyboards[to];
@@ -561,13 +571,15 @@ export function useStudio() {
       if (!boot.restored) startTrial();
       return;
     }
-    // The keyboard of the last visit, if it is there. When a write to it was
-    // cut off, only that keyboard can say what is missing on it: wait for it,
-    // as after a cable that came out, and do not go on with the demo.
+    // The keyboard of the last visit, if it is there. When something is left to
+    // write to it, that is for no other one: wait for it, as after a cable that
+    // came out, and do not go on with the demo.
     const last = lastWay();
     const again = last && !qs.get("demo") && ways[last] ? last : null;
     void (async () => {
       if (again && (await connect(again, false))) return;
+      // (What is left depends on that, see `judge`)
+      if (sRef.current.before && keyboards.hid.snapshot().crowded) flushSync(() => judge({ type: "judged", two: true }));
       if (!owes() && takenUp(sRef.current, demo.snapshot().settings)) return;
       if (!again || !owes()) return connect("demo", false);
       keyboards[again].expect();
@@ -709,8 +721,8 @@ export function useStudio() {
         setJoining(false);
       }
     },
-    // The demo in place of a keyboard that a write was cut off for. Nobody can
-    // say afterwards what is missing on it, so this is asked for twice.
+    // The demo in place of a keyboard that something is left for. Nobody can say
+    // afterwards what is missing on it, so this is asked for twice.
     giveUp() {
       virtual.current = true;
       dispatch({ type: "reset", settings: defaults() });
@@ -1159,7 +1171,7 @@ export function useStudio() {
   // `layer`: the one on screen. `held`: keys that are down for it now
   return {
     ui, s, snap, real, joining, linked, supported, reduce, act, tester, layer, held: held?.down ?? [],
-    // A write to a real keyboard was cut off, and none is chosen now
+    // Something is left for a real keyboard, and none is chosen now
     owed,
     // Whether the one that is there was updated is not known
     asking,

@@ -224,7 +224,7 @@ export async function anotherChosen(page, core, look) {
   const asks = async () => {
     await join(page, "hid");
     await page.locator(".joining").getByText("別の Omnis のようです").waitFor();
-    await page.locator(".joining").getByText("書き込みの残り 1 件は、この画面に残しています").waitFor();
+    await page.locator(".joining").getByText("未反映の変更 1 件は、この画面に残しています").waitFor();
     assert.equal(await board(page, async () => (await window.other.hid.getDevices()).some((p) => p.opened)), false);
     assert.ok("tried" in JSON.parse(await kept(page)));
   };
@@ -431,7 +431,7 @@ export async function listComesLate(page, core) {
     }, wait);
     await page.waitForFunction(() => window.asked);
     await button(page, "Omnis との接続を解除").click();
-    await page.locator(".joining").getByText("書き込みの続きがあります").waitFor();
+    await page.locator(".joining").getByText("未反映の変更があります").waitFor();
     const [connected, tries] = await gatt();
     assert.equal(connected, false);
     await board(page, () => window.answer());
@@ -477,17 +477,17 @@ export async function cableInTheMiddle(page, core) {
 // does not take its place, whichever way it is connected next.
 export async function recovers(page, core, look) {
   const waits = async () => {
-    await status(page, "お手元の Omnis をつなぐと、書き込みの続きから使えます");
+    await status(page, "お手元の Omnis をつなぐと、続きから使えます");
     await away(page);
     await legendIs(page, 13, "X");
     await page.locator(".commit .primary", { hasText: "Omnis をつなぐ" }).click();
-    await page.locator(".joining").getByText("書き込みの続きがあります").waitFor();
+    await page.locator(".joining").getByText("未反映の変更があります").waitFor();
     assert.equal(await page.getByRole("button", { name: "デモ機を接続" }).count(), 0);
   };
   await joinOver(page, "bluetooth");
   await cutOff(page, core);
   await letGo(page);
-  await page.locator(".joining").getByText("書き込みの続きがあります").waitFor();
+  await page.locator(".joining").getByText("未反映の変更があります").waitFor();
   await visit(page, { paired: false, plugged: false, hidden: true });
   await waits();
   for (const name of Object.values(chooses)) await button(page, name).waitFor();
@@ -542,7 +542,7 @@ export async function givesUp(page, core) {
   await cutOff(page, core);
   await letGo(page);
   await page.locator(".joining summary").click();
-  await page.locator(".joining").getByText("書き込みの残り 1 件を、この画面から消します").waitFor();
+  await page.locator(".joining").getByText("未反映の変更 1 件を、この画面から消します").waitFor();
   await button(page, "残りを消してデモを使う").click();
   await inDemo(page);
   await saved(page);
@@ -743,7 +743,7 @@ export async function alikeWhileCutOff(page, core, way, look) {
     });
     await join(page, "hid");
     await page.locator(".joining").getByRole("heading", { name: "別の Omnis です" }).waitFor();
-    await page.locator(".joining").getByText("書き込みの残り 1 件は、この画面に残しています").waitFor();
+    await page.locator(".joining").getByText("未反映の変更 1 件は、この画面に残しています").waitFor();
     // It cannot be the same one, so that is not an answer
     assert.equal(await button(page, "同じ Omnis として続ける").count(), 0);
     assert.equal(await board(page, async () => (await window.other.hid.getDevices()).some((p) => p.opened)), false);
@@ -1094,9 +1094,10 @@ export async function completeLate(page, core, { left, told, theirs = core.defau
     const { savedAt: __, ...is } = now;
     assert.deepEqual(is, was);
   }
-  // A change that nothing was sent of is for any keyboard
-  if (left) assert.deepEqual([now.bound, now.id], [true, await board(page, () => window.board.info.id)]);
-  else assert.ok(!("bound" in now) && !("id" in now));
+  // For the one that said its number, also when nothing was sent of it. (`told`: the
+  // new change was made when none was connected any more)
+  const whose = left || !told ? [true, await board(page, () => window.board.info.id)] : [undefined, undefined];
+  assert.deepEqual([now.bound, now.id, "tried" in now, "before" in now], [...whose, false, false]);
   await opened(page);
   await page.locator(".joining").getByText("自動では見分けられません").waitFor();
   await look?.("complete-late");
@@ -1154,13 +1155,19 @@ export async function completeWhileAsked(page, core, what) {
   await away(page);
   await status(page, "Omnis が 2 台以上 USB でつながっていて見分けられないため");
   await pending(page, 1);
+  // (The number that was read was that of the other one)
   const now = JSON.parse(await kept(page));
-  assert.deepEqual([now.draft.power.sleepMin, "bound" in now, "id" in now], [60, false, false]);
-  // With the other one out, it is for the one that was chosen. (Its number was not
-  // the one that was read, so it is chosen once more.)
+  assert.deepEqual([now.draft.power.sleepMin, now.bound, now.id, "tried" in now], [60, true, await board(page, () => window.other.info.id), false]);
+  // So the one that was chosen is asked about, and is as it was
   await board(page, () => ((window.other.fault = null), window.other.unplug()));
   await join(page, "hid");
+  await page.locator(".joining").getByRole("heading", { name: "別の Omnis です" }).waitFor();
+  await button(page, "残りを消してつなぐ").click();
   await real(page);
+  await saved(page);
+  assert.equal(await kept(page), null);
+  await holds(page, core, core.defaults());
+  await upload(page, core.settingsFile(want));
   await pending(page, 1);
   await write(page);
   await saved(page);
@@ -1172,7 +1179,7 @@ export async function completeWhileAsked(page, core, what) {
 // A pair of two keyboards is read, and the second one holds X already, so nothing
 // seems to be left. However that ends, X is there for the first one. `bound`: a write
 // to that one was begun. If not, the change was made with no keyboard at all.
-export async function guessEnds(page, core, bound, ends) {
+export async function guessEnds(page, core, bound, ends, look) {
   const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
   if (bound) await leftOnTheCable(page, core, want);
   else {
@@ -1212,6 +1219,16 @@ export async function guessEnds(page, core, bound, ends) {
     await away(page);
     await left();
     await board(page, () => window.other.unplug());
+  } else if (ends === "edited") {
+    // It would be written at once. Nothing is, and that change goes with the guess.
+    await key(page, 3).click();
+    await press(page, "y");
+    await away(page);
+    await status(page, "未反映の変更は、つなぐ前の状態に戻しました");
+    await legendIs(page, 3, "R");
+    await left();
+    await look("put-back");
+    await board(page, () => window.other.unplug());
   } else if (ends === "pulled") await board(page, () => window.other.unplug());
   else if (ends === "let go") {
     await letGo(page);
@@ -1224,7 +1241,11 @@ export async function guessEnds(page, core, bound, ends) {
     await join(page, "hid");
   }
   await real(page);
-  await left();
+  // From now on it is for the first one
+  await legendIs(page, 0, "X");
+  await pending(page, 1);
+  const now = plain(await kept(page));
+  assert.deepEqual([now.bound, now.id, now.draft], [true, await board(page, () => window.board.info.id), was.draft]);
   await write(page);
   await saved(page);
   assert.equal(await kept(page), null);
@@ -1267,20 +1288,16 @@ export async function oneHoldsIt(page, core) {
 }
 const keysOf = (page) => board(page, () => window.board.log.filter((r) => r[0] === 0x05).length);
 
-// PR #32 review, round 4, Blocker. Q is to be X, looked at on the first keyboard and
-// never sent. Then only the second one is there, the change is written to it, and it
-// does not answer: what is left is for that one. `how`: its report did not arrive
-// ("lost"), or only the answer to it did not ("drop").
+// PR #32 review, round 4, Blocker. Q is to be X, and that was made without a keyboard.
+// Only the second one is there, the change is written to it, and it does not answer:
+// what is left is for that one. `how`: its report did not arrive ("lost"), or only the
+// answer to it did not ("drop").
 export async function begunOnTheOther(page, core, how) {
   const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
   const [mine, theirs] = await board(page, () => [window.board, window.other].map((b) => b.info.id));
-  await join(page, "hid");
-  await real(page);
-  await saved(page);
+  await board(page, () => window.board.unplug());
   await upload(page, core.settingsFile(want));
   await pending(page, 1);
-  await board(page, () => window.board.unplug());
-  await away(page);
   const before = JSON.parse(await kept(page));
   assert.ok(!("bound" in before) && !("id" in before));
   await board(page, (how) => {
@@ -1389,7 +1406,7 @@ export async function setBack(page, core, bound, what) {
       assert.equal(await sleep.inputValue(), "30");
     }
     const now = JSON.parse(await kept(page));
-    assert.deepEqual([now.bound, now.id], bound ? [true, id] : [undefined, undefined]);
+    assert.deepEqual([now.bound, now.id], [true, id]);
     assert.deepEqual(core.diff(now.draft, want), []);
     assert.equal(await keysOf(page), 0);
   };
@@ -1412,154 +1429,141 @@ export async function setBack(page, core, bound, what) {
   assert.equal(await kept(page), null);
 }
 
-// PR #32 review, round 5, Major. The time to sleep is to be 30 minutes, and later on
-// something is added and taken away again, none of it written. The other keyboard has
-// its own one for the same keys: that stays as it is, wherever it is kept there
-// (`where`: in the same place, in another one, or with all eight places taken), and
-// only the time to sleep is written. `what`: "gone" is one that the first keyboard had
-// and that was really taken away, so there it goes from the other one as well.
-export async function takenBack(page, core, what, where) {
-  const J = (out) => ({ layer: 0, keys: [1, 2], out });
-  const alt = (out) => ({ mod: "Alt", key: "Bksp", out });
-  const at = where === "same" ? 0 : 5;
-  const mine = like(core.defaults(), (s) => {
-    s.power.sleepMin = 60;
-    s.combos.fill(null);
-    if (what === "gone") s.combos[0] = J("Esc");
-  });
-  const theirs = like(mine, (s) => {
-    if (what === "swap") {
-      if (where === "full") s.swaps = s.swaps.map((_, i) => ({ mod: "Ctrl", key: "QWERTYUI"[i], out: "Del" }));
-      s.swaps[at] = alt("Tab");
-    } else if (what === "macro") {
-      s.macros[0] = { steps: [{ press: "C" }] };
-      s.layers[0][where === "same" ? 1 : 2].tap = "Macro:1";
-    } else {
-      if (where === "full") s.combos = s.combos.map((_, i) => ({ layer: 1, keys: [i, i + 10], out: "Del" }));
-      else s.combos[0] = null;
-      s.combos[at] = J("Tab");
-    }
-  });
-  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
-  const more = like(shorter, (s) => {
-    if (what === "combo") s.combos[0] = J("Esc");
-    if (what === "swap") s.swaps[0] = alt("Esc");
-    if (what === "gone") s.combos[0] = null;
-    if (what !== "macro") return;
-    s.macros[0] = { steps: [{ press: "A" }, { press: "B" }] };
-    s.layers[0][1].tap = "Macro:1";
-  });
-  await later(page, core, {
-    mine,
-    theirs,
-    more,
-    left: what === "gone" ? 2 : 1,
-    want: like(theirs, (s) => {
-      s.power.sleepMin = 30;
-      if (what === "gone") s.combos[at] = null;
-    }),
-    back: async () => {
-      if (what === "combo") {
-        await page.locator(".combos-open").click();
-        await button(page, "W ＋ E の同時押しを消す").click();
-      } else if (what === "swap") {
-        const [on, id] = core.defaults().layers.flatMap((row, l) => row.flatMap((b, id) => (b.tap === "Bksp" ? [[l, id]] : [])))[0];
-        await layer(page, on).click();
-        await key(page, id).click();
-        if (!(await button(page, "この置き換えを消す").isVisible())) await page.locator(".more > summary").click();
-        await button(page, "この置き換えを消す").click();
-      } else if (what === "macro") await upload(page, core.settingsFile(shorter));
-    },
-  });
-}
-
-// PR #32 review, round 6, Major 1 and 2. The same with macros, which go by the keys
-// that play them and not by their steps. `what`:
-// - "alike": W and E get the same steps, each its own, and W is set back. One macro is
-//   left, and it goes to an empty place: the other keyboard has one that nothing plays
-//   in the first (`where`: "unused"), or 15 of 16 taken ("nearly full").
-// - "restored": W had one and it is taken away, and the file from before brings it
-//   back. The other one has the same steps there, and nothing plays them: they stay.
-// - "deleted": the same, and it is not brought back. There it goes as well.
-export async function takenBackMacros(page, core, what, where) {
-  const plays = (s, id, slot, press) => {
-    s.macros[slot] = { steps: [{ press }] };
+// PR #32 review, round 7. W and E play the same steps from two places, and each gets a
+// long press, all of it without a keyboard. The third place of the keyboard has the same
+// steps too: Q plays them (`played`), or nothing does. Written there, they are three
+// macros, and when the steps of W are changed later, E and Q stay as they are.
+// `there`: W and E had them before, and only the long press is new.
+export async function ownMacros(page, core, played, there) {
+  // (Each long press has an entry of its own on the keyboard, in any order)
+  const plain = (keymap, morse) => keymap.map((row) => row.map((code) => (code >> 8 === 0x57 ? String(morse[code & 255]) : String(code))));
+  const does = async (want) => {
+    const c = core.compile(want);
+    const is = await board(page, () => ({ keymap: window.board.keymap, morse: window.board.morse, macros: [...window.board.macros] }));
+    const keys = is.keymap.map((rows) => core.matrix.map(([r, c]) => rows[r][c]));
+    assert.deepEqual(plain(keys, is.morse), plain(c.keymap, c.morse));
+    assert.deepEqual(is.macros.slice(0, c.macros.length), [...c.macros]);
+  };
+  const plays = (s, id, slot) => {
+    s.macros[slot] = { steps: [{ press: "A" }] };
     s.layers[0][id].tap = `Macro:${slot + 1}`;
   };
-  const alike = what === "alike";
-  const plain = like(core.defaults(), (s) => (s.power.sleepMin = 60));
-  const mine = like(plain, (s) => !alike && plays(s, 1, 0, "A"));
-  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
-  const theirs = like(plain, (s) => {
-    if (where === "unused") s.macros[0] = { steps: [{ press: alike ? "D" : "A" }] };
-    if (where === "nearly full") for (let slot = 0; slot < 15; slot++) plays(s, slot + 5, slot, "Z");
-    if (where === "another") plays(s, 1, 5, "A");
+  const both = like(core.defaults(), (s) => (plays(s, 1, 0), plays(s, 2, 1)));
+  const draft = like(both, (s) => ((s.layers[0][1].hold = "Shift"), (s.layers[0][2].hold = "Ctrl")));
+  const theirs = like(core.defaults(), (s) => {
+    plays(s, 0, 2);
+    if (!played) s.layers[0][0].tap = "Q";
   });
-  await later(page, core, {
-    mine,
-    theirs,
-    more: like(shorter, (s) => {
-      if (alike) for (const slot of [0, 1]) plays(s, slot + 1, slot, "A");
-      else [s.macros[0], s.layers[0][1].tap] = [null, "W"];
-    }),
-    left: what === "restored" ? 1 : 3,
-    want: like(theirs, (s) => {
-      s.power.sleepMin = 30;
-      if (alike) plays(s, 2, where === "unused" ? 1 : 15, "A");
-      if (what === "deleted") [s.macros[5], s.layers[0][1].tap] = [null, "W"];
-    }),
-    back: async () => {
-      if (what === "restored") await upload(page, core.settingsFile(shorter));
-      if (!alike) return;
-      await key(page, 1).click();
-      await press(page, "w");
-      await legendIs(page, 1, "W");
-    },
-  });
-}
-
-// The keyboard holds `mine`, and the time to sleep is left unwritten at 30 minutes.
-// The page is loaded again, and then it is changed to `more`. Without a keyboard some
-// of that is taken `back`, and `left` changes are left. The other one holds `theirs`,
-// and `want` once they are written to it. The first one gets nothing.
-async function later(page, core, { mine, theirs, more, back, left, want }) {
-  const shorter = like(mine, (s) => (s.power.sleepMin = 30));
-  const all = (s, which) => holds(page, core, s, which).then(async () => {
-    const sent = core.encodeBlocks(s);
-    const now = await board(page, ([which, ids]) => ids.map(([name, id]) => [name, [...window[which].records.get(id)]]), [which, Object.entries(core.blocks)]);
-    for (const [name, is] of now) assert.deepEqual(is.slice(0, sent[name].length), [...sent[name]], name);
-  });
-  const other = (plugged) => board(page, (x) => sessionStorage.setItem("other", JSON.stringify(x)), { permitted: plugged, plugged, holds: theirs });
-  await other(false);
-  await board(page, (s) => window.board.load(s), mine);
-  await join(page, "hid");
+  await board(page, (s) => window.board.load(s), theirs);
+  if (there) {
+    await board(page, ([text, s]) => {
+      localStorage.setItem("omnis-studio:draft", text);
+      localStorage.setItem("omnis-studio:real", "hid");
+    }, [core.saveDraft(both, draft)]);
+    await visit(page, { plugged: true, holds: theirs });
+  } else {
+    await upload(page, core.settingsFile(draft));
+    await join(page, "hid");
+  }
   await real(page);
-  await saved(page);
-  await upload(page, core.settingsFile(shorter));
-  await pending(page, 1);
-  await visit(page, { plugged: true });
-  await real(page);
-  await pending(page, 1);
-  await upload(page, core.settingsFile(more));
-  const added = core.diff(mine, more).length;
-  await pending(page, added);
-  // No keyboard is there when it is taken away again
-  await visit(page, { plugged: false });
-  await away(page);
-  await pending(page, added);
-  await back();
-  await pending(page, left);
-  // Only the other one is there from now on
-  await other(true);
-  await visit(page, { plugged: false });
-  await real(page);
-  await pending(page, left);
-  await all(theirs, "other");
+  await pending(page, 4 - (played ? 0 : 1));
   await write(page);
   await saved(page);
-  await all(want, "other");
-  await all(mine, "board");
-  assert.equal(await keysOf(page), 0);
+  const first = like(theirs, (s) => {
+    for (const [id, slot, hold] of [[1, played ? 0 : 2, "Shift"], [2, 1, "Ctrl"]]) {
+      plays(s, id, slot);
+      s.layers[0][id].hold = hold;
+    }
+  });
+  await does(first);
+  await key(page, 1).click();
+  await page.locator(".use-head > button", { hasText: "押したとき（順番に実行）" }).click();
+  await button(page, "手順 1: A を変更").click();
+  await press(page, "x");
+  await saved(page);
+  await does(like(first, (s) => (s.macros[played ? 0 : 2] = { steps: [{ press: "X" }] })));
+}
+
+// PR #32 review, round 7. A combo is taken away on the first keyboard, and that is not
+// written yet. Another one is plugged in, beside it and then alone: it is not used by
+// itself, and nothing of the change is lost. Chosen by hand, it is asked about.
+export async function notTaken(page, core, look) {
+  const without = like(core.defaults(), (s) => (s.combos[0] = null));
+  const theirs = changed(core);
+  const other = (plugged) => board(page, (x) => sessionStorage.setItem("other", JSON.stringify(x)), { permitted: true, plugged, holds: theirs });
+  await other(false);
+  await board(page, () => {
+    localStorage.setItem("omnis-studio:real", "hid");
+    localStorage.setItem("omnis-studio:mode", "batch");
+  });
+  await visit(page, { plugged: true });
+  await real(page);
+  await saved(page);
+  await page.locator(".combos-open").click();
+  await button(page, "F ＋ J の同時押しを消す").click();
+  await pending(page, 1);
+  const { savedAt: _, ...was } = JSON.parse(await kept(page));
+  assert.deepEqual([was.bound, was.id, "before" in was], [true, await board(page, () => window.board.info.id), false]);
+  const still = async () => {
+    await pending(page, 1);
+    const { savedAt: _, ...now } = JSON.parse(await kept(page));
+    assert.deepEqual(now, was);
+    assert.equal(await keysWritten(page), 0);
+    await holds(page, core, theirs, "other");
+  };
+  await still();
+  await board(page, () => window.other.plug());
+  await away(page);
+  await status(page, "Omnis が 2 台以上 USB でつながっていて見分けられないため");
+  await still();
+  await board(page, () => ((window.other.opens = 0), window.board.unplug()));
+  await met(page);
+  await away(page);
+  await still();
+  await other(true);
+  await visit(page, { plugged: false });
+  await met(page);
+  await away(page);
+  await still();
+  const asked = async () => {
+    await board(page, () => ((window.board.chooser = "cancel"), (window.other.chooser = "omnis")));
+    await join(page, "hid");
+    await page.locator(".joining").getByRole("heading", { name: "別の Omnis です" }).waitFor();
+    await page.locator(".joining").getByText("未反映の変更がある Omnis とは別のキーボードのため").waitFor();
+    assert.equal(await page.locator(".joining").getByText("途中で切れ").count(), 0);
+  };
+  await asked();
+  await look("another");
+  await button(page, "つながずに戻る").click();
+  await away(page);
+  await still();
+  // The first one is back
+  await board(page, () => (window.other.unplug(), window.board.plug()));
+  await real(page);
+  await still();
+  await holds(page, core, core.defaults());
+  await write(page);
+  await saved(page);
+  await holds(page, core, without);
+  await holds(page, core, theirs, "other");
+  assert.equal(await kept(page), null);
+
+  // Given up for the other one: that is shown as it is, and gets nothing
+  await key(page, 0).click();
+  await press(page, "x");
+  await pending(page, 1);
+  await board(page, () => ((window.other.opens = 0), window.board.unplug(), window.other.plug()));
+  await met(page);
+  await asked();
+  await button(page, "残りを消してつなぐ").click();
+  await real(page);
+  await saved(page);
+  await legendIs(page, 0, "Q");
+  await legendIs(page, 1, "かな");
+  assert.equal(await kept(page), null);
+  assert.equal(await keysWritten(page), 0);
+  await holds(page, core, theirs, "other");
+  await holds(page, core, without);
 }
 
 // PR #32 review, round 2, Major. What is left is for a keyboard with a number. After

@@ -15,6 +15,10 @@ export function profileKeys(st: Pick<Studio, "s">): number[] {
   return id < 0 || nav < 0 ? [] : [nav, id];
 }
 
+// A write did not end well, and the keyboard was not read since
+const cutOff = (s: Studio["s"]) => !!s.tried || s.base !== s.device;
+const missing = "書き込みが途中で切れた Omnis では、同時押しなどが抜けたままになることがあります。";
+
 // How the keyboard is connected, and the ways to connect the one on the desk.
 // Settings go over a cable and over the air alike.
 function Joining({ st }: { st: Studio }) {
@@ -45,22 +49,26 @@ function Joining({ st }: { st: Studio }) {
   if (ui.other) {
     // Its number says that it is another one: then there is nothing to ask
     const { certain } = ui.other.chosen;
+    const left = pending(st.s).length;
     return (
       <section className="joining" aria-label="別の Omnis">
         <h3>{certain ? "別の Omnis です" : "別の Omnis のようです"}</h3>
-        <p role="alert">{certain ? "書き込みが途中で切れた Omnis とは別のキーボードのため" : "書き込みが途中で切れた Omnis と設定が違うため"}、つなぎませんでした。この Omnis には何も書き込んでいません。書き込みの残り {pending(st.s).length} 件は、この画面に残しています。</p>
+        <p role="alert">{certain ? "未反映の変更がある Omnis とは別のキーボードのため" : "未反映の変更がある Omnis と設定が違うため"}、つなぎませんでした。この Omnis には何も書き込んでいません。未反映の変更 {left} 件は、この画面に残しています。</p>
         <button className="capture" disabled={joining} onClick={() => act.set({ other: null })}>
           つながずに戻る
         </button>
         {!certain && (
           <>
-            <p>同じ Omnis の設定をほかの画面や本体のキーで変えたときは、残りをこの Omnis に書き込めます。</p>
+            <p>同じ Omnis の設定をほかの画面や本体のキーで変えたときは、未反映の変更をこの Omnis に書き込めます。</p>
             <button className="capture" disabled={joining} onClick={() => void act.takeOther(true)}>
               同じ Omnis として続ける
             </button>
           </>
         )}
-        <p>別の Omnis に替えるときは、残りをこの画面から消します。元の Omnis では、同時押しなどが抜けたままになることがあります。</p>
+        <p>
+          別の Omnis に替えるときは、未反映の変更をこの画面から消し、つないだ Omnis の設定をそのまま表示します。
+          {cutOff(st.s) && missing}同じ設定を別の Omnis でも使うときは、先に画面の下の「書き出す」でファイルに保存し、つないだあとに「読み込む」で開いてください。
+        </p>
         <button className="capture" disabled={joining} onClick={() => void act.takeOther(false)}>
           残りを消してつなぐ
         </button>
@@ -105,15 +113,18 @@ function Joining({ st }: { st: Studio }) {
   if (st.owed)
     return (
       <section className="joining" aria-label="Omnis をつなぐ">
-        <h3>書き込みの続きがあります</h3>
-        <p>Omnis への書き込みが途中で切れています。もう一度つなぐと、いまの設定を読み出してから、残りを書き込めます。</p>
+        <h3>未反映の変更があります</h3>
+        <p>
+          {cutOff(st.s) ? "Omnis への書き込みが途中で切れています。" : "前につないだ Omnis に、まだ書き込んでいない変更があります。"}
+          もう一度つなぐと、いまの設定を読み出してから、続きを書き込めます。
+        </p>
         {hid || bluetooth ? choices : <p>{noWay}</p>}
         <details className="more">
           <summary>
             つながずにデモを使う
             <Icon name="down" size={14} />
           </summary>
-          <p>書き込みの残り {pending(st.s).length} 件を、この画面から消します。Omnis では、同時押しなどが抜けたままになることがあります。</p>
+          <p>未反映の変更 {pending(st.s).length} 件を、この画面から消します。{cutOff(st.s) && missing}</p>
           <button className="capture" disabled={joining} onClick={act.giveUp}>
             残りを消してデモを使う
           </button>

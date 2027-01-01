@@ -24,7 +24,7 @@ import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
 import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, oneHoldsIt, recovers, setBack, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst, takenBack, takenBackMacros } from "./ways.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, notTaken, noNumberBetween, oneHoldsIt, ownMacros, recovers, setBack, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -341,25 +341,22 @@ try {
     "a list that is complete while an answer is waited for, and a setting": (page) => completeWhileAsked(page, core, "setting"),
     "a list that is complete while an answer is waited for, and a destination": (page) => completeWhileAsked(page, core, "select"),
     "a list that is complete while an answer is waited for, and a destination to forget": (page) => completeWhileAsked(page, core, "clear"),
-    ...Object.fromEntries([true, false].flatMap((bound) => ["told", "pulled", "let go", "reload"].map((ends) => [
+    ...Object.fromEntries([true, false].flatMap((bound) => ["told", "edited", "pulled", "let go", "reload"].map((ends) => [
       `a guess that was wrong, with a change ${bound ? "for the first one" : "for any keyboard"}: ${ends}`,
-      (page) => guessEnds(page, core, bound, ends),
+      (page) => guessEnds(page, core, bound, ends, (state) => inspect(page, state, 40)),
     ]))),
     "a guess that was right, with a change that is there already": (page) => oneHoldsIt(page, core),
-    "a change that was looked at on one, and begun on another that does not get it": (page) => begunOnTheOther(page, core, "lost"),
-    "a change that was looked at on one, and begun on another that does not say it got it": (page) => begunOnTheOther(page, core, "drop"),
+    "a change made without one, and begun on the second one, that does not get it": (page) => begunOnTheOther(page, core, "lost"),
+    "a change made without one, and begun on the second one, that does not say it got it": (page) => begunOnTheOther(page, core, "drop"),
     ...Object.fromEntries([true, false].flatMap((bound) => ["key", "sleep", "file"].map((what) => [
       `set back to what it was before (${what}), with a change ${bound ? "for the first one" : "for any keyboard"}`,
       (page) => setBack(page, core, bound, what),
     ]))),
-    ...Object.fromEntries([["combo", "same"], ["combo", "another"], ["combo", "full"], ["swap", "same"], ["swap", "another"], ["swap", "full"], ["macro", "same"], ["macro", "another"], ["gone", "same"], ["gone", "another"]].map(([what, where]) => [
-      `taken back without a keyboard, and another one has it (${what}, ${where})`,
-      (page) => takenBack(page, core, what, where),
-    ])),
-    ...Object.fromEntries([["alike", "unused"], ["alike", "nearly full"], ["restored", "unused"], ["deleted", "another"]].map(([what, where]) => [
-      `macros taken back without a keyboard, and another one has its own (${what}, ${where})`,
-      (page) => takenBackMacros(page, core, what, where),
-    ])),
+    "a change that is not written, and another one is plugged in": (page) => notTaken(page, core, (state) => inspect(page, state, 40)),
+    ...Object.fromEntries([true, false].flatMap((played) => [true, false].map((there) => [
+      `the same steps in three places, ${played ? "one of them played" : "one of them not played"}${there ? ", and only long presses are new" : ""}`,
+      (page) => ownMacros(page, core, played, there),
+    ]))),
     "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
     "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
     "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),

@@ -19,16 +19,16 @@ const text = {
   offline: "キーボードにつながっていないため、変更できません。つなぎ直してから、もう一度試してください。",
   updating: "ファームウェアの更新中は変更できません。更新が終わってから、もう一度試してください。",
   moved: "キーボードとのつなぎ方が替わったため、途中でやめました。もう一度試してください。",
-  other: "書き込みが途中で切れた Omnis とは設定が違うため、つなぎませんでした。",
-  another: "書き込みが途中で切れた Omnis とは別の Omnis のため、つなぎませんでした。",
-  missing: "選んだ Omnis につなげませんでした。書き込みの残りは、この画面に残しています。ケーブルか Bluetooth の接続を確かめて、もう一度つないでください。",
+  other: "未反映の変更がある Omnis とは設定が違うため、つなぎませんでした。",
+  another: "未反映の変更がある Omnis とは別の Omnis のため、つなぎませんでした。",
+  missing: "選んだ Omnis につなげませんでした。未反映の変更は、この画面に残しています。ケーブルか Bluetooth の接続を確かめて、もう一度つないでください。",
   crowded: "Omnis が 2 台以上 USB でつながっていて、自動では見分けられません。つなぐ 1 台だけを USB に残してから、「お手元の Omnis をつなぐ」を押してください。2 台ともつないだまま、一覧から選ぶこともできます。",
   several: "使える Omnis が 2 台以上あり、どれを選んだのか分かりませんでした。つなぐ 1 台だけを残して、もう一度つないでください。",
 };
 // Why one that was in use was let go of (see `mistaken`)
 export const MIXED_UP = "Omnis が 2 台以上 USB でつながっていて見分けられないため、接続を切りました。つなぐ 1 台だけを USB に残すか、一覧から選んでください。";
-// A write was cut off, and this is not the keyboard it was for: its number says
-// so (`certain`), or else its settings do, as far as they can tell. Nothing was
+// Something is not written yet, and this is not the keyboard it is for: its number
+// says so (`certain`), or else its settings do, as far as they can tell. Nothing was
 // written to it. `ports`: which one it is, closed again. Whoever says that it
 // will do means this one (see `connect`). `guess`: nobody said that these ports
 // belong together (see `Way`).
@@ -73,7 +73,7 @@ type Link = Meeting & { info: Info };
 // Which keyboard will do. `cable`: not one on the air. `same`: only the one in
 // use now, on another way. `asked`: someone chose it. `only`: the one that was
 // found, whatever else is there. `any`: the person has said that this one will
-// do, also when a write was cut off on another one (see `owed`). `guess`: that one
+// do, also when something is left for another one (see `owed`). `guess`: that one
 // was put together by a guess.
 type Wish = { cable?: boolean; same?: boolean; asked?: boolean; only?: boolean; any?: boolean; guess?: boolean };
 // Every connection of this page has a number of its own
@@ -112,9 +112,8 @@ export class WebOmnisTransport implements OmnisTransport {
   // One more each time it is let go of: what was under way by then ends there,
   // at the first step after whatever it waits for
   private round = 0;
-  // What the page still has for a keyboard that a write was cut off on. Until
-  // that is written, no other one is used without a word: reading it would take
-  // the place of what is known of the first.
+  // What the page still has to write, and the keyboard that is for. Until it is
+  // written or given up, no other one is used without a word.
   owed: () => Owed | null = () => null;
   // What the keyboard is known to hold; null after a write that did not end well
   private held: Held | null = null;
@@ -215,7 +214,10 @@ export class WebOmnisTransport implements OmnisTransport {
     if (round !== this.round) return false;
     // With several on a cable, only the list tells which one is meant
     const crowded = isCrowded(known);
-    if (crowded && !ask && !ways(known).length) throw Error(text.crowded);
+    if (crowded && !ask && !ways(known).length) {
+      this.crowd(true);
+      throw Error(text.crowded);
+    }
     let other: unknown = null;
     if (ways(known).length && !(crowded && ask)) {
       try {
@@ -460,7 +462,7 @@ export class WebOmnisTransport implements OmnisTransport {
   // else is said to it meanwhile. What it is known to hold stays as it is: that
   // is what the screen shows, and what the next write goes out from.)
   //
-  // What is left of a write that was cut off has a number as well, also while the
+  // What is not written yet is for a keyboard with a number as well, also while the
   // one in use says none: one with another number does not take over by itself.
   private async alike(link: Link) {
     const from = this.link ? this : this.partner!;
