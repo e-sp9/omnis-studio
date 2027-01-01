@@ -2,12 +2,12 @@
 // (PR #32 review, round 1, Major 2): reading that one again does not change it.
 // Only writing all of it does, or giving it up. Edits that were never sent
 // anywhere go to whichever keyboard is connected first.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
-  cut, defaults, diff, initialSync, OtherKeyboard, owed, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, WebOmnisTransport,
+  cut, defaults, diff, initialSync, OtherKeyboard, owed, pending, restoreDraft, runWrite, sameDraft, saveDraft, sync, WebBluetoothTransport, WebOmnisTransport,
   type Settings, type SyncEvent, type SyncState,
 } from "./index";
-import { FakeKeyboard } from "./fake-keyboard";
+import { desk, FakeKeyboard } from "./fake-keyboard";
 import { matrix } from "./vial";
 
 const [A, B] = ["00000000000000a1", "00000000000000b2"];
@@ -141,6 +141,55 @@ describe("how long the rest of a write is for one keyboard only", () => {
   });
   it("goes on by the number that is known when the same one says none", () => {
     expect(sync(sync(back, { type: "detach" }), attach(defaults(), null))).toMatchObject({ bound: true, id: A });
+  });
+  it("does not go over to another number, also after one that said none (round 2, Major)", () => {
+    for (const between of [[], [attach(defaults(), null), { type: "detach" }]] as SyncEvent[][]) {
+      const left = run([{ type: "detach" }, ...between], back);
+      const s = sync(left, attach(defaults(), B));
+      expect([s.attached, s.refused !== null, cut(s), kept(s)]).toEqual([false, true, { bound: true, id: A }, kept(left)]);
+      // It does once that is given up
+      expect(run([{ type: "reset", settings: defaults() }, attach(defaults(), B)], s)).toMatchObject({ attached: true, id: B, bound: false });
+    }
+  });
+});
+
+// PR #32 review, round 2, Major: A is known by its number, and then the same one, or
+// one that holds the same, is there over the air and says none
+describe.each(["WebHID", "Web Bluetooth"])("another number while the one in use says none (%s)", (way) => {
+  const between = async () => {
+    const radio = Object.assign(board(null), { plugged: false, paired: true, infoSize: 18, hidden: way !== "WebHID" });
+    const [a, b] = [A, B].map((id) => Object.assign(board(id), { plugged: false, chooser: "cancel" }));
+    const left = (await cutOff(board(A))).device;
+    const s = run([{ type: "restore", origin: left, draft: X, bound: true, id: A }]);
+    const options = { timeoutMs: 150, retryMs: 10, reachMs: 60 };
+    const cable = new WebOmnisTransport({ hid: desk(radio, a, b) }, options);
+    const air = new WebBluetoothTransport(radio.bluetooth, options);
+    cable.pairWith(air);
+    for (const k of [cable, air]) k.owed = () => owed(s);
+    const t = way === "WebHID" ? cable : air;
+    expect(await t.connect(false)).toBe(true);
+    expect(t.snapshot().device).toMatchObject({ link: "BLE", id: null });
+    return { radio, a, b, cable, t, s: sync(s, { type: "attach", device: await t.read(), id: null }) };
+  };
+  const wrote = (k: FakeKeyboard) => k.log.filter((r) => r[0] === 0x05).length;
+  it("does not take over by itself, and is asked about when it is chosen", async () => {
+    const { radio, b, cable, t, s } = await between();
+    expect(cut(s)).toEqual({ bound: true, id: A });
+    const { session } = t.snapshot();
+    b.plug();
+    await vi.waitFor(() => expect(b.opens).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 300));
+    expect([t.snapshot().device.link, t.snapshot().session]).toEqual(["BLE", session]);
+    Object.assign(radio, { chooser: "cancel" });
+    b.chooser = "omnis";
+    const e = await cable.connect(true, true).catch((e: unknown) => e);
+    expect(e).toMatchObject({ certain: true });
+    expect([t.snapshot().device.link, wrote(b), first(b)]).toEqual(["BLE", 0, 0x14]);
+  });
+  it("is no reason to refuse the one that has the number", async () => {
+    const { a, cable } = await between();
+    a.plug();
+    await vi.waitFor(() => expect(cable.snapshot().device).toMatchObject({ link: "USB + BLE", id: A }), { timeout: 3000 });
   });
 });
 

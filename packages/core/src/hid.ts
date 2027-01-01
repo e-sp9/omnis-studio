@@ -160,17 +160,24 @@ export const COLS = 12;
 // What the keyboard keeps, as the messages of RMK 0.9.0's Vial service and
 // the custom reports. Every write is read back before it counts as done.
 export class Keyboard {
+  // `sure`: asked before every report that changes something. Nothing is sent
+  // when it throws.
   constructor(
     private vial: Talk,
     private side: Talk,
+    private sure: () => Promise<void> = async () => {},
   ) {}
+  private async tell(talk: Talk, ...question: Parameters<Talk["ask"]>) {
+    await this.sure();
+    return talk.ask(...question);
+  }
 
   // Keys go one at a time (0x05). The bulk message 0x13 of RMK 0.9.0 reads
   // past the report for more than 14 keys and may drop what it should store.
   private async setKey(layer: number, id: number, code: number) {
     const [row, col] = matrix[id];
     const place = [layer, row, col];
-    await this.vial.ask([0x05, ...place, code >> 8, code & 255]);
+    await this.tell(this.vial, [0x05, ...place, code >> 8, code & 255]);
     same([code], words(await this.vial.ask([0x04, ...place]), 4, 1, false));
   }
   private async keymap() {
@@ -186,7 +193,7 @@ export class Keyboard {
   // Tap dance (RMK's Morse) and combos: five little-endian words each
   private entry = async (op: 0x01 | 0x03, i: number) => words(await this.vial.ask([0xfe, 0x0d, op, i]), 1, 5);
   private async setEntry(op: 0x01 | 0x03, i: number, entry: number[]) {
-    await this.vial.ask([0xfe, 0x0d, op + 1, i, ...entry.flatMap(u16)]);
+    await this.tell(this.vial, [0xfe, 0x0d, op + 1, i, ...entry.flatMap(u16)]);
     same(entry, await this.entry(op, i));
   }
   private async macros(size: number = limits.macroBytes) {
@@ -203,7 +210,7 @@ export class Keyboard {
     const all = bytes.length ? bytes : new Uint8Array(1);
     let at = 0;
     for (const part of macroParts(all, 28)) {
-      const reply = await this.vial.ask([0x0f, at >> 8, at & 255, part.length, ...part]);
+      const reply = await this.tell(this.vial, [0x0f, at >> 8, at & 255, part.length, ...part]);
       if (reply[0] === REFUSED) throw new Refused(REFUSAL);
       at += part.length;
     }
@@ -232,7 +239,7 @@ export class Keyboard {
   }
   private async setBlock(name: BlockName, data: Uint8Array) {
     for (const report of toReports(name, data)) {
-      const reply = await this.side.ask(report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.subarray(0, 3)));
+      const reply = await this.tell(this.side, report, (r) => r[0] === REFUSED || equal(r.subarray(0, 3), report.subarray(0, 3)));
       if (reply[0] === REFUSED) throw new Refused(REFUSAL);
     }
     same(data, await this.record(blocks[name], data.length));
@@ -335,7 +342,7 @@ export class Keyboard {
   }
   private async setBehavior(now: Compiled["behavior"], next: Compiled["behavior"]) {
     const changed = next.filter(([, v], i) => v !== now[i][1]);
-    for (const [id, v] of changed) await this.vial.ask([0xfe, 0x0b, ...u16(id), ...u16(v)]);
+    for (const [id, v] of changed) await this.tell(this.vial, [0xfe, 0x0b, ...u16(id), ...u16(v)]);
     // One can change another, so they are compared once all are written
     for (const [id, v] of changed) same([v], [await this.behavior(id)]);
   }

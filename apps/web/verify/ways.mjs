@@ -1024,6 +1024,147 @@ export async function stillForTheFirst(page, core, way, numbered) {
   }
 }
 
+// The same, on a cable: Q is to be X on the first one, nothing of it got there, and
+// that one is back and out again
+async function leftOnTheCable(page, core, want) {
+  await join(page, "hid");
+  await real(page);
+  await saved(page);
+  await upload(page, core.settingsFile(want));
+  await page.locator(".commit .primary", { hasText: "変更を反映" }).waitFor();
+  await board(page, () => (window.board.fault = (r) => (r[0] === 0x05 ? (setTimeout(() => window.board.unplug()), "lost") : undefined)));
+  await write(page);
+  await away(page);
+  await board(page, () => ((window.board.fault = null), window.board.plug()));
+  await real(page);
+  await pending(page, 1);
+  await board(page, () => window.board.unplug());
+  await away(page);
+  await holds(page, core, core.defaults());
+}
+
+// PR #32 review, round 2, Blocker. The browser lists the Omnis interface of the
+// first keyboard and the Vial interface of the second one, and the other two only
+// after that pair is in use: nothing is written to the second one. `left`: there is
+// something left for the first one, and the second one may hold the same already.
+// `told`: the browser says that they are there. If not, the next write finds out.
+export async function completeLate(page, core, { left, told, theirs = core.defaults() }, look) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  const same = core.diff(theirs, want).length === 0;
+  if (left) await leftOnTheCable(page, core, want);
+  else {
+    await join(page, "hid");
+    await real(page);
+    await saved(page);
+  }
+  const before = await kept(page);
+  await board(page, (holds) => {
+    sessionStorage.setItem("lists", JSON.stringify([[1, 2], [1, 2], [1, 2], [0, 1, 2, 3]]));
+    sessionStorage.setItem("other", JSON.stringify({ permitted: true, plugged: true, holds }));
+  }, theirs);
+  await visit(page, { plugged: true });
+  await real(page);
+  await badge(page, "USB");
+  if (left && !same) await pending(page, 1);
+  const change = async () => {
+    await key(page, 0).click();
+    await press(page, "x");
+  };
+  if (told) {
+    await board(page, () => {
+      for (const device of [window.board.ports[0], window.other.ports[1]]) for (const cb of window.board.events.connect) cb({ device });
+    });
+    await away(page);
+    await page.waitForTimeout(450);
+    if (!left) await change();
+  } else {
+    if (left) await write(page);
+    else await change();
+    await page.waitForTimeout(300);
+  }
+  assert.equal(await keysWritten(page), 0, "written to the other one");
+  await away(page);
+  await legendIs(page, 0, "X");
+  await status(page, "Omnis が 2 台以上 USB でつながっていて見分けられないため");
+  await holds(page, core, core.defaults());
+  await holds(page, core, theirs, "other");
+  const now = JSON.parse(await kept(page));
+  if (left) {
+    const { savedAt: _, ...was } = JSON.parse(before);
+    const { savedAt: __, ...is } = now;
+    assert.deepEqual(is, was);
+  }
+  // A change that no write was begun for is for any keyboard
+  if (left || !told) assert.deepEqual([now.bound, now.id], [true, await board(page, () => window.board.info.id)]);
+  else assert.ok(!("bound" in now) && !("id" in now));
+  await opened(page);
+  await page.locator(".joining").getByText("自動では見分けられません").waitFor();
+  await look?.("complete-late");
+  // Chosen from the list, or the only one that is left: it gets the change
+  if (told) await join(page, "hid");
+  else await board(page, () => window.other.unplug());
+  await real(page);
+  await pending(page, 1);
+  assert.equal(await page.getByText("接続を切りました").count(), 0);
+  await write(page);
+  await saved(page);
+  await holds(page, core, want);
+  await holds(page, core, theirs, "other");
+  assert.equal(await keysWritten(page), 0);
+}
+
+// PR #32 review, round 2, Major. What is left is for a keyboard with a number. After
+// a reload the one on the air holds the same and says none, and then another one
+// with a number of its own is plugged in, which holds the same as well.
+export async function noNumberBetween(page, core, way) {
+  const want = like(core.defaults(), (s) => (s.layers[0][0].tap = "X"));
+  await leftOnTheCable(page, core, want);
+  const before = await kept(page);
+  const { id } = JSON.parse(before);
+  assert.equal(id, await board(page, () => window.board.info.id));
+  await numbers(page, null, "0f1e2d3c4b5a6978");
+  await board(page, (way) => localStorage.setItem("omnis-studio:real", way), way);
+  await visit(page, { paired: true, plugged: false, hidden: way === "bluetooth", infoSize: 18 });
+  await real(page);
+  await badge(page, "無線");
+  await pending(page, 1);
+  const still = async () => {
+    await badge(page, "無線");
+    await legendIs(page, 0, "X");
+    await pending(page, 1);
+    const now = JSON.parse(await kept(page));
+    assert.deepEqual([now.bound, now.id], [true, id]);
+    assert.equal(await keysWritten(page), 0);
+    await holds(page, core, core.defaults(), "other");
+  };
+  await still();
+  await plugOther(page);
+  await met(page);
+  await still();
+  // Chosen from the list, it is asked about like any other one
+  await board(page, () => {
+    window.board.chooser = "cancel";
+    window.other.chooser = "omnis";
+  });
+  const choose = async () => {
+    await opened(page);
+    await button(page, "USB でつなぐ").click();
+    await page.locator(".joining").getByRole("heading", { name: "別の Omnis です" }).waitFor();
+    assert.equal(await button(page, "同じ Omnis として続ける").count(), 0);
+  };
+  await choose();
+  await still();
+  await button(page, "つながずに戻る").click();
+  await still();
+  await choose();
+  await button(page, "残りを消してつなぐ").click();
+  await badge(page, "USB");
+  await saved(page);
+  await legendIs(page, 0, "Q");
+  assert.equal(await kept(page), null);
+  assert.equal(await keysWritten(page), 0);
+}
+
 // PR #32 review, round 1, Minor 5: firmware that turns down the question for all
 // 26 bytes of its state, and answers the one for the first 18
 export async function beforeTheNumber(page, core, way) {

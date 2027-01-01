@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tunnel, WebBluetoothTransport, type BluetoothApi } from "./bluetooth";
 import { OtherKeyboard, WebOmnisTransport } from "./device";
 import { desk, FakeKeyboard, listed, orders } from "./fake-keyboard";
-import type { HidApi, HidPort } from "./hid";
+import { OMNIS, VIAL, type HidApi, type HidFilter, type HidPort } from "./hid";
 import { defaults, type Settings } from "./settings";
 import type { OmnisTransport } from "./transport";
 import { matrix } from "./vial";
@@ -168,6 +168,163 @@ describe.each(parts.map((part) => [part.map((i) => names[i]).join(", "), part] a
         await t.disconnect();
       }
     }
+  });
+});
+
+// PR #32 review, round 2, Blocker: the list can be complete only after a pair is in
+// use. `hear`: the browser says that one of the four places was plugged in. `shown`:
+// what is listed by then, which is `part` for the first `times`.
+function late(part: readonly number[], times = 3, chosen = false) {
+  const { a, b } = two();
+  const heard = new Set<(e: { device: HidPort }) => void>();
+  const four = desk(a, b);
+  const shown = { times };
+  const hid: HidApi = {
+    ...listed(four, (list) => (list.length === 4 && shown.times-- > 0 ? part.map((i) => list[i]) : list)),
+    requestDevice: async (o) => (chosen ? a.hid.requestDevice(o) : []),
+    addEventListener: (type, cb) => {
+      four.addEventListener(type, cb);
+      if (type === "connect") heard.add(cb);
+    },
+  };
+  const hear = async (...places: number[]) => {
+    const list = await four.getDevices();
+    for (const i of places) for (const cb of heard) cb({ device: list[i] });
+  };
+  return { a, b, hid, shown, hear };
+}
+const isLeft = (id = A) => () => ({ device: defaults(), tried: null, id });
+const letGo = { device: { link: "未接続" }, crowded: true, mistaken: true };
+
+describe("a list that is complete only after a pair is in use (round 2, Blocker)", () => {
+  // (A.Omnis and B.Vial: it says that it is A, and its keys are those of B)
+  it.each(["something is left for A", "nothing is"])("lets go of it when the others are plugged in: %s", async (what) => {
+    const { a, b, hid, hear } = late([1, 2]);
+    const t = new WebOmnisTransport({ hid }, options);
+    if (what !== "nothing is") t.owed = isLeft();
+    expect(await t.connect(false)).toBe(true);
+    expect(t.snapshot()).toMatchObject({ device: { id: A }, mistaken: false });
+    const { session } = t.snapshot();
+    await hear(0, 3);
+    expect(t.snapshot()).toMatchObject(letGo);
+    await pause();
+    await expect(t.write(X, false, session)).rejects.toThrow();
+    expect([wrote(a), wrote(b), first(b)]).toEqual([0, 0, 0x14]);
+    // There is no doubt with only one of them
+    b.unplug();
+    await vi.waitFor(() => expect(link(t)).toBe("USB + BLE"));
+    expect(t.snapshot()).toMatchObject({ device: { id: A }, crowded: false, mistaken: false });
+    await t.write(X);
+    untouched(b);
+    expect(first(a)).toBe(0x1b);
+  });
+  it.each([[1, 2], [0, 3], [2, 1], [3, 0]])("looks again before it writes, when nobody has said a word (%i, %i)", async (...part) => {
+    const { a, b, hid } = late(part);
+    const t = new WebOmnisTransport({ hid }, options);
+    expect(await t.connect(false)).toBe(true);
+    await expect(t.write(X)).rejects.toThrow("2 台以上");
+    expect(t.snapshot()).toMatchObject(letGo);
+    expect([wrote(a), wrote(b), first(a), first(b)]).toEqual([0, 0, 0x14, 0x14]);
+  });
+  it("looks again after it has read all of it for that write", async () => {
+    const { a, b, hid, shown } = late([1, 2], Infinity);
+    const t = new WebOmnisTransport({ hid }, options);
+    await t.connect(false);
+    b.fault = (r): undefined => {
+      if (r[0] === 0x12) shown.times = 0;
+    };
+    await expect(t.write(X, true)).rejects.toThrow("2 台以上");
+    expect([wrote(a), wrote(b)]).toEqual([0, 0]);
+  });
+  it.each(["is listed", "is plugged in"])("stops in the middle of several changes when another one %s", async (how) => {
+    const { a, b, hid, shown, hear } = late([0, 1], Infinity);
+    const t = new WebOmnisTransport({ hid }, options);
+    await t.connect(false);
+    a.fault = (r): undefined => {
+      if (r[0] !== 0x05) return;
+      if (how === "is listed") shown.times = 0;
+      else void hear(2);
+    };
+    const s = defaults();
+    for (const i of [0, 1, 2, 3]) s.layers[0][i].tap = "X";
+    await expect(t.write(s)).rejects.toThrow();
+    expect([wrote(a), wrote(b), link(t)]).toEqual([1, 0, "未接続"]);
+  });
+  it("sends no order either", async () => {
+    const { a, b, hid } = late([1, 2]);
+    const t = new WebOmnisTransport({ hid }, options);
+    await t.connect(false);
+    await expect(t.selectProfile(1)).rejects.toThrow("2 台以上");
+    expect([...a.sideLog, ...b.sideLog].filter((r) => r[0] === 0x11)).toEqual([]);
+  });
+  it("still knows that it was a guess when the person says that it will do", async () => {
+    // A.Vial and B.Omnis: it says that it is B
+    const { a, b, hid, shown } = late([0, 3], Infinity);
+    const t = new WebOmnisTransport({ hid }, options);
+    t.owed = isLeft();
+    const e = await t.connect(false).catch((e: unknown) => e);
+    expect(e).toMatchObject({ certain: true, guess: true });
+    shown.times = 0;
+    await expect(t.connect(true, false, e as OtherKeyboard)).rejects.toThrow("2 台以上");
+    expect([link(t), wrote(a), wrote(b)]).toEqual(["未接続", 0, 0]);
+  });
+  it("keeps the one the browser has handed over as a whole", async () => {
+    const { a, b, hid, hear } = late([0, 1, 2, 3], 0, true);
+    const t = new WebOmnisTransport({ hid }, options);
+    expect(await t.connect()).toBe(true);
+    const { session } = t.snapshot();
+    await hear(2, 3);
+    await pause();
+    await t.write(X);
+    untouched(b);
+    expect([first(a), t.snapshot().session, !!t.snapshot().mistaken]).toEqual([0x1b, session, false]);
+  });
+  it.each(["WebHID", "Web Bluetooth"])("goes back to the way over the air (%s) when its cable was a pair of two", async (way) => {
+    const { a, b } = two({ plugged: false });
+    Object.assign(a, { paired: true, hidden: way !== "WebHID" });
+    const shown = { part: [1, 2] };
+    const hid = listed(desk(a, b), (list) => {
+      const wired = list.filter((p) => p.collections.length === 1);
+      return [...list.filter((p) => !wired.includes(p)), ...(wired.length === 4 ? shown.part.map((i) => wired[i]) : [])];
+    });
+    const cable = new WebOmnisTransport({ hid }, options);
+    const air = new WebBluetoothTransport(a.bluetooth, options);
+    cable.pairWith(air);
+    const t = way === "WebHID" ? cable : air;
+    await t.connect();
+    a.plug();
+    b.plug();
+    await vi.waitFor(() => expect(link(cable)).toBe("USB + BLE"));
+    shown.part = [0, 1, 2, 3];
+    await expect(cable.write(X)).rejects.toThrow("2 台以上");
+    await vi.waitFor(() => expect(link(t)).toBe("BLE"));
+    await t.write(X);
+    untouched(b);
+    expect([t.snapshot().device.id, first(a), cable.snapshot().crowded]).toEqual([A, 0x1b, true]);
+  });
+  it.each(["one device", "two devices"])("does not count the way over the air it came from, which is %s", async (air) => {
+    const { a, b } = two({ plugged: false });
+    a.paired = true;
+    if (air === "two devices") {
+      a.hidden = true;
+      const part = a as unknown as { port(way: "air", channels: HidFilter[]): HidPort };
+      const ports = [part.port("air", [VIAL]), part.port("air", [OMNIS])];
+      const { getDevices } = a.hid;
+      a.hid.getDevices = async () => [...ports, ...(await getDevices())];
+      a.hid.requestDevice = a.hid.getDevices;
+    }
+    const t = new WebOmnisTransport({ hid: desk(a, b) }, options);
+    expect(await t.connect()).toBe(true);
+    expect(link(t)).toBe("BLE");
+    a.plug();
+    await vi.waitFor(() => expect(link(t)).toBe("USB + BLE"));
+    await pause();
+    await t.write(X);
+    expect([link(t), first(a)]).toEqual(["USB + BLE", 0x1b]);
+    // One more is one too many all the same
+    b.plug();
+    expect(t.snapshot()).toMatchObject({ mistaken: true });
+    untouched(b);
   });
 });
 

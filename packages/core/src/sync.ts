@@ -377,6 +377,10 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       });
     }
     case "attach": {
+      const bound = begun(s) && pending(s).length > 0;
+      // What is left is for the one it was begun on, until it is given up
+      if (bound && sameBoard(s.id, e.id ?? null) === false)
+        return { ...s, refused: { reason: "未反映の変更は、書き込みが途中で切れた別の Omnis のものです。この Omnis にはつなぎませんでした。" } };
       // Edits are what differs from the keyboard while attached, and from
       // the origin while not
       const onto = (to: Settings) => rebase(basis(s, to), to, e.device);
@@ -397,7 +401,6 @@ export function sync(s: SyncState, e: SyncEvent): SyncState {
       // not show
       const [was, now] = [s.device.feel.guard, e.device.feel.guard];
       const guard = attempt(s)?.feel.guard ?? was;
-      const bound = begun(s) && pending(s).length > 0;
       const next: SyncState = {
         ...initialSync(e.device, s.mode),
         attached: true,

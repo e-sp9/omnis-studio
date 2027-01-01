@@ -23,8 +23,8 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, everyOrder, everyOrderOnLoad, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
+import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, everyOrder, everyOrderOnLoad, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, noNumberBetween, recovers, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -333,6 +333,13 @@ try {
     "what is left is for the first one, also after it was read again, over WebHID": (page) => stillForTheFirst(page, core, "hid", true),
     "what is left is for the first one, also after it was read again, over Web Bluetooth": (page) => stillForTheFirst(page, core, "bluetooth", true),
     "what is left is for the first one, by its settings": (page) => stillForTheFirst(page, core, "hid", false),
+    "a list that is complete late, something left, and told of it": (page) => completeLate(page, core, { left: true, told: true }, (state) => inspect(page, state, 40)),
+    "a list that is complete late, something left, and not told of it": (page) => completeLate(page, core, { left: true, told: false }),
+    "a list that is complete late, something left that the other one holds": (page) => completeLate(page, core, { left: true, told: true, theirs: like(core.defaults(), (s) => (s.layers[0][0].tap = "X")) }),
+    "a list that is complete late, a new change, and told of it": (page) => completeLate(page, core, { left: false, told: true }),
+    "a list that is complete late, a new change, and not told of it": (page) => completeLate(page, core, { left: false, told: false }),
+    "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
+    "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
     "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),
     "firmware from before the number, over Web Bluetooth": (page) => beforeTheNumber(page, core, "bluetooth"),
     "the time to sleep in older drafts, in new ones and in files": (page) => sleepIsKept(page, core),

@@ -131,8 +131,9 @@ export type Update = {
 // `session`: the number of this connection. A new one begins with every keyboard
 // that is connected, and with every other way to the same one.
 // `crowded`: several are on a cable, and nothing says which interfaces are of one
-// keyboard, so none of them is opened by itself.
-export type Snapshot = { device: Device; settings: Settings; update: Update; session: number; crowded?: boolean };
+// keyboard, so none of them is opened by itself. `mistaken`: the last connection was
+// let go of for that reason, so what was read on it may be of two keyboards.
+export type Snapshot = { device: Device; settings: Settings; update: Update; session: number; crowded?: boolean; mistaken?: boolean };
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;

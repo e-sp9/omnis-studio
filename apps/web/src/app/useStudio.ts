@@ -30,6 +30,7 @@ import {
   macroProblem,
   macroSlot,
   macroSteps,
+  MIXED_UP,
   moveOpener,
   notRecording,
   openers,
@@ -40,6 +41,7 @@ import {
   pickKey,
   playedSlots,
   putStep,
+  rebase,
   restoreDraft,
   runWrite,
   saveDraft,
@@ -240,6 +242,15 @@ const lastWay = (): Way | null => {
 
 const isLinked = (s: Snapshot) => s.device.link !== "未接続";
 const isCutOff = (s: SyncState) => Object.keys(cut(s)).length > 0;
+// `was`, with what was changed on screen since (`from`, `to`), or null when that
+// does not fit
+export const restored = (was: SyncState, from: Settings, to: Settings): SyncEvent | null => {
+  try {
+    return { type: "restore", origin: was.device, draft: rebase(from, to, was.draft), ...cut(was) };
+  } catch {
+    return null;
+  }
+};
 // Whether the demo holds already what some of these edits are about: connecting
 // it would leave nothing of them for the keyboard they were made for
 export const takenUp = (s: SyncState, device: Settings) => {
@@ -292,6 +303,10 @@ export function useStudio() {
     for (const k of Object.values(keyboards)) k.owed = () => (owes() ? owedBy(sRef.current) : null);
   }, []);
   const givenUp = useRef(false);
+  // What was left for a keyboard before one was read that is taken for it, and
+  // what was on screen then. When that turns out to be a guess nobody can hold on
+  // to (see `mistaken`), it is left as it was. Once a write ended well it is not.
+  const before = useRef<{ was: SyncState; draft: Settings } | null>(null);
   const owed = !real && !s.attached && !virtual.current && isCutOff(s);
   const supported = ui.browser === "auto" ? ways : { hid: ui.browser === "ok", bluetooth: ui.browser === "ok" };
 
@@ -361,7 +376,11 @@ export function useStudio() {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x, reread) => t.write(x, reread, joined.current), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
+    void runWrite(w, (x, reread) => t.write(x, reread, joined.current), { timeoutMs: t.writeTimeoutMs }).then((e) => {
+      if (!live) return;
+      if (e.type === "written") before.current = null;
+      dispatch(e);
+    });
     return () => {
       live = false;
     };
@@ -379,8 +398,12 @@ export function useStudio() {
   const settled = !writing(snap.update.stage);
   useEffect(() => {
     if (!s.attached || linked) return;
-    dispatch({ type: "detach" });
-    if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
+    const left = snap.mistaken ? before.current : null;
+    before.current = null;
+    const again = left && restored(left.was, left.draft, sRef.current.draft);
+    dispatch(again ?? { type: "detach", ...(snap.mistaken && { reason: MIXED_UP }) });
+    if (snap.mistaken) setUI({ ioError: MIXED_UP });
+    else if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
   }, [s.attached, linked]);
 
   // An update that starts the new firmware takes the settings off the keyboard.
@@ -426,10 +449,12 @@ export function useStudio() {
       const left = moved.current && !anew ? pending(sync(sRef.current, { type: "attach", device, id })).length : 0;
       moved.current = false;
       if (anew) dispatch({ type: "reset", settings: device });
+      const was = sRef.current;
+      before.current = !anew && owes() ? { was, draft: sync(was, { type: "attach", device, id }).draft } : null;
       dispatch({ type: "attach", device, id });
       if (left) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
       if (!anew && t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
-      setUI({ lampAt: Date.now(), other: null });
+      setUI({ lampAt: Date.now(), other: null, ...(uiRef.current.ioError === MIXED_UP && { ioError: "" }) });
     });
     return () => {
       live = false;
