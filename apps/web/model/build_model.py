@@ -23,16 +23,16 @@ stl = args.case / "stl"
 hashes = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(stl.glob("*.stl"))
           if f.name != "keycap_tray.stl"}
 digest = hashlib.sha256("\n".join(f"{k}:{v}" for k, v in hashes.items()).encode()).hexdigest()[:12]
-if len(hashes) != 30 or digest != "2a516f177bb4":
-    sys.exit(f"Expected omnis-keyboard 75d37c6e, got {len(hashes)} STLs ({digest})")
+if len(hashes) != 31 or digest != "4c046b25a50c":
+    sys.exit(f"Expected omnis-keyboard ff8668be, got {len(hashes)} STLs ({digest})")
 
 sys.path.insert(0, str(args.case.resolve()))
-from omnis_case import assembly, battery, bezel, fasteners, geom, keycaps, left_corner, manifest, parts, shell, upper_lock
+from omnis_case import assembly, battery, bezel, fasteners, geom, keeper, keycaps, left_corner, manifest, parts, shell, upper_lock
 from omnis_case.params import HEIGHT
 
 deck_params, p, files = manifest.load_intact_set(stl)
 code_digest = json.loads((stl / "build.json").read_text())["code_digest"]
-if code_digest != "cf7dd3f5240d" or manifest.code_digest() != code_digest:
+if code_digest != "4efc576ebed5" or manifest.code_digest() != code_digest:
     sys.exit("Mismatched REV.0 case code")
 if deck_params != p or set(files.values()) != hashes.keys():
     sys.exit("Mismatched REV.0 assembly")
@@ -123,6 +123,12 @@ def half(side):
 
     if right:
         add(side, "right_ball_cup", "trim", cup @ mirror, centre)
+        # The common keeper is printed flat and unmirrored. As in keeper_checks,
+        # use its local Y symmetry to keep all three world rotations right-handed.
+        for seat in range(3):
+            frame, at = keeper.frame(seat)
+            rot = cup @ frame @ np.diag([1, -np.linalg.det(frame), 1])
+            add(side, "right_ball_keeper", "trim", rot, centre + cup @ at + rot[:, 2] * keeper.F)
         add(side, "right_ball_bezel", "trim", cup @ mirror, centre - cup[:, 2] * bezel.HEIGHT)
         add(side, "ball", "ball", identity, reflect @ shell.ball_centre(p))
         return

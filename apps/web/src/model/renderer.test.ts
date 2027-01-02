@@ -18,11 +18,11 @@ it("centres the drum button on the visible teeth without moving the hit mask", (
 it("uses the REV.0 source set and preserves the production triangles", async () => {
   const { meshes, stl } = await loaded;
   const files = Object.keys(stl).sort();
-  expect(files).toHaveLength(30);
+  expect(files).toHaveLength(31);
   const hashes = files.map((name) => `${name}:${stl[name]}`).join("\n");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashes));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  expect(hex.slice(0, 12)).toBe("2a516f177bb4");
+  expect(hex.slice(0, 12)).toBe("4c046b25a50c");
   expect(files).not.toContain("keycap_tray.stl");
   expect(files).not.toContain("left_corner_washer.stl");
   expect(files).not.toContain("keycap_click.stl");
@@ -36,7 +36,8 @@ it("uses the REV.0 source set and preserves the production triangles", async () 
     left_foot: 18996,
     right_foot: 20078,
     rear_switch_slider: 124,
-    right_ball_cup: 19086,
+    right_ball_cup: 27894,
+    right_ball_keeper: 3406,
     left_corner_bridge: 2094,
     left_corner_latch: 382,
     plate_key: 764,
@@ -118,7 +119,7 @@ it("assembles four keys and the drum in the same 35° frame", async () => {
   const cup = parts.find((p) => p.name === "left_corner_module")!;
   const world = (u: number, v: number, w: number) =>
     cup.pos.map((x, i) => x + cup.rot[i] * u + cup.rot[i + 3] * v + cup.rot[i + 6] * w);
-  // shell.ball_cup_frame at 75d37c6e. Check the world frame as well as the local offsets.
+  // shell.ball_cup_frame at ff8668be. Check the world frame as well as the local offsets.
   close(cup.pos, [86.3905014404528, -24.92540366527904, 46.73523806378151]);
   const a = 35 * Math.PI / 180, b = 15 * Math.PI / 180;
   close(cup.rot, [
@@ -252,10 +253,37 @@ it("places both printed shells, plates and the ball in desk coordinates", async 
   close(sphere.rot, identity);
 });
 
+it("locks the three common keepers into the reflected right cup", async () => {
+  const { parts } = await loaded;
+  const covers = parts.filter((p) => p.name === "right_ball_keeper");
+  expect(covers).toHaveLength(3);
+  // keeper_checks.inspect at ff8668be, with the print offset restored.
+  const seats = [
+    [-80.437225576541, -20.756875028326, 15.835435375961],
+    [-49.381492194207, -21.312492900104, 37.013364622010],
+    [-70.337649208118, 8.616000968287, 37.013364622010],
+  ];
+  const sphere = parts.find((p) => p.kind === "ball")!;
+  for (const [i, cover] of covers.entries()) {
+    expect(cover.side).toBe("right");
+    close(cover.pos, seats[i]);
+    // keeper.frame projects the rear seat normals perpendicular to the tongue axis.
+    const x = i === 0
+      ? [0.824704770349, -0.562226764237, -0.061344171195]
+      : [0.212012149897, 0.148452505550, 0.965925826289];
+    const radial = seats[i].map((v, j) => v - sphere.pos[j]);
+    const along = radial.reduce((sum, v, j) => sum + v * x[j], 0);
+    const normal = radial.map((v, j) => v - along * x[j]);
+    const z = normal.map((v) => v / Math.hypot(...normal));
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    close(cover.rot, [...x, ...y, ...z]);
+  }
+});
+
 it("matches the 40 editor targets and the REV.0 assembly", async () => {
   const { parts, meshes } = await loaded;
   const caps = parts.filter((p) => p.kind === "key");
-  expect(parts).toHaveLength(112);
+  expect(parts).toHaveLength(115);
   expect(caps).toHaveLength(keys.length);
   const counts: Record<string, number> = {};
   for (const cap of caps) counts[cap.name] = (counts[cap.name] ?? 0) + 1;
