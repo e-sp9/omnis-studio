@@ -23,8 +23,8 @@ import { serve, webDir } from "./serve.mjs";
 import assert from "node:assert/strict";
 import { contrast, layout, still } from "./visual.mjs";
 import { checkIndicators, keyboard, targetSizes, traverseBoard } from "./accessibility.mjs";
-import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
-import { anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAmongTwo, chosenAndNotUsed, failsLate, givesUp, heldOnTheKeyboard, letsGo, listComesLate, recovers } from "./ways.mjs";
+import { across, closeUp, comboKeys, comboRenumbered, combos, connections, cornerPicking, crowd, discardAfterTimeout, edit, fileErrors, fingers, firmware, fixedView, four, heldLayers, importSettings, languages, like, liveRules, longest, macroSteps, namesAnswer, oldFiles, onceOpener, openByName, pads, plots, realKeyboard, reloadedMidWrite, saved, sharedPlaces, shortcuts, states, tabConflict, tester, wireless, withCombos, withSpace } from "./scenarios.mjs";
+import { alikeOnACable, alikeTakesOver, alikeWhileCutOff, anotherChosen, anotherKeyboard, anotherMeanwhile, backInReach, beforeTheNumber, begunOnTheOther, cableAsked, cableInTheMiddle, changedMeanwhile, chosenAlone, chosenAmongTwo, chosenAndNotUsed, completeLate, completeWhileAsked, everyOrder, everyOrderOnLoad, failsLate, givesUp, guessEnds, heldOnTheKeyboard, letsGo, listComesLate, notTaken, noNumberBetween, oneHoldsIt, ownMacros, recovers, restComes, setBack, setBackAndLoaded, sharedWithHold, sleepIsKept, sleepsAfterHalfAnHour, stillForTheFirst } from "./ways.mjs";
 import { fakeKeyboard } from "./keyboard.mjs";
 import { checkBlocked, checkDeployedInsights, checkInsights, isInsightsRequest } from "./insights.mjs";
 import { auditDist } from "./audit-dist.mjs";
@@ -320,6 +320,51 @@ try {
     "chosen on the air and gone again, while another one is on a cable": (page) => chosenAndNotUsed(page, core, "air", (state) => inspect(page, state, 40)),
     "chosen on a cable and gone again, while another one is listed first": (page) => chosenAndNotUsed(page, core, "cable", (state) => inspect(page, state, 40)),
     "let go of while the list of keyboards comes late": (page) => listComesLate(page, core),
+    "one that is alike on a cable, over WebHID": (page) => alikeOnACable(page, core, "hid"),
+    "one that is alike on a cable, over Web Bluetooth": (page) => alikeOnACable(page, core, "bluetooth"),
+    "one that is alike while a write is cut off, over WebHID": (page) => alikeWhileCutOff(page, core, "hid", (state) => inspect(page, state, 40)),
+    "one that is alike while a write is cut off, over Web Bluetooth": (page) => alikeWhileCutOff(page, core, "bluetooth", (state) => inspect(page, state, 40)),
+    "one that is alike takes over, and a write to it is cut off": (page) => alikeTakesOver(page, core),
+    "chosen over Web Bluetooth, and no other one is opened": (page) => chosenAlone(page, core),
+    "sleeps after 30 minutes, as it was made": (page) => sleepsAfterHalfAnHour(page, core),
+    "two on a cable in every order, over WebHID": (page) => everyOrder(page, core, "hid"),
+    "two on a cable in every order, over Web Bluetooth": (page) => everyOrder(page, core, "bluetooth"),
+    "two on a cable in every order when the page is loaded": (page) => everyOrderOnLoad(page, core),
+    "what is left is for the first one, also after it was read again, over WebHID": (page) => stillForTheFirst(page, core, "hid", true),
+    "what is left is for the first one, also after it was read again, over Web Bluetooth": (page) => stillForTheFirst(page, core, "bluetooth", true),
+    "what is left is for the first one, by its settings": (page) => stillForTheFirst(page, core, "hid", false),
+    "a list that is complete late, something left, and told of it": (page) => completeLate(page, core, { left: true, told: true }, (state) => inspect(page, state, 40)),
+    "a list that is complete late, something left, and not told of it": (page) => completeLate(page, core, { left: true, told: false }),
+    "a list that is complete late, something left that the other one holds": (page) => completeLate(page, core, { left: true, told: true, theirs: like(core.defaults(), (s) => (s.layers[0][0].tap = "X")) }),
+    "a list that is complete late, a new change, and told of it": (page) => completeLate(page, core, { left: false, told: true }),
+    "a list that is complete late, a new change, and not told of it": (page) => completeLate(page, core, { left: false, told: false }),
+    "a list that is complete while an answer is waited for, and a setting": (page) => completeWhileAsked(page, core, "setting"),
+    "a list that is complete while an answer is waited for, and a destination": (page) => completeWhileAsked(page, core, "select"),
+    "a list that is complete while an answer is waited for, and a destination to forget": (page) => completeWhileAsked(page, core, "clear"),
+    ...Object.fromEntries([true, false].flatMap((bound) => ["told", "edited", "pulled", "let go", "reload"].map((ends) => [
+      `a guess that was wrong, with a change ${bound ? "for the first one" : "for any keyboard"}: ${ends}`,
+      (page) => guessEnds(page, core, bound, ends, (state) => inspect(page, state, 40)),
+    ]))),
+    "a guess that was right, with a change that is there already": (page) => oneHoldsIt(page, core),
+    "a change made without one, and begun on the second one, that does not get it": (page) => begunOnTheOther(page, core, "lost"),
+    "a change made without one, and begun on the second one, that does not say it got it": (page) => begunOnTheOther(page, core, "drop"),
+    ...Object.fromEntries([true, false].flatMap((bound) => ["key", "sleep", "file"].map((what) => [
+      `set back to what it was before (${what}), with a change ${bound ? "for the first one" : "for any keyboard"}`,
+      (page) => setBack(page, core, bound, what),
+    ]))),
+    "a change that is not written, and another one is plugged in": (page) => notTaken(page, core, (state) => inspect(page, state, 40)),
+    ...Object.fromEntries([true, false].flatMap((played) => [true, false].map((there) => [
+      `the same steps in three places, ${played ? "one of them played" : "one of them not played"}${there ? ", and only long presses are new" : ""}`,
+      (page) => ownMacros(page, core, played, there),
+    ]))),
+    "a change that is set back on it, and another one that is not": (page) => setBackAndLoaded(page, core),
+    "the same steps when a key is pressed and when it is held": (page) => sharedWithHold(page, core),
+    "a guess that was wrong, and the rest of the first one comes soon or late": (page) => restComes(page, core, (state) => inspect(page, state, 40)),
+    "one without a number before another one on a cable, over WebHID": (page) => noNumberBetween(page, core, "hid"),
+    "one without a number before another one on a cable, over Web Bluetooth": (page) => noNumberBetween(page, core, "bluetooth"),
+    "firmware from before the number, over WebHID": (page) => beforeTheNumber(page, core, "hid"),
+    "firmware from before the number, over Web Bluetooth": (page) => beforeTheNumber(page, core, "bluetooth"),
+    "the time to sleep in older drafts, in new ones and in files": (page) => sleepIsKept(page, core),
   }))
     await check(`a real keyboard: ${name}`, {}, async (page) => {
       await page.addInitScript({ content: await fakeKeyboard() });

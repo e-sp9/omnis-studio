@@ -22,7 +22,9 @@ import {
   initialSync,
   isOwed,
   keepsLayers,
+  kept as keptBy,
   keys,
+  lasts,
   layerOf,
   limits,
   lostLayers,
@@ -30,6 +32,7 @@ import {
   macroProblem,
   macroSlot,
   macroSteps,
+  MIXED_UP,
   moveOpener,
   notRecording,
   openers,
@@ -49,6 +52,7 @@ import {
   sync,
   transferring,
   updateBlock,
+  unitKey,
   unshifted,
   writing,
   type Combo,
@@ -117,8 +121,8 @@ export type UI = {
   peek: number | null;
   // Keys to point out on the drawing
   mark: readonly number[];
-  // A write was cut off, and this way led to another keyboard. Which of them is
-  // meant, the person says. `chosen`: the one that is asked about, not open.
+  // Something is left to write, and this way led to another keyboard. Which of them
+  // is meant, the person says. `chosen`: the one that is asked about, not open.
   other: { way: Way; cable: boolean; chosen: OtherKeyboard } | null;
 };
 // Leaves every mode the canvas can be in
@@ -238,7 +242,20 @@ const lastWay = (): Way | null => {
 };
 
 const isLinked = (s: Snapshot) => s.device.link !== "未接続";
-const isCutOff = (s: SyncState) => Object.keys(cut(s)).length > 0;
+// Something is not written yet, and it is for one keyboard only
+const isFor = (s: SyncState) => Object.keys(cut(s)).length > 0;
+// What came of a keyboard that was put together by a guess and is not in use any
+// more. Null: it was none, or nobody can say yet.
+const verdict = ({ guess, sent }: Pick<Snapshot, "guess" | "sent">): SyncEvent | null => (!guess || guess === "open" ? null : { type: "judged", two: guess === "two", sent });
+// Said beside the reason, which stays until it is dealt with
+const PUT_BACK = "未反映の変更は、つなぐ前の状態に戻しました。";
+// Whether the demo holds already what some of these edits are about: connecting
+// it would leave nothing of them for the keyboard they were made for
+export const takenUp = (s: SyncState, device: Settings) => {
+  if (isFor(s)) return false;
+  const left = new Set(pending(sync(s, { type: "attach", device })).map(unitKey));
+  return pending(s).some((u) => !left.has(unitKey(u)));
+};
 
 export function useStudio() {
   // How the keyboard of the person is connected, instead of the virtual one.
@@ -273,18 +290,20 @@ export function useStudio() {
   const joined = useRef(-1);
   // It has changed under changes that were on their way
   const moved = useRef(false);
-  // Whether a write that was cut off was one to the virtual keyboard. One to a
-  // real keyboard may have left it without a combo: what is missing there is
-  // known only here, so the demo must not take its place.
+  // Whether the last keyboard was the virtual one. What is left for a real one is
+  // known only here, and a write that was cut off may have left that one without a
+  // combo, so the demo must not take its place.
   const virtual = useRef(store.get("virtual") !== null);
-  const owes = () => !virtual.current && isCutOff(sRef.current);
+  // (What is left may not be what the screen shows, see `kept` in sync.ts)
+  const owes = () => !virtual.current && isFor(keptBy(sRef.current));
   // No other one takes its place without a word (see device.ts). Once the person
   // has said so, what is left is given up as soon as another one is there.
   useEffect(() => {
-    for (const k of Object.values(keyboards)) k.owed = () => (owes() ? owedBy(sRef.current) : null);
+    for (const k of Object.values(keyboards)) k.owed = () => (owes() ? owedBy(keptBy(sRef.current)) : null);
   }, []);
   const givenUp = useRef(false);
-  const owed = !real && !s.attached && !virtual.current && isCutOff(s);
+  const lasting = useMemo(() => keptBy(s), [s]);
+  const owed = !real && !s.attached && !virtual.current && isFor(lasting);
   const supported = ui.browser === "auto" ? ways : { hid: ui.browser === "ok", bluetooth: ui.browser === "ok" };
 
   // The layer on screen follows the keys that are held: those of the keyboard
@@ -338,22 +357,25 @@ export function useStudio() {
   // on opening, or saved by another tab) is not saved again, so opening a
   // second tab does not look like a change to the first. This comes before the
   // write is run: the page may go away at any moment of it, and what it takes
-  // along has to be known by then.
+  // along has to be known by then. For as long as the keyboard in use is a guess,
+  // there is a copy of what was unwritten before it, too.
   useEffect(() => {
-    const more = cut(s);
+    const more = lasts(lasting);
     if (s.attached) virtual.current = !real;
     store.set("virtual", virtual.current ? "1" : null);
-    if (!sameDraft(store.get("draft"), s.device, s.draft, more)) store.set("draft", saveDraft(s.device, s.draft, new Date(), more));
+    if (!sameDraft(store.get("draft"), lasting.device, lasting.draft, more)) store.set("draft", saveDraft(lasting.device, lasting.draft, new Date(), more));
     // This tab's changes are the saved ones again
     if (uiRef.current.otherTab) setUI({ otherTab: false });
-  }, [s.device, s.draft, s.base, s.tried, s.writing]);
+  }, [s.device, s.id, s.draft, s.base, s.tried, s.bound, s.writing, s.before]);
 
   // Run the write the reducer asked for, then report the result
   useEffect(() => {
     const w = s.writing;
     if (!w) return;
     let live = true;
-    void runWrite(w, (x, reread) => t.write(x, reread, joined.current), { timeoutMs: t.writeTimeoutMs }).then((e) => live && dispatch(e));
+    void runWrite(w, (x, reread) => t.write(x, reread, joined.current), { timeoutMs: t.writeTimeoutMs }).then((e) => {
+      if (live) dispatch(e);
+    });
     return () => {
       live = false;
     };
@@ -371,16 +393,45 @@ export function useStudio() {
   const settled = !writing(snap.update.stage);
   useEffect(() => {
     if (!s.attached || linked) return;
-    dispatch({ type: "detach" });
-    if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
+    dispatch({ type: "detach", ...(snap.mistaken && { reason: MIXED_UP }) });
+    if (snap.mistaken) setUI({ ioError: MIXED_UP });
+    else if (real && settled) setUI({ note: `Omnis との接続が切れました。${real === "hid" ? "左手をつなぎ直す" : "左手をそばに戻す"}と、続きから使えます。` });
   }, [s.attached, linked]);
+  // If that one was a guess, and it may have been two, it is all as it was before.
+  // It can take a moment to know. After a reload nobody can say what it was, but
+  // several that are there now say enough. The next connection may be there by the time
+  // this is known here: it is read only after that (see below).
+  const judge = (e: SyncEvent | null) => {
+    const { before, draft, attached } = sRef.current;
+    if (!e || attached) return;
+    dispatch(e);
+    if (before && e.type === "judged" && e.two && diff(before.draft, draft).length) setUI(linked ? { note: PUT_BACK } : { ioError: MIXED_UP + PUT_BACK });
+  };
+  const several = !!cable.crowded;
+  useEffect(() => {
+    if (s.attached) return;
+    const last = [cable, cable.past].find((x) => x?.session === joined.current);
+    judge(!linked && several && s.before ? { type: "judged", two: true } : last ? verdict(last) : null);
+  }, [cable, s.before, s.attached, linked, several]);
+
+  // An update that starts the new firmware takes the settings off the keyboard.
+  // Until they are back they are what is left to write to it, and to no other:
+  // it holds either them or none.
+  const taken = snap.update.restored === false && !settled;
+  useEffect(() => {
+    const { attached, device, base, draft, id } = sRef.current;
+    if (taken && attached) dispatch({ type: "restore", origin: defaults(), draft, tried: device, base, bound: true, ...(id && { id }) });
+  }, [taken]);
+  // It may be another keyboard that is there after an update (see `unsure`).
+  // Until the person has said which one it is, nothing goes there.
+  const asking = linked && !!snap.update.unsure;
 
   // Another connection, on the other way or to another keyboard: the screen
   // goes on when what it knows is what is there. If not, or while a write is on
   // its way, that is read first, and what is not written yet waits on top of it.
   useEffect(() => {
     if (!linked || !s.attached || joined.current === snap.session) return;
-    if (!givenUp.current && !s.writing && !s.tried && !diff(s.device, snap.settings).length) joined.current = snap.session;
+    if (!givenUp.current && !s.before && !s.writing && !s.tried && s.id === snap.device.id && !diff(s.device, snap.settings).length) joined.current = snap.session;
     else {
       moved.current = true;
       dispatch({ type: "detach" });
@@ -390,28 +441,34 @@ export function useStudio() {
   // It is there, and nothing is replacing its settings: read them. An update
   // can lose them; then they are offered again as changes not written yet.
   useEffect(() => {
-    if (!linked || s.attached || !settled) return;
+    if (!linked || s.attached || !settled || asking) return;
     let live = true;
-    const { session } = t.snapshot();
+    const { session, guess, device: { id } } = t.snapshot();
     void t.read().then((device) => {
       if (!live) return;
       joined.current = session;
       const mine = sRef.current.draft;
-      const rest = givenUp.current && owes() ? owedBy(sRef.current) : null;
-      const anew = rest !== null && !isOwed(rest, device);
+      // A write was cut off on the virtual keyboard, so what is left is for no real
+      // one yet
+      if (real && virtual.current && isFor(sRef.current)) dispatch({ type: "restore", origin: sRef.current.device, draft: mine });
+      const rest = givenUp.current && owes() ? owedBy(keptBy(sRef.current)) : null;
+      const anew = rest !== null && !isOwed(rest, device, id);
       givenUp.current = false;
-      const left = moved.current && !anew ? pending(sync(sRef.current, { type: "attach", device })).length : 0;
+      const left = anew ? 0 : pending(sync(sRef.current, { type: "attach", device, id })).length;
+      const stopped = moved.current && left > 0;
       moved.current = false;
       if (anew) dispatch({ type: "reset", settings: device });
-      dispatch({ type: "attach", device });
-      if (left) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
-      if (t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
-      setUI({ lampAt: Date.now(), other: null });
+      dispatch({ type: "attach", device, id, guess: guess === "open", virtual: !real });
+      // It holds all of that already
+      if (!left && boot.restored && uiRef.current.note === boot.restored) setUI({ note: "" });
+      if (stopped) setUI({ ioMsg: "", note: `つなぎ方が替わったため、書き込みをいったん止めました。未反映の変更 ${left} 件は、「変更を反映」を押すと書き込みます。` });
+      if (!anew && t.snapshot().update.restored === false) dispatch({ type: "edit", draft: mine, bulk: true });
+      setUI({ lampAt: Date.now(), other: null, ...(uiRef.current.ioError.startsWith(MIXED_UP) && { ioError: "" }) });
     });
     return () => {
       live = false;
     };
-  }, [linked, s.attached, settled, t]);
+  }, [linked, s.attached, settled, asking, t]);
 
   // On both ways, so that neither brings it back
   const leave = () => Promise.all((real ? [keyboards.hid, keyboards.bluetooth] : [demo]).map((k) => k.disconnect()));
@@ -420,6 +477,8 @@ export function useStudio() {
   // it, and everything on screen stays as it was.
   useEffect(() => {
     if (!s.refused) return;
+    // (What that one was says nothing about these changes)
+    joined.current = -1;
     store.set("real", null);
     void leave();
     setReal(null);
@@ -432,7 +491,8 @@ export function useStudio() {
     const on = (e: StorageEvent) => {
       if (e.key !== KEY + "draft") return;
       const st = sRef.current;
-      const differs = pending(st).length > 0 && !sameDraft(e.newValue, st.device, st.draft, cut(st));
+      const keep = keptBy(st);
+      const differs = pending(st).length > 0 && !sameDraft(e.newValue, keep.device, keep.draft, lasts(keep));
       if (differs !== uiRef.current.otherTab) setUI({ otherTab: differs });
     };
     window.addEventListener("storage", on);
@@ -479,7 +539,7 @@ export function useStudio() {
   // when it is not there.
   const connect = useCallback(async (to: "demo" | Way, ask = true, cable = false, chosen: OtherKeyboard | null = null) => {
     if (to === "demo" && owes()) {
-      setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、書き込みの続きから使えます。` });
+      setUI({ conn: "trial", note: `${ask ? "" : boot.restored}お手元の Omnis をつなぐと、続きから使えます。` });
       return false;
     }
     const next = to === "demo" ? demo : keyboards[to];
@@ -516,13 +576,16 @@ export function useStudio() {
       if (!boot.restored) startTrial();
       return;
     }
-    // The keyboard of the last visit, if it is there. When a write to it was
-    // cut off, only that keyboard can say what is missing on it: wait for it,
-    // as after a cable that came out, and do not go on with the demo.
+    // The keyboard of the last visit, if it is there. When something is left to
+    // write to it, that is for no other one: wait for it, as after a cable that
+    // came out, and do not go on with the demo.
     const last = lastWay();
     const again = last && !qs.get("demo") && ways[last] ? last : null;
     void (async () => {
       if (again && (await connect(again, false))) return;
+      // (What is left depends on that, see `judge`)
+      if (sRef.current.before && keyboards.hid.snapshot().crowded) flushSync(() => judge({ type: "judged", two: true }));
+      if (!owes() && takenUp(sRef.current, demo.snapshot().settings)) return;
       if (!again || !owes()) return connect("demo", false);
       keyboards[again].expect();
       setReal(again);
@@ -651,8 +714,20 @@ export function useStudio() {
       setUI({ other: null });
       if (!(await connect(other.way, true, other.cable, other.chosen))) givenUp.current = false;
     },
-    // The demo in place of a keyboard that a write was cut off for. Nobody can
-    // say afterwards what is missing on it, so this is asked for twice.
+    // Whether the keyboard that is there after an update is the one that was
+    // updated. If not, it is let go of, and the settings wait for that one.
+    async putBack(same: boolean) {
+      setJoining(true);
+      try {
+        await t.putBack(same);
+      } catch (e) {
+        setUI({ ioError: e instanceof Error ? e.message : "更新前の設定を書き戻せませんでした。" });
+      } finally {
+        setJoining(false);
+      }
+    },
+    // The demo in place of a keyboard that something is left for. Nobody can say
+    // afterwards what is missing on it, so this is asked for twice.
     giveUp() {
       virtual.current = true;
       dispatch({ type: "reset", settings: defaults() });
@@ -660,10 +735,11 @@ export function useStudio() {
     },
     // Unwritten changes stay on screen as trial changes
     async disconnect() {
-      const left = pending(sRef.current).length;
       store.set("real", null);
       await leave();
-      dispatch({ type: "detach", reason: "接続を切りました。" });
+      const ends = [{ type: "detach", reason: "接続を切りました。" } as const, verdict(t.snapshot()) ?? []].flat();
+      const left = pending(ends.reduce(sync, sRef.current)).length;
+      ends.forEach(dispatch);
       setUI({
         conn: "trial",
         fwGo: false,
@@ -1100,8 +1176,12 @@ export function useStudio() {
   // `layer`: the one on screen. `held`: keys that are down for it now
   return {
     ui, s, snap, real, joining, linked, supported, reduce, act, tester, layer, held: held?.down ?? [],
-    // A write to a real keyboard was cut off, and none is chosen now
+    // Something is left for a real keyboard, and none is chosen now
     owed,
+    // Whether the one that is there was updated is not known
+    asking,
+    // Several are on a cable, so none of them is opened by itself
+    crowded: !!cable.crowded,
     // It went away, and this browser cannot find it by itself
     byHand: real !== null && !linked && !keyboards[real].returns,
   };

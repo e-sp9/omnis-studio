@@ -3,7 +3,7 @@
 // reached over the cable, and over Bluetooth in both ways a browser has. Used
 // by the tests and by the browser check; the product never loads it.
 import { TUNNEL, type BluetoothApi, type GattCharacteristic, type GattDevice } from "./bluetooth";
-import { blocks, CHUNK, encodeBlocks, infoBytes, liveReport, READ, REFUSED, services, u32, type Info } from "./custom";
+import { blocks, CHUNK, encodeBlocks, INFO, infoBytes, liveReport, READ, REFUSED, services, u32, type Info } from "./custom";
 import type { UsbApi, UsbPort } from "./dfu";
 import { COLS, LAYERS, OMNIS, ROWS, VIAL, type HidApi, type HidFilter, type HidPort } from "./hid";
 import { defaults, limits, type Settings } from "./settings";
@@ -17,6 +17,10 @@ const u16le = (d: Uint8Array, at: number) => d[at] | (d[at + 1] << 8);
 const put16 = (d: Uint8Array, at: number, n: number) => d.set([n & 255, n >> 8], at);
 const table = (rows: number) => Array.from({ length: rows }, () => [0, 0, 0, 0, 0]);
 
+// The number it says it has, unless a test gives it another one, or none (null),
+// as older firmware
+export const BOARD = "a1b2c3d4e5f60718";
+
 export class FakeKeyboard {
   keymap = Array.from({ length: LAYERS }, () => Array.from({ length: ROWS }, () => Array<number>(COLS).fill(0)));
   morse = table(limits.multi);
@@ -26,7 +30,7 @@ export class FakeKeyboard {
   records = new Map<number, Uint8Array>();
   info: Info = {
     protocol: 1, layers: LAYERS, rows: ROWS, cols: COLS, version: "0.9.0", slot: "A", right: true, wireless: false,
-    millivolts: [1290, 1240], optical: 1, profile: 0, profiles: [2, 1, 0],
+    millivolts: [1290, 1240], optical: 1, profile: 0, profiles: [2, 1, 0], id: BOARD,
   };
   // Every report that arrived, those of the Omnis interface alone, and what
   // to do to the next answers
@@ -46,8 +50,12 @@ export class FakeKeyboard {
   // An attempt to reach it over GATT while it is away fails at once, or waits
   // for it as browsers do ("deaf": also after it was called off)
   patience: "none" | "waits" | "deaf" = "none";
-  // How many attempts there were
+  // How many attempts there were, and how often an interface of it was opened
   tries = 0;
+  opens = 0;
+  // How much of its state it has: 18 bytes in firmware from before the number,
+  // which refuses to read past them
+  infoSize = INFO;
   // The next write over GATT hangs for this long, and then fails
   stallMs = 0;
   // What one Bluetooth packet holds, with three bytes in front
@@ -102,6 +110,7 @@ export class FakeKeyboard {
       productName: "Omnis 40", vendorId: 0x1209, productId: 0x4f4d, opened: false,
       collections: channels.map((c, i) => ({ ...c, outputReports: [{ reportId: numbered ? i + 1 : 0 }] })),
       async open() {
+        board.opens++;
         if (!board.there(way)) throw Error("gone");
         Object.assign(this, { opened: true });
       },
@@ -346,7 +355,7 @@ export class FakeKeyboard {
     const refuse = () => r.fill(REFUSED, 0, 1);
     if (len > CHUNK) return refuse();
     if (id & READ) {
-      const all = id === (services.info | READ) ? infoBytes({ ...this.info, wireless: way === "air" }) : id === (services.stores | READ) ? this.stored() : this.records.get(id & ~READ);
+      const all = id === (services.info | READ) ? infoBytes({ ...this.info, wireless: way === "air" }).subarray(0, this.infoSize) : id === (services.stores | READ) ? this.stored() : this.records.get(id & ~READ);
       if (!all || at + len > all.length) return refuse();
       r.set(all.subarray(at, at + len), 3);
       return r;
@@ -441,3 +450,9 @@ export const desk = (...boards: FakeKeyboard[]): HidApi => ({
   },
   addEventListener: (type, cb) => boards.forEach((b) => b.hid.addEventListener(type, cb)),
 });
+
+// The same, with what the browser knows in another order, or only a part of it:
+// `pick` says which places of the plain list, one after the other
+export const listed = (hid: HidApi, pick: (all: HidPort[]) => HidPort[]): HidApi => ({ ...hid, getDevices: async () => pick(await hid.getDevices()) });
+// Every order of a list
+export const orders = <T>(list: T[]): T[][] => (list.length < 2 ? [list] : list.flatMap((v, i) => orders([...list.slice(0, i), ...list.slice(i + 1)]).map((rest) => [v, ...rest])));

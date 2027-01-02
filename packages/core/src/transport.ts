@@ -16,7 +16,9 @@ export const optical = [
   "記録更新の遅延",
   "動作中",
   "起動確認中",
-  "異常遮断",
+  // The chip is too far from the temperature it was calibrated at, or that is
+  // not known. Not a fault: it can start again once that is over.
+  "温度差による起動抑止",
 ];
 export const faults = [
   "なし",
@@ -43,6 +45,9 @@ export type Device = {
   fault: (typeof faults)[number];
   profiles: Profile[];
   profile: number;
+  // Which keyboard it is (see `Info`), also after it went away. The virtual one
+  // and older firmware have no number.
+  id: string | null;
 };
 export const initial: Device = {
   link: links[0],
@@ -57,6 +62,7 @@ export const initial: Device = {
     { name: "", state: "空き" },
   ],
   profile: 0,
+  id: null,
 };
 // Why an update cannot start or continue, as a code the screen can word
 export type Block =
@@ -115,12 +121,27 @@ export type Update = {
   // What was in use before the update
   previous?: string;
   // The new firmware starts with empty settings: they are read before the
-  // update and written back after it. False if that did not work.
+  // update and written back after it. False while they are not back.
   restored?: boolean;
+  // Nobody knows whether the one connected now is the one that was updated: one
+  // of them says no number. It gets none of these settings until the person has
+  // said so (see `putBack`).
+  unsure?: boolean;
 };
 // `session`: the number of this connection. A new one begins with every keyboard
 // that is connected, and with every other way to the same one.
-export type Snapshot = { device: Device; settings: Settings; update: Update; session: number };
+// `crowded`: several are on a cable, and nothing says which interfaces are of one
+// keyboard, so none of them is opened by itself. `mistaken`: the last connection was
+// let go of for that reason, so what was read on it may be of two keyboards.
+// `guess`: nobody said that the two interfaces in use belong together ("open").
+// Once they are not in use any more, what else is there tells: nothing, so it was
+// one keyboard ("one"), or something, so it may have been two ("two"). `sent`:
+// whether a write may have got to one of them. `past`: the same of the connection
+// before this one, which the page may not have dealt with yet.
+export type Snapshot = {
+  device: Device; settings: Settings; update: Update; session: number; crowded?: boolean; mistaken?: boolean;
+  guess?: "open" | "one" | "two"; sent?: boolean; past?: Pick<Snapshot, "session" | "guess" | "sent">;
+};
 export interface OmnisTransport {
   // How long one write may take, with every value read back
   readonly writeTimeoutMs: number;
@@ -152,6 +173,9 @@ export interface OmnisTransport {
   prepare(): Promise<boolean>;
   advance(): Promise<void>;
   reset(): Promise<void>;
+  // The answer to `unsure`. Without `same` that keyboard is let go of, nothing is
+  // written to it, and the settings wait for the other one.
+  putBack(same: boolean): Promise<void>;
 }
 export function crc32(bytes: Uint8Array) {
   let crc = -1;
@@ -331,6 +355,8 @@ export class MockOmnisTransport implements OmnisTransport {
     this.setProfiles(this.state.device.profiles.map((p) => (p.state === "ペアリング待ち" ? { name, state: "接続中" } : p)));
   }
   prepare = async () => true;
+  // (There is only one virtual keyboard)
+  putBack = async () => {};
   restartDemo() {
     const { version, target } = this.state.update;
     if (version === target)

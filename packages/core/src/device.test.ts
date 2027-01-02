@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { macroAction } from "./actions";
-import { blocks, decodeBlocks, encodeBlocks } from "./custom";
+import { blocks, decodeBlocks, decodeInfo, encodeBlocks, infoBytes, sameBoard } from "./custom";
 import { diff } from "./changes";
 import { defaults, face, type Settings, type Step } from "./settings";
 import { initialSync, pending, runWrite, sync, type SyncState } from "./sync";
@@ -38,6 +38,63 @@ describe("connecting", () => {
     expect(t.snapshot().device).toMatchObject({ link: "USB + BLE", left: 1290, right: 1240, optical: 1, profile: 0 });
     expect(t.snapshot().device.profiles.map((p) => p.state)).toEqual(["接続中", "登録済み", "空き"]);
     expect(t.snapshot().update).toMatchObject({ version: "0.9.0", target: "0.9.0", slot: "A" });
+  });
+  it("reads which keyboard it is, from the eight bytes after its state", async () => {
+    const board = new FakeKeyboard();
+    const { t } = await open(board);
+    expect(t.snapshot().device.id).toBe("a1b2c3d4e5f60718");
+    const bytes = infoBytes(board.info);
+    expect(bytes).toHaveLength(26);
+    expect([...bytes.subarray(18)]).toEqual([0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18]);
+    expect(decodeInfo(bytes)).toEqual(board.info);
+    // Still known once it is gone
+    board.unplug();
+    expect(t.snapshot().device).toMatchObject({ link: "未接続", id: "a1b2c3d4e5f60718" });
+    // All zero: firmware that does not say so. One byte is enough to be a number.
+    const older = new FakeKeyboard();
+    older.info.id = null;
+    expect([...infoBytes(older.info).subarray(18)]).toEqual(Array(8).fill(0));
+    expect((await open(older)).t.snapshot().device.id).toBeNull();
+    expect(decodeInfo(infoBytes({ ...board.info, id: "0000000000000001" })).id).toBe("0000000000000001");
+    expect([sameBoard("a", "a"), sameBoard("a", "b"), sameBoard("a", null), sameBoard(null, "b"), sameBoard(null, null)]).toEqual([true, false, null, null, null]);
+  });
+  // (0x90, 0, 26) is turned down, (0x90, 0, 18) is not
+  const older = () => Object.assign(new FakeKeyboard(), { infoSize: 18 });
+  const asked = (board: FakeKeyboard) => board.sideLog.filter((r) => r[0] === 0x90).map((r) => [...r.subarray(1, 3)]);
+  it("connects to firmware that has only the first 18 bytes of its state, without a number", async () => {
+    const { board, t } = await open(older());
+    expect(t.snapshot().device).toMatchObject({ link: "USB + BLE", left: 1290, right: 1240, optical: 1, profile: 0, id: null });
+    expect(t.snapshot().device.profiles.map((p) => p.state)).toEqual(["接続中", "登録済み", "空き"]);
+    expect(asked(board)).toEqual([[0, 26], [0, 18]]);
+    // It is asked for what it has from then on
+    await t.selectProfile(1);
+    expect(asked(board).slice(2)).toEqual([[0, 18]]);
+    expect(t.snapshot().device).toMatchObject({ profile: 1, id: null });
+    await t.write(change((s) => (s.layers[0][0].tap = "Z")));
+    expect((await t.read()).layers[0][0].tap).toBe("Z");
+  });
+  it("asks it for one of those 18 bytes after a silence", async () => {
+    const { board, t } = await open(older());
+    const s = change((d) => (d.scroll.step = 32));
+    board.fault = (r) => (r[0] === blocks.scroll || (r[0] === 0x90 && r[2] === 1) ? "drop" : undefined);
+    for (let i = 0; i < 20; i++) await expect(t.write(s)).rejects.toThrow("時間切れ");
+    board.fault = null;
+    await t.write(s);
+    const marks = asked(board).filter(([, n]) => n === 1);
+    expect(new Set(marks.map(([at]) => at)).size).toBe(18);
+    expect(Math.max(...marks.map(([at]) => at))).toBe(17);
+    expect((await t.read()).scroll.step).toBe(32);
+  }, 20_000);
+  it("takes only a refusal for that, not a silence, and nothing once it knows better", async () => {
+    const silent = new FakeKeyboard();
+    silent.fault = (r) => (r[0] === 0x90 && r[2] === 26 ? "drop" : undefined);
+    await expect(new WebOmnisTransport({ hid: silent.hid }, { timeoutMs: 40 }).connect()).rejects.toThrow("時間切れ");
+    expect(asked(silent)).toEqual([[0, 26]]);
+    const { board, t } = await open();
+    board.fault = (r) => (r[0] === 0x90 ? "refuse" : undefined);
+    await expect(t.selectProfile(1)).rejects.toThrow("受け付けませんでした");
+    expect(asked(board).map(([, n]) => n)).not.toContain(18);
+    expect(t.snapshot().device.id).toBe("a1b2c3d4e5f60718");
   });
   it("asks nothing when the page opens by itself", async () => {
     const board = new FakeKeyboard();
@@ -558,14 +615,15 @@ describe("updating both hands", () => {
     expect((await open(board, { memory })).t.snapshot().settings).toEqual(mine);
   });
   it("finds a keyboard that comes back late, and says the settings are not back", async () => {
-    const { board, t } = await open(undefined, { files, restartMs: 150 });
+    const mine = everything();
+    const { board, t } = await open(new FakeKeyboard(mine), { files, restartMs: 150, memory: { get: () => mine, set: () => {} } });
     const plug = board.plug;
     board.plug = () => {};
     await t.prepare();
     expect(await run(t)).toMatchObject({ stage: "rollback", cause: "start", restored: false });
     expect(t.snapshot().device.link).toBe("未接続");
     plug.call(board);
-    await vi.waitFor(() => expect(t.snapshot()).toMatchObject({ device: { link: "USB + BLE" }, update: { version: "0.9.1", restored: false } }));
+    await vi.waitFor(() => expect(t.snapshot()).toMatchObject({ device: { link: "USB + BLE" }, update: { version: "0.9.1", restored: false, unsure: false } }));
   });
   it("gives up on a left hand that never finishes a block", async () => {
     const port = await new FakeKeyboard().usb.requestDevice({ filters: [] });
